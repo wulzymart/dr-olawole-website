@@ -3,16 +3,41 @@ import { getSecret } from "../secrets";
 import { createAdminClient } from "../supabase/admin";
 import type { PrivateSettings } from "../types";
 
+type EmailDeliveryResult = { ok: true } | { ok: false; reason: string };
+
+async function deliverWithResend(
+  key: string,
+  from: string,
+  to: string,
+  subject: string,
+  html: string,
+  text: string,
+): Promise<EmailDeliveryResult> {
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, html, text }),
+    });
+    if (!res.ok) return { ok: false, reason: `Email provider replied ${res.status}.` };
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: "Email provider could not be reached." };
+  }
+}
+
 export async function sendEmail(to: string, subject: string, html: string, text: string) {
   const [key, from] = await Promise.all([getSecret("resend_api_key"), getSecret("email_from")]);
   if (!key || !from) return { ok: false as const, reason: "Email is not configured." };
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [to], subject, html, text }),
-  });
-  if (!res.ok) return { ok: false as const, reason: `Email provider replied ${res.status}.` };
-  return { ok: true as const };
+  return deliverWithResend(key, from, to, subject, html, text);
+}
+
+/** Authentication email must work before dashboard integration settings exist. */
+export async function sendAuthEmail(to: string, subject: string, html: string, text: string): Promise<EmailDeliveryResult> {
+  const key = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.EMAIL_FROM?.trim();
+  if (!key || !from) return { ok: false, reason: "Email is not configured." };
+  return deliverWithResend(key, from, to, subject, html, text);
 }
 
 /** Digits only, with a Nigerian 0-prefix converted to +234 form. */
