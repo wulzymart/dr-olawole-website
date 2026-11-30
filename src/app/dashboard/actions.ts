@@ -340,19 +340,16 @@ export async function saveDateHours(raw: unknown): Promise<ActionResult> {
   if (!d.is_closed && d.windows.length === 0) return fail("Add at least one time window, or mark the day as closed.");
   const gridErr = d.is_closed ? null : validateWindows(d.windows);
   if (gridErr) return fail(gridErr);
-  const del = await supabase.from("availability_exceptions").delete().eq("on_date", d.on_date);
-  if (del.error) return fail("Could not update that date.");
-  if (d.is_closed) {
-    const { error } = await supabase
-      .from("availability_exceptions")
-      .insert({ on_date: d.on_date, is_closed: true, start_time: null, end_time: null, note: d.note || null });
-    if (error) return fail("Could not update that date.");
-    return ok("Day marked as time off");
-  }
-  const rows = d.windows.map((w) => ({ on_date: d.on_date, is_closed: false, start_time: w.start_time, end_time: w.end_time, note: d.note || null }));
-  const { error } = await supabase.from("availability_exceptions").insert(rows);
+  // One transactional call: the function deletes the date's rows and
+  // inserts the new ones together, so a failed save never wipes hours.
+  const { error } = await supabase.rpc("set_date_hours", {
+    p_on_date: d.on_date,
+    p_is_closed: d.is_closed,
+    p_windows: d.windows,
+    p_note: d.note || null,
+  });
   if (error) return fail("Could not update that date.");
-  return ok("Hours saved for that date");
+  return ok(d.is_closed ? "Day marked as time off" : "Hours saved for that date");
 }
 
 /* ------------------------------------------------------------------ */
