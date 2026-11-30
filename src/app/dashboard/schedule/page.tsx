@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings, LIVE_STATUSES } from "@/lib/booking/core";
-import { buildDaySummaries } from "@/lib/booking/calendar";
+import { buildDaySummaries, parseMonthParam } from "@/lib/booking/calendar";
 import { todayKey } from "@/lib/format";
 import type { Booking } from "@/lib/types";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -13,7 +13,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const { m } = await searchParams;
   const { supabase } = await requireAdmin();
   const { site, priv } = await loadSettings();
-  const month = /^\d{4}-\d{2}$/.test(m ?? "") ? m! : DateTime.now().setZone(site.timezone).toFormat("yyyy-MM");
+  const month = parseMonthParam(m, site.timezone, DateTime.now());
   const first = DateTime.fromISO(`${month}-01`, { zone: site.timezone }).startOf("day");
   const last = first.endOf("month").endOf("day");
   const monthLabel = first.toFormat("LLLL yyyy");

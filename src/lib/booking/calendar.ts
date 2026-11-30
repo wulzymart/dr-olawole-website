@@ -87,6 +87,18 @@ export function todayStatus(day: DaySummary | undefined): { state: TodayState; b
   return { state: "open", bookings: [] };
 }
 
+/**
+ * Parses the schedule page's ?m=yyyy-MM parameter, falling back to the
+ * current month for missing or invalid input (for example ?m=2026-13).
+ */
+export function parseMonthParam(m: string | undefined, tz: string, now: DateTime): string {
+  if (m && /^\d{4}-\d{2}$/.test(m)) {
+    const dt = DateTime.fromISO(`${m}-01`, { zone: tz });
+    if (dt.isValid) return m;
+  }
+  return now.setZone(tz).toFormat("yyyy-MM");
+}
+
 export interface TimelineRow {
   /** Grid time "HH:mm", or "" for a break separator between windows. */
   time: string;

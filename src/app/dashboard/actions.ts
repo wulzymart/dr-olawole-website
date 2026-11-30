@@ -329,7 +329,7 @@ const dateHoursSchema = z.object({
 });
 
 export async function saveDateHours(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = dateHoursSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
@@ -340,9 +340,11 @@ export async function saveDateHours(raw: unknown): Promise<ActionResult> {
   if (!d.is_closed && d.windows.length === 0) return fail("Add at least one time window, or mark the day as closed.");
   const gridErr = d.is_closed ? null : validateWindows(d.windows);
   if (gridErr) return fail(gridErr);
-  // One transactional call: the function deletes the date's rows and
-  // inserts the new ones together, so a failed save never wipes hours.
-  const { error } = await supabase.rpc("set_date_hours", {
+  // One transactional call through the service-role client: set_date_hours
+  // is revoked from authenticated users, so the RLS-bound user client from
+  // requireAdmin() could never execute it. The function deletes the date's
+  // rows and inserts the new ones together, so a failed save never wipes hours.
+  const { error } = await createAdminClient().rpc("set_date_hours", {
     p_on_date: d.on_date,
     p_is_closed: d.is_closed,
     p_windows: d.windows,

@@ -48,8 +48,19 @@ Apply the migrations in this order, using the Supabase SQL editor or Supabase CL
 2. `supabase/migrations/20261018000002_harden.sql`
 3. `supabase/migrations/20261130000001_password_reset_grants.sql`
 4. `supabase/migrations/20261130000002_password_reset_rate_limit.sql`
+5. `supabase/migrations/20261201000001_quarter_hour_grid.sql`
+6. `supabase/migrations/20261202000001_set_date_hours.sql`
+7. `supabase/migrations/20261203000001_drop_slot_interval.sql`
 
-The last two migrations are required for password reset. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
+Migrations 3 and 4 are required for password reset. Migrations 5 to 7 lock scheduling to a 15-minute grid: times must fall on :00, :15, :30 or :45, consultation lengths must be multiples of 15 minutes, and date hours save atomically. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
+
+## Scheduling
+
+The dashboard Schedule page is a month calendar. Each day shows its open spans and booked-vs-free counts; expanding a day shows the timeline and lets you set that date's hours, including multiple windows in one day (for example 10:00–12:30 and 16:15–20:00). Date edits affect that date only; the weekly template below the calendar repeats every week. Past days are view-only.
+
+- Hours, consultation lengths and patient start times all snap to 15 minutes.
+- Patient start times step every 15 minutes; every consultation is 15, 30, 45 or 60 minutes.
+- The dashboard home shows today's bookings, or a reminder to set hours when none are scheduled.
 
 ## Run locally
 
@@ -101,7 +112,7 @@ npm start
 
 ## Deployment
 
-1. Create the Supabase project and apply the four migrations.
+1. Create the Supabase project and apply the seven migrations.
 2. Verify the sending domain in Resend.
 3. Set all required environment variables, including the production `NEXT_PUBLIC_SITE_URL`.
 4. Deploy and start the Next.js server with Node.js so startup bootstrap can run.

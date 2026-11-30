@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DateTime } from "luxon";
-import { buildDaySummaries, buildTimelineRows, todayStatus, type DaySummary } from "./calendar";
+import { buildDaySummaries, buildTimelineRows, parseMonthParam, todayStatus, type DaySummary } from "./calendar";
 import type { Booking } from "@/lib/types";
 
 const tz = "Africa/Lagos";
@@ -131,6 +131,15 @@ describe("buildTimelineRows", () => {
       "free@17:30",
       "free@17:45",
     ]);
+  });
+});
+
+describe("parseMonthParam", () => {
+  it("falls back to the current month for missing or invalid input", () => {
+    expect(parseMonthParam(undefined, tz, now)).toBe("2026-12");
+    expect(parseMonthParam("2026-13", tz, now)).toBe("2026-12");
+    expect(parseMonthParam("december", tz, now)).toBe("2026-12");
+    expect(parseMonthParam("2027-01", tz, now)).toBe("2027-01");
   });
 });
 
