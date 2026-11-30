@@ -3,6 +3,7 @@
 import { ensureDefaultAdmin } from "@/lib/auth-bootstrap";
 import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { sendAuthEmail } from "@/lib/notify/send";
+import { claimPasswordResetRequest } from "@/lib/password-reset-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { siteUrl } from "@/lib/utils";
 
@@ -51,6 +52,12 @@ export async function sendPasswordReset(
       return { ok: true, message: GENERIC_MESSAGE };
     }
     if (email !== normaliseEmail(bootstrap.email)) {
+      return { ok: true, message: GENERIC_MESSAGE };
+    }
+
+    const claim = await claimPasswordResetRequest(bootstrap.userId);
+    if (claim !== "allowed") {
+      if (claim === "error") console.error("Password reset request limit check failed.");
       return { ok: true, message: GENERIC_MESSAGE };
     }
 

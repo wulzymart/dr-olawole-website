@@ -38,6 +38,8 @@ cp .env.example .env.local
 
 `.env*` is ignored by git; `.env.example` is the only committed environment file. Never commit real credentials.
 
+`USEREMAIL` and `PASSWORD` are intentionally empty in `.env.example`: a copied file cannot create an administrator with a known password. Set both to real values before the first deployment. Bootstrap reports `missing-config` until both are present.
+
 ## Database setup
 
 Apply the migrations in this order, using the Supabase SQL editor or Supabase CLI:
@@ -45,8 +47,9 @@ Apply the migrations in this order, using the Supabase SQL editor or Supabase CL
 1. `supabase/migrations/20261018000001_init.sql`
 2. `supabase/migrations/20261018000002_harden.sql`
 3. `supabase/migrations/20261130000001_password_reset_grants.sql`
+4. `supabase/migrations/20261130000002_password_reset_rate_limit.sql`
 
-The last migration is required for password reset. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
+The last two migrations are required for password reset. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
 
 ## Run locally
 
@@ -79,9 +82,10 @@ Password reset uses a Supabase recovery link delivered by Resend:
 
 1. The administrator enters the configured email at `/forgot-password`.
 2. The server returns the same generic response whether or not the address matches, and only the recorded administrator receives email.
-3. The emailed link opens `/auth/callback`, which verifies the recovery token and creates a short-lived, single-use grant.
-4. `/reset-password` requires both the verified recovery session and that grant. An ordinary dashboard session cannot change the password.
-5. A successful change consumes the grant, expires the cookie, signs out globally and returns the administrator to `/login`.
+3. Matching requests are throttled in PostgreSQL to one email per 60 seconds and at most five per rolling 24 hours, across all server instances. Throttled requests keep the same generic response.
+4. The emailed link opens `/auth/callback`, which verifies the recovery token and creates a short-lived, single-use grant.
+5. `/reset-password` requires both the verified recovery session and that grant. An ordinary dashboard session cannot change the password.
+6. A successful change consumes the grant, expires the cookie, signs out globally and returns the administrator to `/login`.
 
 Reset email uses `RESEND_API_KEY` and `EMAIL_FROM`, not dashboard-managed email secrets, so recovery works before the first dashboard configuration. Verify the sender domain in Resend before deployment.
 
@@ -97,7 +101,7 @@ npm start
 
 ## Deployment
 
-1. Create the Supabase project and apply the three migrations.
+1. Create the Supabase project and apply the four migrations.
 2. Verify the sending domain in Resend.
 3. Set all required environment variables, including the production `NEXT_PUBLIC_SITE_URL`.
 4. Deploy and start the Next.js server with Node.js so startup bootstrap can run.

@@ -91,8 +91,8 @@ Call `resetPasswordForEmail()` and configure Resend SMTP separately in the Supab
 Add a committed `.env.example` and an explicit `.gitignore` exception for it. Document:
 
 ```text
-USEREMAIL=administrator@example.com
-PASSWORD=use-a-long-unique-password
+USEREMAIL=
+PASSWORD=
 RESEND_API_KEY=re_...
 EMAIL_FROM=Dr Olawole <hello@example.com>
 NEXT_PUBLIC_SITE_URL=https://your-site.example
@@ -150,12 +150,13 @@ Add `/forgot-password` with a noindex page and a Server Action:
 1. Validate and normalize the submitted email.
 2. Ensure bootstrap is initialized and load the administrator identity from `bootstrap_admin_user_id`.
 3. If the submitted email does not match that administrator, return the same generic success message without generating a link or calling Resend.
-4. For the administrator, call `admin.generateLink({ type: "recovery", email, options: { redirectTo: `${siteUrl()}/auth/callback` } })`.
-5. Build an application callback URL from the returned `hashed_token`, with `type=recovery` and a fixed reset destination. Do not email the Supabase project URL or trust a user-supplied redirect.
-6. Send the link through an environment-backed Resend helper using `RESEND_API_KEY` and `EMAIL_FROM`.
-7. Return the same generic success message for matching and non-matching valid addresses, including provider failures. Log operational failures server-side without the address, token, API key, or full provider response.
+4. Atomically claim a database-backed reset-request slot. Enforce one request per 60 seconds and at most five per rolling 24 hours per administrator across server instances. Return the same generic success message when throttled or when the claim cannot be checked.
+5. For the administrator, call `admin.generateLink({ type: "recovery", email, options: { redirectTo: `${siteUrl()}/auth/callback` } })`.
+6. Build an application callback URL from the returned `hashed_token`, with `type=recovery` and a fixed reset destination. Do not email the Supabase project URL or trust a user-supplied redirect.
+7. Send the link through an environment-backed Resend helper using `RESEND_API_KEY` and `EMAIL_FROM`.
+8. Return the same generic success message for matching and non-matching valid addresses, including provider failures. Log operational failures server-side without the address, token, API key, or full provider response.
 
-Supabase's own auth limits and the administrator-only eligibility check limit abuse. No unreliable in-memory rate limiter is added.
+Supabase's own auth limits and the administrator-only eligibility check limit abuse, backed by the application's persisted reset-request cooldown and daily cap.
 
 Response content is identical for matching and non-matching valid addresses. The design does not claim constant-time behavior: the administrator path performs additional network work. For this single-account site, identical content plus administrator-only delivery is the accepted enumeration trade-off.
 
@@ -231,7 +232,9 @@ Where practical, share the low-level Resend request code with `src/lib/notify/se
 - `src/app/forgot-password/page.tsx`, `actions.ts`, and `forgot-password-form.tsx`.
 - `src/app/reset-password/page.tsx`, `actions.ts`, and `reset-password-form.tsx`.
 - `src/lib/recovery-grant.ts` — grant creation, cookie handling, validation, and atomic consumption.
+- `src/lib/password-reset-limit.ts` — database-backed reset-request cooldown and daily-cap claim.
 - `supabase/migrations/20261130000001_password_reset_grants.sql` — service-role-only grant table.
+- `supabase/migrations/20261130000002_password_reset_rate_limit.sql` — reset-request throttling table and claim function.
 - `.env.example`.
 - Focused Vitest coverage for bootstrap, password validation, reset eligibility, callback behavior, and recovery grants.
 
@@ -240,6 +243,7 @@ Where practical, share the low-level Resend request code with `src/lib/notify/se
 - All bootstrap and Admin API operations remain in server-only modules.
 - Generic login and forgot-password response content avoids account enumeration; timing is intentionally not claimed to be indistinguishable.
 - Only the recorded administrator can receive a recovery email.
+- Reset requests are throttled in PostgreSQL per administrator (60-second cooldown, five per rolling day) so repeated requests cannot flood email or create unbounded rows.
 - Password changes require both a verified recovery session and a matching, unexpired, unused grant. An ordinary dashboard session cannot reset the password.
 - No service-role key, password, API key, or recovery token is returned to the client or logged.
 - Reset URLs come from `NEXT_PUBLIC_SITE_URL`, not request headers.
@@ -274,7 +278,7 @@ Manual verification before completion:
 ## Rollout
 
 1. Add `USEREMAIL`, `PASSWORD`, `RESEND_API_KEY`, `EMAIL_FROM`, and the production `NEXT_PUBLIC_SITE_URL` to the deployment environment.
-2. Apply `supabase/migrations/20261130000001_password_reset_grants.sql`, deploy the application, and apply the seed cleanup. Bootstrap itself uses the existing `app_config` table; the migration adds only the recovery-grant table.
+2. Apply `supabase/migrations/20261130000001_password_reset_grants.sql` and `supabase/migrations/20261130000002_password_reset_rate_limit.sql`, deploy the application, and apply the seed cleanup. Bootstrap itself uses the existing `app_config` table; the migrations add the recovery-grant and reset-throttling tables.
 3. On first startup, the existing magic-link administrator is initialized with the environment password once. On a truly fresh auth database, the user is created automatically.
 4. Complete a reset once to verify email delivery, then optionally remove `PASSWORD` from the environment. Keep the account email unchanged unless performing an explicit manual migration.
 

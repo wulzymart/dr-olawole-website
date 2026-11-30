@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureDefaultAdmin } from "@/lib/auth-bootstrap";
 import { sendAuthEmail } from "@/lib/notify/send";
+import { claimPasswordResetRequest } from "@/lib/password-reset-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendPasswordReset, type ForgotPasswordState } from "./actions";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth-bootstrap", () => ({ ensureDefaultAdmin: vi.fn() }));
 vi.mock("@/lib/notify/send", () => ({ sendAuthEmail: vi.fn() }));
+vi.mock("@/lib/password-reset-limit", () => ({ claimPasswordResetRequest: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 
 const generic =
@@ -49,6 +51,7 @@ describe("sendPasswordReset", () => {
       email: adminEmail,
     });
     vi.mocked(sendAuthEmail).mockResolvedValue({ ok: true });
+    vi.mocked(claimPasswordResetRequest).mockResolvedValue("allowed");
     generateLink.mockResolvedValue(recoveryLink());
     vi.mocked(createAdminClient).mockReturnValue({
       auth: { admin: { generateLink } },
@@ -92,6 +95,7 @@ describe("sendPasswordReset", () => {
       email: adminEmail,
       options: { redirectTo: "https://site.example/auth/callback" },
     });
+    expect(claimPasswordResetRequest).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
     expect(sendAuthEmail).toHaveBeenCalledWith(
       adminEmail,
       "Reset your dashboard password",
@@ -134,6 +138,31 @@ describe("sendPasswordReset", () => {
     });
     expect(sendAuthEmail).toHaveBeenCalled();
     expect(consoleError).toHaveBeenCalledWith("Password reset email delivery failed.");
+  });
+
+  it("returns the generic response without sending when the request is throttled", async () => {
+    vi.mocked(claimPasswordResetRequest).mockResolvedValue("throttled");
+
+    await expect(sendPasswordReset(initial, form(adminEmail))).resolves.toEqual({
+      ok: true,
+      message: generic,
+    });
+    expect(claimPasswordResetRequest).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+    expect(generateLink).not.toHaveBeenCalled();
+    expect(sendAuthEmail).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it("fails safely without sending when the request limit check errors", async () => {
+    vi.mocked(claimPasswordResetRequest).mockResolvedValue("error");
+
+    await expect(sendPasswordReset(initial, form(adminEmail))).resolves.toEqual({
+      ok: true,
+      message: generic,
+    });
+    expect(generateLink).not.toHaveBeenCalled();
+    expect(sendAuthEmail).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith("Password reset request limit check failed.");
   });
 
   it("returns the generic response when bootstrap is unavailable", async () => {
