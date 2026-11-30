@@ -2,7 +2,8 @@ import Link from "next/link";
 import { DateTime } from "luxon";
 import { AlertTriangle, ArrowRight, CheckCircle2, Circle, Phone, Video } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
-import { loadSettings } from "@/lib/booking/core";
+import { loadSettings, LIVE_STATUSES } from "@/lib/booking/core";
+import { buildDaySummaries, todayStatus } from "@/lib/booking/calendar";
 import { secretStatus } from "@/lib/secrets";
 import { fmtDateTime, fmtTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
@@ -21,7 +22,7 @@ export default async function Overview() {
   const dayEnd = now.endOf("day").toUTC().toISO()!;
   const weekEnd = now.plus({ days: 7 }).endOf("day").toUTC().toISO()!;
 
-  const [today, week, verify, drafts, upcoming, refunds, services, hours, keys] = await Promise.all([
+  const [today, week, verify, drafts, upcoming, refunds, services, hours, keys, dayRules, dayEx, dayBookings] = await Promise.all([
     supabase.from("bookings").select("id", { count: "exact", head: true }).eq("status", "confirmed").gte("start_at", dayStart).lte("start_at", dayEnd),
     supabase.from("bookings").select("id", { count: "exact", head: true }).eq("status", "confirmed").gte("start_at", now.toUTC().toISO()!).lte("start_at", weekEnd),
     supabase.from("bookings").select("*").eq("status", "awaiting_verification").order("created_at"),
@@ -31,11 +32,31 @@ export default async function Overview() {
     supabase.from("services").select("id", { count: "exact", head: true }).eq("is_active", true),
     supabase.from("availability_rules").select("id", { count: "exact", head: true }),
     secretStatus(),
+    supabase.from("availability_rules").select("weekday,start_time,end_time"),
+    supabase.from("availability_exceptions").select("on_date,is_closed,start_time,end_time").eq("on_date", now.toFormat("yyyy-MM-dd")),
+    supabase.from("bookings").select("*").in("status", [...LIVE_STATUSES]).gte("start_at", dayStart).lte("start_at", dayEnd).order("start_at"),
   ]);
 
   const toVerify = (verify.data ?? []) as Booking[];
   const next = (upcoming.data ?? []) as Booking[];
   const toRefund = (refunds.data ?? []) as Booking[];
+
+  const todayKey = now.toFormat("yyyy-MM");
+  const todayDays = buildDaySummaries({
+    month: todayKey,
+    tz: zone,
+    rules: (dayRules.data ?? []) as { weekday: number; start_time: string; end_time: string }[],
+    exceptions: (dayEx.data ?? []) as { on_date: string; is_closed: boolean; start_time: string | null; end_time: string | null }[],
+    bookings: (dayBookings.data ?? []) as Booking[],
+    now,
+    serviceMinutes: 15,
+    bufferMinutes: priv.buffer_minutes,
+    minNoticeHours: priv.min_notice_hours,
+    maxAdvanceDays: priv.max_advance_days,
+  });
+  const todaySummary = todayDays.find((d) => d.date === now.toFormat("yyyy-MM-dd"));
+  const todayView = todayStatus(todaySummary);
+  const todaySpans = (todaySummary?.windows ?? []).map((w) => `${w.start_time}–${w.end_time}`).join(", ");
 
   const paymentsReady =
     (priv.payments.paystack && keys.paystack_secret.saved) ||
@@ -81,6 +102,41 @@ export default async function Overview() {
           </Card>
         ))}
       </dl>
+
+      <section aria-labelledby="today" className="mt-10">
+        <h2 id="today" className="mb-3 font-display text-2xl font-semibold">Today</h2>
+        <Card>
+          {todayView.state === "booked" ? (
+            <ul className="divide-y">
+              {todayView.bookings.map((b) => (
+                <li key={b.id}>
+                  <Link href={`/dashboard/bookings/${b.id}`} className="flex flex-wrap items-center justify-between gap-3 p-5 hover:bg-mint-50">
+                    <span>
+                      <span className="block font-semibold">{b.patient_name}</span>
+                      <span className="text-sm text-muted-foreground">
+                        {fmtTime(b.start_at, zone)} to {fmtTime(b.end_at, zone)}, {b.service_name}
+                      </span>
+                    </span>
+                    <BookingStatusBadge status={b.status} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : todayView.state === "open" ? (
+            <CardContent className="p-6">
+              <p className="font-semibold">Open today {todaySpans}, nothing booked yet.</p>
+              <p className="mt-1 text-sm text-muted-foreground">When a patient books and pays, it appears here. Share the booking page to get started.</p>
+            </CardContent>
+          ) : (
+            <CardContent className="p-6">
+              <p className="font-semibold">No hours set for today.</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                <Link href="/dashboard/schedule" className="underline underline-offset-4">Set hours</Link> to open today for bookings.
+              </p>
+            </CardContent>
+          )}
+        </Card>
+      </section>
 
       {(toVerify.length > 0 || toRefund.length > 0) && (
         <section aria-labelledby="attention" className="mt-10">
