@@ -41,9 +41,9 @@ export default async function Overview() {
   const next = (upcoming.data ?? []) as Booking[];
   const toRefund = (refunds.data ?? []) as Booking[];
 
-  const todayKey = now.toFormat("yyyy-MM");
+  const monthKey = now.toFormat("yyyy-MM");
   const todayDays = buildDaySummaries({
-    month: todayKey,
+    month: monthKey,
     tz: zone,
     rules: (dayRules.data ?? []) as { weekday: number; start_time: string; end_time: string }[],
     exceptions: (dayEx.data ?? []) as { on_date: string; is_closed: boolean; start_time: string | null; end_time: string | null }[],
