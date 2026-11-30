@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { saveDateHours } from "@/app/dashboard/actions";
-import type { DaySummary } from "@/lib/booking/calendar";
+import { buildTimelineRows, type DaySummary } from "@/lib/booking/calendar";
 import { cn } from "@/lib/utils";
 
 function spanLabel(windows: DaySummary["windows"]) {
@@ -24,25 +24,7 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
     day.windows.length ? day.windows.map((w) => ({ ...w })) : [{ start_time: "09:00", end_time: "17:00" }],
   );
 
-  const rows: { time: string; booking?: DaySummary["bookings"][number] }[] = [];
-  const byStart = new Map(day.bookings.map((b) => [DateTime.fromISO(b.start_at).setZone(tz).toFormat("HH:mm"), b]));
-  day.windows.forEach((w, wi) => {
-    let t = DateTime.fromISO(`${day.date}T${w.start_time}`, { zone: tz });
-    const end = DateTime.fromISO(`${day.date}T${w.end_time}`, { zone: tz });
-    let guard = 0;
-    while (t < end && guard++ < 96) {
-      const key = t.toFormat("HH:mm");
-      const booking = byStart.get(key);
-      if (booking) {
-        rows.push({ time: key, booking });
-        t = DateTime.fromISO(booking.end_at).setZone(tz);
-      } else {
-        rows.push({ time: key });
-        t = t.plus({ minutes: 15 });
-      }
-    }
-    if (wi < day.windows.length - 1) rows.push({ time: "" });
-  });
+  const rows = buildTimelineRows(day, tz);
 
   const save = () =>
     start(async () => {

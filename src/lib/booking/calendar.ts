@@ -87,3 +87,52 @@ export function todayStatus(day: DaySummary | undefined): { state: TodayState; b
   if (day.bookings.length > 0) return { state: "booked", bookings: day.bookings };
   return { state: "open", bookings: [] };
 }
+
+export interface TimelineRow {
+  /** Grid time "HH:mm", or "" for a break separator between windows. */
+  time: string;
+  booking?: Booking;
+}
+
+/**
+ * Builds the rows for an expanded day: one per 15-minute tick inside each
+ * open window, with bookings placed over the ticks they occupy. A booking
+ * renders once, at the first tick inside its span, so legacy off-grid
+ * bookings still show and their span is never marked free. Bookings that
+ * fall outside every window (for example on a date closed after booking)
+ * are appended at the end so they are never hidden.
+ */
+export function buildTimelineRows(day: DaySummary, tz: string): TimelineRow[] {
+  const rows: TimelineRow[] = [];
+  const rendered = new Set<string>();
+  const at = (iso: string) => DateTime.fromISO(iso).setZone(tz);
+  // A tick is blocked when a 15-minute slot starting there would overlap a booking.
+  const blocking = (t: DateTime) => day.bookings.filter((b) => at(b.start_at) < t.plus({ minutes: 15 }) && t < at(b.end_at));
+  const ceilGrid = (t: DateTime) => t.set({ second: 0, millisecond: 0 }).plus({ minutes: (15 - (t.minute % 15)) % 15 });
+
+  day.windows.forEach((w, wi) => {
+    let t = DateTime.fromISO(`${day.date}T${w.start_time}`, { zone: tz });
+    const end = DateTime.fromISO(`${day.date}T${w.end_time}`, { zone: tz });
+    let guard = 0;
+    while (t < end && guard++ < 96) {
+      const key = t.toFormat("HH:mm");
+      const fresh = blocking(t).filter((b) => !rendered.has(b.id)).sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
+      if (fresh) {
+        rendered.add(fresh.id);
+        rows.push({ time: key, booking: fresh });
+        t = ceilGrid(at(fresh.end_at));
+      } else if (blocking(t).length > 0) {
+        t = t.plus({ minutes: 15 });
+      } else {
+        rows.push({ time: key });
+        t = t.plus({ minutes: 15 });
+      }
+    }
+    if (wi < day.windows.length - 1) rows.push({ time: "" });
+  });
+
+  for (const b of day.bookings) {
+    if (!rendered.has(b.id)) rows.push({ time: at(b.start_at).toFormat("HH:mm"), booking: b });
+  }
+  return rows;
+}

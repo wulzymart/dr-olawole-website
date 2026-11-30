@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DateTime } from "luxon";
-import { buildDaySummaries, todayStatus, type DaySummary } from "./calendar";
+import { buildDaySummaries, buildTimelineRows, todayStatus, type DaySummary } from "./calendar";
 import type { Booking } from "@/lib/types";
 
 const tz = "Africa/Lagos";
@@ -96,6 +96,41 @@ describe("todayStatus", () => {
     expect(todayStatus(mk([], [])).state).toBe("unscheduled");
     expect(todayStatus(mk([{ start_time: "16:45", end_time: "19:30" }], [])).state).toBe("open");
     expect(todayStatus(mk([{ start_time: "16:45", end_time: "19:30" }], [booking("2026-12-02T16:45:00+01:00", "2026-12-02T17:15:00+01:00")])).state).toBe("booked");
+  });
+});
+
+describe("buildTimelineRows", () => {
+  const mk = (windows: DaySummary["windows"], bookings: Booking[]) =>
+    ({ date: "2026-12-02", windows, bookings, freeStarts: [], isPast: false }) as DaySummary;
+
+  it("renders a booking on a closed date", () => {
+    const rows = buildTimelineRows(mk([], [booking("2026-12-02T16:45:00+01:00", "2026-12-02T17:15:00+01:00")]), tz);
+    expect(rows.filter((r) => r.booking).map((r) => r.booking!.id)).toEqual(["b1"]);
+  });
+
+  it("renders an off-grid legacy booking once and never marks its span free", () => {
+    const b = { ...booking("2026-12-02T16:47:00+01:00", "2026-12-02T17:17:00+01:00"), id: "legacy" };
+    const rows = buildTimelineRows(mk([{ start_time: "16:45", end_time: "19:30" }], [b]), tz);
+    const booked = rows.filter((r) => r.booking);
+    expect(booked).toHaveLength(1);
+    expect(booked[0].booking!.id).toBe("legacy");
+    const freeTimes = rows.filter((r) => !r.booking && r.time !== "").map((r) => r.time);
+    expect(freeTimes).not.toContain("16:45");
+    expect(freeTimes).not.toContain("17:00");
+    expect(freeTimes).toContain("17:30");
+  });
+
+  it("keeps the normal on-grid walk unchanged", () => {
+    const rows = buildTimelineRows(
+      mk([{ start_time: "16:45", end_time: "18:00" }], [booking("2026-12-02T16:45:00+01:00", "2026-12-02T17:15:00+01:00")]),
+      tz,
+    );
+    expect(rows.map((r) => (r.booking ? `booked@${r.time}` : r.time === "" ? "break" : `free@${r.time}`))).toEqual([
+      "booked@16:45",
+      "free@17:15",
+      "free@17:30",
+      "free@17:45",
+    ]);
   });
 });
 
