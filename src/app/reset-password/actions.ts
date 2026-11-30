@@ -44,6 +44,23 @@ export async function updatePassword(_: ResetPasswordState, formData: FormData):
     sameSite: "lax",
   });
 
-  await access.supabase.auth.signOut({ scope: "global" }).catch(() => undefined);
+  let globallySignedOut = false;
+  try {
+    const { error: signOutError } = await access.supabase.auth.signOut({ scope: "global" });
+    globallySignedOut = !signOutError;
+  } catch {
+    globallySignedOut = false;
+  }
+
+  if (!globallySignedOut) {
+    try {
+      await access.supabase.auth.signOut({ scope: "local" });
+    } catch {
+      // The grant and password are already consumed/updated; never restore either.
+    }
+    console.error("Password reset global sign-out failed.");
+    redirect("/forgot-password?error=signout");
+  }
+
   redirect("/login?reset=success");
 }

@@ -111,6 +111,41 @@ describe("updatePassword", () => {
     expect(redirect).toHaveBeenCalledWith("/login?reset=success");
   });
 
+  it("uses a truthful non-success redirect when global sign-out fails", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    signOut
+      .mockResolvedValueOnce({ error: { message: "global sign-out unavailable" } })
+      .mockResolvedValueOnce({ error: null });
+
+    await expect(updatePassword(initial, form("new-password-123", "new-password-123"))).rejects.toThrow(
+      "NEXT_REDIRECT",
+    );
+
+    expect(updateUser).toHaveBeenCalledWith({ password: "new-password-123" });
+    expect(signOut).toHaveBeenNthCalledWith(1, { scope: "global" });
+    expect(signOut).toHaveBeenNthCalledWith(2, { scope: "local" });
+    expect(redirect).toHaveBeenCalledWith("/forgot-password?error=signout");
+    expect(redirect).not.toHaveBeenCalledWith("/login?reset=success");
+    expect(errorLog).toHaveBeenCalledWith("Password reset global sign-out failed.");
+    errorLog.mockRestore();
+  });
+
+  it("still avoids the success redirect when both global and local sign-out throw", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    signOut
+      .mockRejectedValueOnce(new Error("global network failure"))
+      .mockRejectedValueOnce(new Error("local storage failure"));
+
+    await expect(updatePassword(initial, form("new-password-123", "new-password-123"))).rejects.toThrow(
+      "NEXT_REDIRECT",
+    );
+
+    expect(signOut).toHaveBeenNthCalledWith(2, { scope: "local" });
+    expect(redirect).toHaveBeenCalledWith("/forgot-password?error=signout");
+    expect(redirect).not.toHaveBeenCalledWith("/login?reset=success");
+    errorLog.mockRestore();
+  });
+
   it("returns a safe message when Supabase rejects the update", async () => {
     updateUser.mockResolvedValue({ data: { user: null }, error: { message: "weak password" } });
 

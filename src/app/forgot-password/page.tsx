@@ -10,6 +10,8 @@ export const metadata: Metadata = {
 const NOTICES: Record<string, string> = {
   expired: "That password-reset link has expired or was already used. Request a new one.",
   unavailable: "Password reset is temporarily unavailable. Please try again shortly.",
+  signout:
+    "Your password was changed, but some sessions could not be signed out. Sign out of any other devices, then sign in again with your new password.",
 };
 
 export default async function ForgotPasswordPage({
