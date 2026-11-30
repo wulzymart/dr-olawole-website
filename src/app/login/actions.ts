@@ -1,40 +1,28 @@
 "use server";
 
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { ensureDefaultAdmin } from "@/lib/auth-bootstrap";
+import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { createClient } from "@/lib/supabase/server";
-import { siteUrl } from "@/lib/utils";
 
-export type LoginState = { ok: boolean; message: string };
+export type LoginState = { ok: false; message: string };
 
-/**
- * Passwordless sign-in. A link is only sent when the address matches the
- * administrator email, and the reply is identical either way so the form
- * cannot be used to discover which address is the admin's.
- */
-export async function sendSignInLink(_: LoginState, formData: FormData): Promise<LoginState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const generic = { ok: true, message: "If that is the administrator address, a sign-in link is on its way. Check your inbox." };
-  if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, message: "Enter a valid email address." };
+/** Signs the single administrator in with an email and password. */
+export async function signIn(_: LoginState, formData: FormData): Promise<LoginState> {
+  const email = normaliseEmail(String(formData.get("email") ?? ""));
+  const password = String(formData.get("password") ?? "");
 
-  const { data } = await createAdminClient().from("app_config").select("value").eq("key", "admin_email").maybeSingle();
-  if (!data || data.value.toLowerCase() !== email) return generic;
+  if (!isValidEmail(email)) return { ok: false, message: "Enter a valid email address." };
+  if (!password) return { ok: false, message: "Enter your password." };
 
-  // Rate limit by letting Supabase's own limits apply; surface a friendly message if hit.
-  const h = await headers();
-  const origin = h.get("origin") || siteUrl();
+  const admin = await ensureDefaultAdmin();
+  if (!admin.ok) return { ok: false, message: "Sign-in is temporarily unavailable. Please try again shortly." };
+
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithOtp({
-    email,
-    options: { shouldCreateUser: true, emailRedirectTo: `${origin}/auth/callback` },
-  });
-  if (error) {
-    if (/rate|seconds|limit/i.test(error.message)) return { ok: false, message: "Too many requests. Please wait a minute and try again." };
-    console.error("sendSignInLink", error.message);
-    return { ok: false, message: "Could not send the link. Please try again shortly." };
-  }
-  return generic;
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) return { ok: false, message: "Email or password is incorrect." };
+
+  redirect("/dashboard");
 }
 
 export async function signOut() {

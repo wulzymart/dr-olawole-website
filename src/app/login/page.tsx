@@ -8,11 +8,17 @@ export const metadata: Metadata = { title: "Sign in", robots: { index: false, fo
 
 const NOTICES: Record<string, string> = {
   "not-admin": "That account does not have dashboard access.",
-  "link-expired": "That sign-in link has expired or was already used. Request a new one.",
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; reset?: string }>;
+}) {
+  const { error, reset } = await searchParams;
+  const notice =
+    (error ? NOTICES[error] : undefined) ??
+    (reset === "success" ? "Your password has been reset. Sign in with your new password." : undefined);
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (user) {
@@ -28,9 +34,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <div className="flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-sm">
           <h1 className="display-3">Dashboard sign in</h1>
-          <p className="mt-3 text-muted-foreground">Enter your email and we will send you a one-time link. No password to remember.</p>
+          <p className="mt-3 text-muted-foreground">Enter your email and password to access the dashboard.</p>
           <div className="mt-8">
-            <LoginForm notice={error ? NOTICES[error] : undefined} />
+            <LoginForm notice={notice} />
           </div>
           <Link href="/" className="mt-10 inline-block text-sm text-muted-foreground underline lg:hidden">Back to the website</Link>
         </div>
