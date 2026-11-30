@@ -237,7 +237,7 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
         {/* 2. Time */}
         <section id="step-time" aria-labelledby="h-time" className="scroll-mt-28">
           <StepHeading n={2} id="h-time">Pick a day and time</StepHeading>
-          <p className="mt-2 text-sm text-muted-foreground">Times are shown in your time zone ({tz.replace("_", " ")}).</p>
+          <p className="mt-2 text-sm text-muted-foreground">Times are shown in your time zone ({tz.replace("_", " ")}) and step every 15 minutes.</p>
           <div className="mt-6 grid gap-8 md:grid-cols-[auto_1fr]">
             <div className="rounded-2xl border border-border bg-white p-3 sm:p-4 [--rdp-accent-color:var(--pine-900)] [--rdp-accent-background-color:var(--mint-200)] [--rdp-day-height:2.75rem] [--rdp-day-width:2.75rem]">
               <DayPicker

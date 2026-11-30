@@ -12,6 +12,7 @@ import { notifyPatient, sendEmail } from "@/lib/notify/send";
 import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
 import { sanitizeRich } from "@/lib/sanitize";
+import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
 import type { Booking, BookingStatus } from "@/lib/types";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
@@ -98,7 +99,6 @@ export async function saveProfile(raw: unknown): Promise<ActionResult> {
 /* Booking rules, payments, notifications                              */
 /* ------------------------------------------------------------------ */
 const rulesSchema = z.object({
-  slot_interval_minutes: z.number().int().min(5).max(120),
   buffer_minutes: z.number().int().min(0).max(120),
   min_notice_hours: z.number().int().min(0).max(720),
   max_advance_days: z.number().int().min(1).max(365),
@@ -114,7 +114,7 @@ export async function saveBookingRules(raw: unknown): Promise<ActionResult> {
   if (!p.success) return fail(firstIssue(p.error));
   const { error } = await supabase
     .from("private_settings")
-    .update({ ...p.data, default_meet_url: p.data.default_meet_url || null, phone_instructions: p.data.phone_instructions || null })
+    .update({ ...p.data, slot_interval_minutes: 15, default_meet_url: p.data.default_meet_url || null, phone_instructions: p.data.phone_instructions || null })
     .eq("id", 1);
   if (error) return fail("Could not save the booking rules.");
   return ok("Booking rules saved");
@@ -189,7 +189,7 @@ const serviceSchema = z.object({
   name: z.string().trim().min(2, "Give the consultation a name").max(80),
   summary: z.string().trim().max(160),
   description: z.string().trim().max(1200),
-  duration_minutes: z.number().int().min(5, "Minimum 5 minutes").max(480),
+  duration_minutes: z.number().int().min(15, "Minimum 15 minutes").max(480).refine((n) => n % 15 === 0, "Consultation length must be in 15-minute steps."),
   price_ngn: z.string().trim().min(1, "Enter a price in naira (0 for free)"),
   price_usd: z.string().trim(),
   modes: z.array(z.enum(["meet", "phone", "whatsapp"])).min(1, "Choose at least one way to meet"),
@@ -263,7 +263,10 @@ export async function saveWeeklyHours(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = weeklySchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  for (const r of p.data) if (r.end_time <= r.start_time) return fail("Each period must end after it starts.");
+  for (const r of p.data) {
+    if (!isGridHHMM(r.start_time) || !isGridHHMM(r.end_time)) return fail("Use quarter-hour times like 16:45.");
+    if (r.end_time <= r.start_time) return fail("Each period must end after it starts.");
+  }
   // Overlapping periods on one day would double-list slots.
   for (const day of [1, 2, 3, 4, 5, 6, 7]) {
     const list = p.data.filter((r) => r.weekday === day).sort((a, b) => a.start_time.localeCompare(b.start_time));
@@ -295,6 +298,9 @@ export async function addException(raw: unknown): Promise<ActionResult> {
   const p = exceptionSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
+  if (!d.is_closed && (!isGridHHMM(d.start_time!) || !isGridHHMM(d.end_time!))) {
+    return fail("Use quarter-hour times like 16:45.");
+  }
   const { error } = await supabase.from("availability_exceptions").insert({
     on_date: d.on_date,
     is_closed: d.is_closed,
@@ -310,6 +316,43 @@ export async function deleteException(id: string): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const { error } = await supabase.from("availability_exceptions").delete().eq("id", id);
   return error ? fail("Could not remove that date.") : ok("Removed");
+}
+
+/** Sets a date's hours: one row per window, or a single closed row. Date-only, never touches the weekly template. */
+const dateHoursSchema = z.object({
+  on_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date"),
+  is_closed: z.boolean(),
+  windows: z
+    .array(z.object({ start_time: z.string().regex(hhmm), end_time: z.string().regex(hhmm) }))
+    .max(8),
+  note: z.string().trim().max(160).nullable().optional(),
+});
+
+export async function saveDateHours(raw: unknown): Promise<ActionResult> {
+  const { supabase } = await requireAdmin();
+  const p = dateHoursSchema.safeParse(raw);
+  if (!p.success) return fail(firstIssue(p.error));
+  const d = p.data;
+  const { site } = await loadSettings();
+  if (d.on_date < DateTime.now().setZone(site.timezone).toFormat("yyyy-MM-dd")) {
+    return fail("That date has passed.");
+  }
+  if (!d.is_closed && d.windows.length === 0) return fail("Add at least one time window, or mark the day as closed.");
+  const gridErr = d.is_closed ? null : validateWindows(d.windows);
+  if (gridErr) return fail(gridErr);
+  const del = await supabase.from("availability_exceptions").delete().eq("on_date", d.on_date);
+  if (del.error) return fail("Could not update that date.");
+  if (d.is_closed) {
+    const { error } = await supabase
+      .from("availability_exceptions")
+      .insert({ on_date: d.on_date, is_closed: true, start_time: null, end_time: null, note: d.note || null });
+    if (error) return fail("Could not update that date.");
+    return ok("Day marked as time off");
+  }
+  const rows = d.windows.map((w) => ({ on_date: d.on_date, is_closed: false, start_time: w.start_time, end_time: w.end_time, note: d.note || null }));
+  const { error } = await supabase.from("availability_exceptions").insert(rows);
+  if (error) return fail("Could not update that date.");
+  return ok("Hours saved for that date");
 }
 
 /* ------------------------------------------------------------------ */
@@ -481,6 +524,7 @@ export async function rescheduleBooking(raw: unknown): Promise<ActionResult> {
   await requireAdmin();
   const p = resched.safeParse(raw);
   if (!p.success) return fail("Choose a date and a time.");
+  if (!isGridHHMM(p.data.time)) return fail("Use quarter-hour times like 16:45.");
   const b = await getBooking(p.data.id);
   if (!b) return fail("Booking not found.");
   const { site, priv } = await loadSettings();

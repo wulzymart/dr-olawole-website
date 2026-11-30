@@ -71,9 +71,9 @@ export function WeeklyHours({ rules }: { rules: Rule[] }) {
               {!open && <p className="py-1.5 text-muted-foreground">Not available</p>}
               {list.map((p, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-2">
-                  <Input type="time" aria-label={`${name} start`} value={p.start_time} onChange={(e) => update(d, i, { start_time: e.target.value })} className="w-32" required />
+                  <Input type="time" step={900} aria-label={`${name} start`} value={p.start_time} onChange={(e) => update(d, i, { start_time: e.target.value })} className="w-32" required />
                   <span aria-hidden className="text-muted-foreground">to</span>
-                  <Input type="time" aria-label={`${name} end`} value={p.end_time} onChange={(e) => update(d, i, { end_time: e.target.value })} className="w-32" required />
+                  <Input type="time" step={900} aria-label={`${name} end`} value={p.end_time} onChange={(e) => update(d, i, { end_time: e.target.value })} className="w-32" required />
                   <Button
                     type="button"
                     variant="ghost"
@@ -149,10 +149,10 @@ export function Exceptions({ items }: { items: Exception[] }) {
         </div>
         {!closed && (
           <div className="flex flex-wrap items-center gap-2">
-            <Input type="time" aria-label="Special start" value={from} onChange={(e) => setFrom(e.target.value)} className="w-32" />
+            <Input type="time" step={900} aria-label="Special start" value={from} onChange={(e) => setFrom(e.target.value)} className="w-32" />
             <span aria-hidden className="text-muted-foreground">to</span>
-            <Input type="time" aria-label="Special end" value={to} onChange={(e) => setTo(e.target.value)} className="w-32" />
-            <span className="text-sm text-muted-foreground">Replaces your usual hours on this date.</span>
+            <Input type="time" step={900} aria-label="Special end" value={to} onChange={(e) => setTo(e.target.value)} className="w-32" />
+            <span className="text-sm text-muted-foreground">Replaces your usual hours on this date. Times snap to 15 minutes.</span>
           </div>
         )}
         <Button type="submit" variant="outline" className="w-fit" disabled={pending}>

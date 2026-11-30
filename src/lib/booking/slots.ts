@@ -43,7 +43,10 @@ function at(day: DateTime, hhmm: string) {
  * plus the buffer on both sides is clear of other bookings.
  */
 export function computeSlots(input: SlotInput): Record<string, string[]> {
-  const { tz, rules, exceptions, busy, now, durationMinutes, intervalMinutes, bufferMinutes } = input;
+  // intervalMinutes is accepted for compatibility but ignored: the whole
+  // product steps start times every 15 minutes (see grid.ts).
+  const { tz, rules, exceptions, busy, now, durationMinutes, bufferMinutes } = input;
+  void input.intervalMinutes;
   const earliest = now.plus({ hours: input.minNoticeHours });
   const latest = now.setZone(tz).plus({ days: input.maxAdvanceDays }).endOf("day");
 
@@ -77,7 +80,7 @@ export function computeSlots(input: SlotInput): Record<string, string[]> {
       for (
         let s = winStart;
         s.plus({ minutes: durationMinutes }) <= winEnd;
-        s = s.plus({ minutes: intervalMinutes })
+        s = s.plus({ minutes: 15 })
       ) {
         if (s < earliest || s > latest) continue;
         const slot = Interval.fromDateTimes(s, s.plus({ minutes: durationMinutes }));
