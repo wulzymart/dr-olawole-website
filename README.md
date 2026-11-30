@@ -1,36 +1,107 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dr Olawole website
 
-## Getting Started
+Personal website and private dashboard for Dr Olawole Olawale Martins. The public site includes profile, articles and consultation booking. The dashboard manages content, availability, bookings, payments, notifications and consultation notes.
 
-First, run the development server:
+## Requirements
+
+- Node.js 22 or later
+- npm
+- A Supabase project
+- A Resend account and a verified sending domain for password-reset email
+
+## Install
+
+```bash
+npm install
+```
+
+## Environment
+
+Copy the example file and replace every placeholder:
+
+```bash
+cp .env.example .env.local
+```
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | Canonical public origin used in recovery links. Use the production URL in production, with no path. |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key used by browser and RLS-bound server clients. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for bootstrap, recovery grants and trusted server operations. Never expose it to the browser. |
+| `SETTINGS_ENCRYPTION_KEY` | 32-byte base64 key used to encrypt dashboard-managed integration secrets. Generate with `openssl rand -base64 32`. |
+| `USEREMAIL` | Email address for the single dashboard administrator. |
+| `PASSWORD` | First-run password for that account. It is used only during initial bootstrap. |
+| `RESEND_API_KEY` | Server-only Resend API key used for password-reset email. |
+| `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
+| `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
+
+`.env*` is ignored by git; `.env.example` is the only committed environment file. Never commit real credentials.
+
+## Database setup
+
+Apply the migrations in this order, using the Supabase SQL editor or Supabase CLI:
+
+1. `supabase/migrations/20261018000001_init.sql`
+2. `supabase/migrations/20261018000002_harden.sql`
+3. `supabase/migrations/20261130000001_password_reset_grants.sql`
+
+The last migration is required for password reset. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
+
+## Run locally
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000`. The dashboard is at `/login`, and the public site is at `/`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+When the Node.js server starts, it initializes the administrator from `USEREMAIL` and `PASSWORD`. Use a development Supabase project first: running the app with production credentials can create the account in that project. If the first-run values are absent, the public site still runs and sign-in reports that it is unavailable.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Administrator bootstrap
 
-## Learn More
+Bootstrap runs automatically at server startup and retries on login or reset requests if startup was temporarily unavailable. It is idempotent and create-only after success.
 
-To learn more about Next.js, take a look at the following resources:
+- On a fresh project, the account is created with a confirmed email and the `admins` row is added.
+- On an existing magic-link installation, the matching account receives the environment password once and is recorded as initialized.
+- Later changes to `PASSWORD` do not change the account password. Use the reset flow to change it.
+- After successful initialization, `PASSWORD` may be removed from the deployment environment.
+- If `USEREMAIL` remains configured, it must match the initialized account. Changing it causes bootstrap to fail closed rather than create a second administrator.
+- To change the account email deliberately, update the Supabase Auth user and `app_config.admin_email` together, keep `bootstrap_admin_user_id` pointing at the same user, then update `USEREMAIL`. Do not simply point `USEREMAIL` at a new address.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Passwords require at least 12 characters and no more than 72 UTF-8 bytes. The byte limit comes from Supabase Auth's bcrypt constraint, so non-ASCII passwords can reach it before 72 characters.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Password sign-in and recovery
 
-## Deploy on Vercel
+Sign-in uses email and password through Supabase Auth. There is no public registration.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Password reset uses a Supabase recovery link delivered by Resend:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. The administrator enters the configured email at `/forgot-password`.
+2. The server returns the same generic response whether or not the address matches, and only the recorded administrator receives email.
+3. The emailed link opens `/auth/callback`, which verifies the recovery token and creates a short-lived, single-use grant.
+4. `/reset-password` requires both the verified recovery session and that grant. An ordinary dashboard session cannot change the password.
+5. A successful change consumes the grant, expires the cookie, signs out globally and returns the administrator to `/login`.
+
+Reset email uses `RESEND_API_KEY` and `EMAIL_FROM`, not dashboard-managed email secrets, so recovery works before the first dashboard configuration. Verify the sender domain in Resend before deployment.
+
+## Useful commands
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm start
+```
+
+## Deployment
+
+1. Create the Supabase project and apply the three migrations.
+2. Verify the sending domain in Resend.
+3. Set all required environment variables, including the production `NEXT_PUBLIC_SITE_URL`.
+4. Deploy and start the Next.js server with Node.js so startup bootstrap can run.
+5. Sign in with the configured email and initial password.
+6. Exercise one password reset, then remove `PASSWORD` if you no longer need the first-run value.
+
+The account is created only when the server runs with a reachable Supabase database and valid first-run configuration. Check deployment logs for the sanitized bootstrap failure reason if sign-in is unavailable.
