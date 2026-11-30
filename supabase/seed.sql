@@ -2,16 +2,8 @@
 -- Starter data. Safe to re-run. Everything here is editable on the dashboard.
 -- =====================================================================
 
--- IMPORTANT: replace with the email you will sign in with. Whoever signs up
--- with this address becomes the (only) administrator.
-insert into public.app_config (key, value)
-values ('admin_email', 'wulzymart@gmail.com')
-on conflict (key) do nothing;
-
-insert into public.admins (user_id)
-select id from auth.users
- where lower(email) = lower((select value from public.app_config where key = 'admin_email'))
-on conflict do nothing;
+-- The administrator is initialized at server startup from USEREMAIL and
+-- PASSWORD. Authentication bootstrap deliberately does not live in seed data.
 
 insert into public.site_settings (
   id, doctor_name, short_name, post_nominals, specialty, headline, tagline, short_bio, about_html,
