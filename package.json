@@ -28,7 +28,7 @@
     "date-fns": "^4.4.0",
     "lucide-react": "^1.59.0",
     "luxon": "^3.7.2",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "radix-ui": "^1.8.1",
     "react": "19.3.0",
     "react-day-picker": "^10.0.2",
@@ -48,7 +48,7 @@
     "@types/react-dom": "^19",
     "@types/sanitize-html": "^2.16.2",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^5.0.5"
