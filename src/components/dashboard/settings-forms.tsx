@@ -210,7 +210,6 @@ export function ProfileForm({ site }: { site: SiteSettings }) {
 export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
   const { pending, run } = useSave();
   const [v, setV] = useState({
-    slot_interval_minutes: String(priv.slot_interval_minutes),
     buffer_minutes: String(priv.buffer_minutes),
     min_notice_hours: String(priv.min_notice_hours),
     max_advance_days: String(priv.max_advance_days),
@@ -231,7 +230,6 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
         e.preventDefault();
         run(() =>
           saveBookingRules({
-            slot_interval_minutes: Number(v.slot_interval_minutes),
             buffer_minutes: Number(v.buffer_minutes),
             min_notice_hours: Number(v.min_notice_hours),
             max_advance_days: Number(v.max_advance_days),
@@ -243,8 +241,8 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
         );
       }}
     >
+      <p className="rounded-xl bg-mint-100 px-4 py-3 text-sm font-medium">Start times step every 15 minutes.</p>
       <div className="grid gap-5 sm:grid-cols-2">
-        {num("slot_interval_minutes", "Start times every (minutes)", "15 offers 9:00, 9:15, 9:30")}
         {num("buffer_minutes", "Gap after each consultation (minutes)", "Rest time between patients")}
         {num("min_notice_hours", "Earliest booking (hours ahead)", "Stops last-minute bookings")}
         {num("max_advance_days", "Furthest booking (days ahead)", "How far into the future")}

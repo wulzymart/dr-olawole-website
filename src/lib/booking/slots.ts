@@ -74,10 +74,13 @@ export function computeSlots(input: SlotInput): Record<string, string[]> {
     for (const w of windows) {
       const winStart = at(day, w.start);
       const winEnd = at(day, w.end);
+      // The whole product runs on a 15-minute grid; the caller-supplied
+      // interval is accepted for compatibility but ignored.
+      void input.intervalMinutes;
       for (
         let s = winStart;
         s.plus({ minutes: durationMinutes }) <= winEnd;
-        s = s.plus({ minutes: intervalMinutes })
+        s = s.plus({ minutes: 15 })
       ) {
         if (s < earliest || s > latest) continue;
         const slot = Interval.fromDateTimes(s, s.plus({ minutes: durationMinutes }));

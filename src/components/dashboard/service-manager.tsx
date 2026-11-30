@@ -159,8 +159,8 @@ export function ServiceManager({ services }: { services: Service[] }) {
                 <Textarea id="sv-desc" rows={3} value={draft.description} onChange={(e) => set("description", e.target.value)} maxLength={1200} />
               </Field>
               <div className="grid gap-5 sm:grid-cols-3">
-                <Field label="Length (minutes)" htmlFor="sv-dur">
-                  <Input id="sv-dur" type="number" min={5} max={480} step={5} value={draft.duration_minutes} onChange={(e) => set("duration_minutes", e.target.value)} required />
+                <Field label="Length (minutes)" htmlFor="sv-dur" hint="In 15-minute steps">
+                  <Input id="sv-dur" type="number" min={15} max={480} step={15} value={draft.duration_minutes} onChange={(e) => set("duration_minutes", e.target.value)} required />
                 </Field>
                 <Field label="Price in naira (₦)" htmlFor="sv-ngn" hint="0 means free">
                   <Input id="sv-ngn" inputMode="decimal" value={draft.price_ngn} onChange={(e) => set("price_ngn", e.target.value)} required />

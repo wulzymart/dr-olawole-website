@@ -5,6 +5,7 @@ import { createAdminClient } from "../supabase/admin";
 import { randomToken } from "../crypto";
 import { priceFor } from "../money";
 import { computeSlots, type Exception, type Rule } from "./slots";
+import { isGridZoned } from "./grid";
 import { getSecret } from "../secrets";
 import { notifyDoctor, notifyPatient } from "../notify/send";
 import { confirmationMessage } from "../notify/templates";
@@ -60,7 +61,7 @@ export async function availableSlots(service: Service, from: string, to: string)
     busy: busy ?? [],
     now: DateTime.now(),
     durationMinutes: service.duration_minutes,
-    intervalMinutes: priv.slot_interval_minutes,
+    intervalMinutes: 15,
     bufferMinutes: priv.buffer_minutes,
     minNoticeHours: priv.min_notice_hours,
     maxAdvanceDays: priv.max_advance_days,
@@ -112,6 +113,9 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
 
   // The slot must still be offered: re-derive it on the server, never trust the client.
   const startLocal = DateTime.fromISO(input.start).setZone(site.timezone);
+  if (!isGridZoned(input.start, site.timezone)) {
+    return { ok: false, error: "Times step every 15 minutes. Please choose an offered time.", field: "start" };
+  }
   const day = startLocal.toFormat("yyyy-MM-dd");
   const slots = await availableSlots(svc, day, day);
   const wanted = DateTime.fromISO(input.start).toUTC().toISO()!;
