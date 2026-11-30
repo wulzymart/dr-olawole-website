@@ -45,7 +45,6 @@ export interface SiteSettings {
 }
 
 export interface PrivateSettings {
-  slot_interval_minutes: number;
   buffer_minutes: number;
   min_notice_hours: number;
   max_advance_days: number;

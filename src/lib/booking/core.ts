@@ -61,7 +61,6 @@ export async function availableSlots(service: Service, from: string, to: string)
     busy: busy ?? [],
     now: DateTime.now(),
     durationMinutes: service.duration_minutes,
-    intervalMinutes: 15,
     bufferMinutes: priv.buffer_minutes,
     minNoticeHours: priv.min_notice_hours,
     maxAdvanceDays: priv.max_advance_days,

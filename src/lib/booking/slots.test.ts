@@ -10,7 +10,6 @@ const base = {
   busy: [],
   now: DateTime.fromISO("2026-10-18T00:00:00", { zone: tz }),
   durationMinutes: 30,
-  intervalMinutes: 30,
   bufferMinutes: 0,
   minNoticeHours: 0,
   maxAdvanceDays: 30,
@@ -25,8 +24,8 @@ describe("computeSlots", () => {
     expect(times(computeSlots(base), "2026-10-19")).toEqual(["09:00", "09:15", "09:30", "09:45", "10:00", "10:15", "10:30", "10:45", "11:00", "11:15", "11:30"]);
   });
 
-  it("steps every 15 minutes even when the caller asks for wider steps", () => {
-    const evening = computeSlots({ ...base, rules: [{ weekday: 2, start_time: "16:45", end_time: "19:30" }], durationMinutes: 30, intervalMinutes: 60, from: "2026-10-20", to: "2026-10-20" });
+  it("steps every 15 minutes inside an evening window", () => {
+    const evening = computeSlots({ ...base, rules: [{ weekday: 2, start_time: "16:45", end_time: "19:30" }], durationMinutes: 30, from: "2026-10-20", to: "2026-10-20" });
     expect(times(evening, "2026-10-20")[0]).toBe("16:45");
     expect(times(evening, "2026-10-20")).toContain("17:15");
   });

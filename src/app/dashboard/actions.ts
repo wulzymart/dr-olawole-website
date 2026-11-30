@@ -114,7 +114,7 @@ export async function saveBookingRules(raw: unknown): Promise<ActionResult> {
   if (!p.success) return fail(firstIssue(p.error));
   const { error } = await supabase
     .from("private_settings")
-    .update({ ...p.data, slot_interval_minutes: 15, default_meet_url: p.data.default_meet_url || null, phone_instructions: p.data.phone_instructions || null })
+    .update({ ...p.data, default_meet_url: p.data.default_meet_url || null, phone_instructions: p.data.phone_instructions || null })
     .eq("id", 1);
   if (error) return fail("Could not save the booking rules.");
   return ok("Booking rules saved");

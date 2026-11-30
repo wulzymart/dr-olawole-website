@@ -65,7 +65,6 @@ export function buildDaySummaries(args: {
           busy,
           now,
           durationMinutes: serviceMinutes,
-          intervalMinutes: 15,
           bufferMinutes,
           minNoticeHours,
           maxAdvanceDays,

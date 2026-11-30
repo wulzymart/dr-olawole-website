@@ -22,7 +22,6 @@ export interface SlotInput {
   busy: Busy[];
   now: DateTime;
   durationMinutes: number;
-  intervalMinutes: number;
   bufferMinutes: number;
   minNoticeHours: number;
   maxAdvanceDays: number;
@@ -43,10 +42,8 @@ function at(day: DateTime, hhmm: string) {
  * plus the buffer on both sides is clear of other bookings.
  */
 export function computeSlots(input: SlotInput): Record<string, string[]> {
-  // intervalMinutes is accepted for compatibility but ignored: the whole
-  // product steps start times every 15 minutes (see grid.ts).
+  // Start times always step every 15 minutes (see grid.ts).
   const { tz, rules, exceptions, busy, now, durationMinutes, bufferMinutes } = input;
-  void input.intervalMinutes;
   const earliest = now.plus({ hours: input.minNoticeHours });
   const latest = now.setZone(tz).plus({ days: input.maxAdvanceDays }).endOf("day");
 
