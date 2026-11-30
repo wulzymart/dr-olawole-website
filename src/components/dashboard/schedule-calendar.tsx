@@ -24,7 +24,7 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
     day.windows.length ? day.windows.map((w) => ({ ...w })) : [{ start_time: "09:00", end_time: "17:00" }],
   );
 
-  const rows: { time: string; label: string; booking?: DaySummary["bookings"][number] }[] = [];
+  const rows: { time: string; booking?: DaySummary["bookings"][number] }[] = [];
   const byStart = new Map(day.bookings.map((b) => [DateTime.fromISO(b.start_at).setZone(tz).toFormat("HH:mm"), b]));
   day.windows.forEach((w, wi) => {
     let t = DateTime.fromISO(`${day.date}T${w.start_time}`, { zone: tz });
@@ -34,14 +34,14 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
       const key = t.toFormat("HH:mm");
       const booking = byStart.get(key);
       if (booking) {
-        rows.push({ time: key, label: `${key} ${booking.patient_name} (${booking.duration_minutes} min)`, booking });
+        rows.push({ time: key, booking });
         t = DateTime.fromISO(booking.end_at).setZone(tz);
       } else {
-        rows.push({ time: key, label: `${key} Free` });
+        rows.push({ time: key });
         t = t.plus({ minutes: 15 });
       }
     }
-    if (wi < day.windows.length - 1) rows.push({ time: "", label: "— break —" });
+    if (wi < day.windows.length - 1) rows.push({ time: "" });
   });
 
   const save = () =>
@@ -58,7 +58,7 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
         <ul className="grid gap-1.5">
           {rows.map((r, i) =>
             r.time === "" ? (
-              <li key={i} className="py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{r.label}</li>
+              <li key={i} className="py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">— break —</li>
             ) : r.booking ? (
               <li key={i} className="flex items-center justify-between gap-3 rounded-lg bg-pine-900 px-3 py-2 text-sm text-cream">
                 <span className="font-semibold tabular-nums">{r.time}</span>

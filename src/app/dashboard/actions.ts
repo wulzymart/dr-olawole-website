@@ -263,9 +263,10 @@ export async function saveWeeklyHours(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = weeklySchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  const gridErr = validateWindows(p.data.map((r) => ({ start_time: r.start_time, end_time: r.end_time })));
-  if (gridErr) return fail(gridErr.includes("quarter-hour") ? gridErr : "Use quarter-hour times like 16:45.");
-  for (const r of p.data) if (r.end_time <= r.start_time) return fail("Each period must end after it starts.");
+  for (const r of p.data) {
+    if (!isGridHHMM(r.start_time) || !isGridHHMM(r.end_time)) return fail("Use quarter-hour times like 16:45.");
+    if (r.end_time <= r.start_time) return fail("Each period must end after it starts.");
+  }
   // Overlapping periods on one day would double-list slots.
   for (const day of [1, 2, 3, 4, 5, 6, 7]) {
     const list = p.data.filter((r) => r.weekday === day).sort((a, b) => a.start_time.localeCompare(b.start_time));
