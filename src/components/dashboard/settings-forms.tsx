@@ -323,7 +323,9 @@ export function PaymentsForm({
   const { pending, run } = useSave();
   const [pay, setPay] = useState(priv.payments);
   const [bank, setBank] = useState({ bank_name: "", account_name: "", account_number: "", note: "", ...priv.bank_details });
-  const card = (id: keyof typeof pay, title: string, blurb: string, children?: React.ReactNode) => (
+  // display_mode is Task 2's concern; the toggle cards only handle boolean gateways.
+  type PayToggleKey = Exclude<keyof typeof pay, "display_mode">;
+  const card = (id: PayToggleKey, title: string, blurb: string, children?: React.ReactNode) => (
     <section className="grid gap-4 rounded-2xl border bg-card p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
