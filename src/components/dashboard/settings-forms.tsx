@@ -323,7 +323,9 @@ export function PaymentsForm({
   const { pending, run } = useSave();
   const [pay, setPay] = useState(priv.payments);
   const [bank, setBank] = useState({ bank_name: "", account_name: "", account_number: "", note: "", ...priv.bank_details });
-  // display_mode is Task 2's concern; the toggle cards only handle boolean gateways.
+  // Task 2 removed bank transfer: paid bookings are gateway-only. The bank
+  // account fields below stay so existing details are kept in storage, but
+  // there is no on/off toggle card for transfer anymore.
   type PayToggleKey = Exclude<keyof typeof pay, "display_mode">;
   const card = (id: PayToggleKey, title: string, blurb: string, children?: React.ReactNode) => (
     <section className="grid gap-4 rounded-2xl border bg-card p-6">
@@ -359,14 +361,18 @@ export function PaymentsForm({
           </p>
         </>
       ))}
-      {card("bank_transfer", "Bank transfer", "Patients in Nigeria pay by transfer and you confirm it. Shown in naira only.", (
+      <section className="grid gap-4 rounded-2xl border bg-card p-6">
+        <div>
+          <h3 className="font-display text-xl font-semibold">Bank details on file</h3>
+          <p className="text-sm text-muted-foreground">Kept for your records. Patients can no longer pay by transfer — paid bookings go through a gateway.</p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Bank" htmlFor="b-bank"><Input id="b-bank" value={bank.bank_name} onChange={(e) => setBank({ ...bank, bank_name: e.target.value })} /></Field>
           <Field label="Account name" htmlFor="b-name"><Input id="b-name" value={bank.account_name} onChange={(e) => setBank({ ...bank, account_name: e.target.value })} /></Field>
           <Field label="Account number" htmlFor="b-num"><Input id="b-num" inputMode="numeric" value={bank.account_number} onChange={(e) => setBank({ ...bank, account_number: e.target.value })} /></Field>
           <Field label="Note to patients" htmlFor="b-note"><Input id="b-note" value={bank.note} onChange={(e) => setBank({ ...bank, note: e.target.value })} /></Field>
         </div>
-      ))}
+      </section>
       <div>
         <Button disabled={pending} onClick={() => run(() => savePayments({ payments: pay, bank_details: bank }))}>
           {pending ? <Loader2 className="animate-spin" /> : null} Save payment settings

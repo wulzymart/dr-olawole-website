@@ -58,7 +58,7 @@ export interface PrivateSettings {
   bank_hold_hours: number;
   default_meet_url: string | null;
   phone_instructions: string | null;
-  payments: { paystack: boolean; flutterwave: boolean; bank_transfer: boolean; display_mode: GatewayDisplayMode };
+  payments: { paystack: boolean; flutterwave: boolean; display_mode: GatewayDisplayMode };
   bank_details: { bank_name?: string; account_name?: string; account_number?: string; note?: string };
   google_calendar: { connected_email: string | null; calendar_id: string | null } | null;
   notify: { email: boolean; whatsapp: boolean; reminder_hours: number[] };

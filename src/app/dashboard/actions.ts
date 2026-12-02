@@ -138,12 +138,16 @@ export async function savePayments(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = paymentsSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  // Paid bookings are gateway-only, so a stored bank_transfer flag is stale:
-  // always delete the key rather than carrying it forward.
-  const { error } = await supabase
-    .from("private_settings")
-    .update({ ...p.data, payments: { ...p.data.payments, bank_transfer: false } })
-    .eq("id", 1);
+  // Paid bookings are gateway-only: the update replaces the whole payments
+  // JSON, so a legacy bank_transfer key stored from before is deleted
+  // rather than carried forward. The object is built key-by-key so the
+  // stale key can never be persisted, even if an old client still sends it.
+  const payments = {
+    paystack: p.data.payments.paystack,
+    flutterwave: p.data.payments.flutterwave,
+    display_mode: p.data.payments.display_mode,
+  };
+  const { error } = await supabase.from("private_settings").update({ ...p.data, payments }).eq("id", 1);
   if (error) return fail("Could not save the payment settings.");
   return ok("Payment settings saved");
 }

@@ -60,8 +60,7 @@ export default async function Overview() {
 
   const paymentsReady =
     (priv.payments.paystack && keys.paystack_secret.saved) ||
-    (priv.payments.flutterwave && keys.flutterwave_secret.saved) ||
-    (priv.payments.bank_transfer && Boolean(priv.bank_details.account_number));
+    (priv.payments.flutterwave && keys.flutterwave_secret.saved);
   const setup = [
     { done: (services.count ?? 0) > 0, label: "Add a consultation type with a price", href: "/dashboard/services" },
     { done: (hours.count ?? 0) > 0, label: "Set your weekly hours", href: "/dashboard/schedule" },

@@ -23,7 +23,6 @@ function makePriv(
     payments: {
       paystack: overrides.paystack ?? true,
       flutterwave: overrides.flutterwave ?? true,
-      bank_transfer: true, // legacy key stays in storage but must never surface a method
       display_mode: overrides.display_mode ?? "both",
     },
     bank_details: { bank_name: "Test Bank", account_name: "Doc", account_number: "0123456789" },
@@ -122,9 +121,18 @@ describe("enabledMethods", () => {
     ]);
   });
 
-  it("never returns bank_transfer, even in naira with transfer switched on", async () => {
-    const methods = await enabledMethods(makePriv({ display_mode: "both" }), "NGN");
+  it("never returns bank_transfer, and ignores a legacy stored key", async () => {
+    // Rows written before Task 2 may still carry bank_transfer in stored
+    // JSON; enabledMethods reads only the gateway flags, so the stale key
+    // can never surface a method.
+    const legacy = makePriv({ display_mode: "both" });
+    const withLegacyKey = {
+      ...legacy,
+      payments: { ...legacy.payments, bank_transfer: true } as typeof legacy.payments,
+    };
+    const methods = await enabledMethods(withLegacyKey, "NGN");
     expect(methods).not.toContain("bank_transfer");
+    expect(methods).toEqual(["paystack", "flutterwave"]);
   });
 
   it("returns nothing paid when no gateway is usable, with no transfer fallback", async () => {
