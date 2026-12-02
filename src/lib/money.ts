@@ -15,6 +15,11 @@ export function priceFor(service: Pick<Service, "price_ngn_kobo" | "price_usd_ce
   return { currency: "NGN" as const, minor: service.price_ngn_kobo };
 }
 
+/** True when the service costs nothing in the visitor's currency. Free is per currency: NGN 0 is free in Nigeria while USD 25 stays paid abroad. */
+export function isFreePrice(service: Pick<Service, "price_ngn_kobo" | "price_usd_cents">, currency: Currency) {
+  return priceFor(service, currency).minor === 0;
+}
+
 export function formatMoney(minor: number, currency: Currency) {
   if (minor === 0) return "Free";
   const major = minor / 100;

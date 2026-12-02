@@ -121,7 +121,11 @@ export async function saveBookingRules(raw: unknown): Promise<ActionResult> {
 }
 
 const paymentsSchema = z.object({
-  payments: z.object({ paystack: z.boolean(), flutterwave: z.boolean(), bank_transfer: z.boolean() }),
+  payments: z.object({
+    paystack: z.boolean(),
+    flutterwave: z.boolean(),
+    display_mode: z.enum(["both", "paystack_only", "flutterwave_only"]),
+  }),
   bank_details: z.object({
     bank_name: z.string().trim().max(120).optional(),
     account_name: z.string().trim().max(120).optional(),
@@ -134,10 +138,12 @@ export async function savePayments(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = paymentsSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  if (p.data.payments.bank_transfer && !p.data.bank_details.account_number) {
-    return fail("Add your account number before switching on bank transfer.");
-  }
-  const { error } = await supabase.from("private_settings").update(p.data).eq("id", 1);
+  // Paid bookings are gateway-only, so a stored bank_transfer flag is stale:
+  // always delete the key rather than carrying it forward.
+  const { error } = await supabase
+    .from("private_settings")
+    .update({ ...p.data, payments: { ...p.data.payments, bank_transfer: false } })
+    .eq("id", 1);
   if (error) return fail("Could not save the payment settings.");
   return ok("Payment settings saved");
 }
@@ -191,7 +197,7 @@ const serviceSchema = z.object({
   description: z.string().trim().max(1200),
   duration_minutes: z.number().int().min(15, "Minimum 15 minutes").max(480).refine((n) => n % 15 === 0, "Consultation length must be in 15-minute steps."),
   price_ngn: z.string().trim().min(1, "Enter a price in naira (0 for free)"),
-  price_usd: z.string().trim(),
+  price_usd: z.string().trim().min(1, "Enter a price in dollars"),
   modes: z.array(z.enum(["meet", "phone", "whatsapp"])).min(1, "Choose at least one way to meet"),
   is_active: z.boolean(),
   sort_order: z.number().int().min(0).max(999),
@@ -202,8 +208,14 @@ export async function saveService(raw: unknown): Promise<ActionResult> {
   const p = serviceSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
+  if (d.price_usd.trim() === "") return fail("Enter a price in dollars");
+  // majorToMinor strips everything but digits, so a minus sign would be
+  // silently dropped ("-5" → 500): reject negatives on the raw input.
+  if (d.price_ngn.trim().startsWith("-") || d.price_usd.trim().startsWith("-")) {
+    return fail("Prices cannot be negative (0 for free).");
+  }
   const ngn = majorToMinor(d.price_ngn);
-  const usd = d.price_usd === "" ? null : majorToMinor(d.price_usd);
+  const usd = majorToMinor(d.price_usd);
   const row = {
     name: d.name,
     summary: d.summary,

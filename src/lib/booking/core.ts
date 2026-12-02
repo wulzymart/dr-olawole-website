@@ -26,13 +26,24 @@ export async function loadSettings() {
   };
 }
 
-/** Which payment methods can actually be used right now (enabled and keyed). */
+/**
+ * Which payment methods can actually be used right now (switched on and keyed).
+ * Gateway-only: bank transfer is never offered. `display_mode` narrows the
+ * choice: "both" lets the patient pick among keyed gateways, while a
+ * single-gateway mode blocks paid booking when that gateway is unusable
+ * (misconfiguration must not silently fall back to the other gateway).
+ */
 export async function enabledMethods(priv: PrivateSettings, currency: Currency) {
+  const mode = priv.payments.display_mode ?? "both";
+  const paystackLive = mode !== "flutterwave_only" && priv.payments.paystack && (await getSecret("paystack_secret"));
+  const flutterwaveLive =
+    mode !== "paystack_only" && priv.payments.flutterwave && (await getSecret("flutterwave_secret"));
   const methods: PaymentMethod[] = [];
-  if (priv.payments.paystack && (await getSecret("paystack_secret"))) methods.push("paystack");
-  if (priv.payments.flutterwave && (await getSecret("flutterwave_secret"))) methods.push("flutterwave");
-  const b = priv.bank_details;
-  if (priv.payments.bank_transfer && b.account_number && currency === "NGN") methods.push("bank_transfer");
+  if (paystackLive) methods.push("paystack");
+  if (flutterwaveLive) methods.push("flutterwave");
+  // Currency is kept in the signature: Task 4/6 consume it and it documents
+  // that paid bookings are gateway-charged in the visitor's currency.
+  void currency;
   return methods;
 }
 
