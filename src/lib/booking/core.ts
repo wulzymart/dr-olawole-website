@@ -198,7 +198,9 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
  * later books as a guest, this visit links the new booking to their
  * account. It never throws, so confirmation emails always go out. Calendar
  * sync follows best-effort: a Google failure keeps the booking confirmed,
- * flags `pending`, queues a retry, and alerts the doctor. */
+ * flags `pending`, queues a retry, and alerts the doctor. The row is
+ * re-read after the sync attempt so the email carries the fresh Meet link
+ * and the doctor mail reports the real calendar status. */
 export async function afterConfirmed(b: Booking) {
   try {
     await tryClaimGuestBookingsForEmail(b.patient_email);
@@ -214,11 +216,22 @@ export async function afterConfirmed(b: Booking) {
       // Best-effort: the booking stands, the retry queue picks it up.
     }
   }
-  const msg = confirmationMessage(b, site, b.meeting_url ?? "", priv.phone_instructions);
-  await notifyPatient(priv, { email: b.patient_email, whatsapp: b.patient_whatsapp, phone: b.patient_phone }, msg);
+  const db = createAdminClient();
+  const { data: fresh } = await db.from("bookings").select("*").eq("id", b.id).maybeSingle();
+  const current = (fresh as Booking | null) ?? b;
+  const msg = confirmationMessage(current, site, current.meeting_url ?? "", priv.phone_instructions);
+  await notifyPatient(
+    priv,
+    { email: current.patient_email, whatsapp: current.patient_whatsapp, phone: current.patient_phone },
+    { ...msg, ics: { filename: `${current.reference}.ics`, content: msg.ics } },
+  );
+  const calendarLine =
+    current.calendar_status === "synced"
+      ? "Google Calendar: synced"
+      : "Google Calendar: pending — the event will be retried automatically";
   await notifyDoctor(
-    `New booking: ${b.patient_name}`,
-    `${b.service_name} on ${DateTime.fromISO(b.start_at).setZone(site.timezone).toFormat("ccc d LLL, h:mm a")}\nReference ${b.reference}`,
+    `New booking: ${current.patient_name}`,
+    `${current.service_name} on ${DateTime.fromISO(current.start_at).setZone(site.timezone).toFormat("ccc d LLL, h:mm a")}\nReference ${current.reference}\nContact: ${current.patient_email}, ${current.patient_phone}\nJoin: ${current.meeting_url ?? "link pending — sent once ready"}\n${calendarLine}`,
   );
 }
 

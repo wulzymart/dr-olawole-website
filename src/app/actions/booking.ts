@@ -17,7 +17,7 @@ import { getVisitorCurrency } from "@/lib/geo";
 import { requirePatient } from "@/lib/patient-auth";
 import { paystackInitialize } from "@/lib/payments/paystack";
 import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
-import { bankTransferMessage } from "@/lib/notify/templates";
+import { bankTransferMessage, cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
 import { notifyDoctor, notifyPatient } from "@/lib/notify/send";
 import { siteUrl } from "@/lib/utils";
 import type { Booking, PaymentMethod, Service } from "@/lib/types";
@@ -140,14 +140,28 @@ const moveInput = z.object({
   newStartIso: z.iso.datetime(),
 });
 
-/** Patient moves their own booking. Doctor moves are Task 6's (`doctorReschedule`). */
+/** Patient moves their own booking. Doctor moves are Task 6's (`doctorReschedule`).
+ * The patient gets a reschedule email with the new .ics. */
 export async function rescheduleAction(raw: unknown): Promise<SubmitResult> {
   const parsed = moveInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "Choose an offered day and time." };
   const { user } = await requirePatient("/account");
   try {
     const { calendarSyncHooks } = await import("@/lib/google/calendar");
-    await rescheduleBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, newStartIso: parsed.data.newStartIso, sync: calendarSyncHooks });
+    const { booking } = await rescheduleBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, newStartIso: parsed.data.newStartIso, sync: calendarSyncHooks });
+    try {
+      const { site, priv } = await loadSettings();
+      const moved = (await createAdminClient().from("bookings").select("*").eq("id", booking.id).maybeSingle()).data as Booking | null;
+      const current = moved ?? booking;
+      const msg = rescheduleMessage(current, site, current.meeting_url ?? "", priv.phone_instructions);
+      await notifyPatient(
+        priv,
+        { email: current.patient_email, whatsapp: current.patient_whatsapp, phone: current.patient_phone },
+        { ...msg, ics: { filename: `${current.reference}.ics`, content: msg.ics } },
+      );
+    } catch {
+      // Best-effort: the move stands even if the mail fails.
+    }
     return { ok: true, redirect: "/account" };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "We could not move your booking. Please try again." };
@@ -161,7 +175,8 @@ export type CancelResult = { ok: true; refundMinor: number } | { ok: false; erro
 /** Patient cancels their own booking. Doctor cancels are `doctorCancel` in the dashboard actions.
  * After the cancellation stands, the gateway refund runs best-effort: a
  * provider failure flags the booking for a manual refund but never
- * un-cancels it. */
+ * un-cancels it. The patient gets a cancellation email with the .ics, and
+ * the doctor is told who cancelled. */
 export async function cancelAction(raw: unknown): Promise<CancelResult> {
   const parsed = cancelInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "That booking could not be found." };
@@ -177,6 +192,25 @@ export async function cancelAction(raw: unknown): Promise<CancelResult> {
         // Best-effort: the cancellation stands; the refund row keeps its
         // "none" state and the doctor picks it up from the dashboard.
       }
+    }
+    try {
+      const { site, priv } = await loadSettings();
+      const { data } = await createAdminClient().from("bookings").select("*").eq("id", parsed.data.bookingId).maybeSingle();
+      const cancelled = data as Booking | null;
+      if (cancelled) {
+        const msg = cancellationMessage(cancelled, site, { refundMinor: result.refundMinor });
+        await notifyPatient(
+          priv,
+          { email: cancelled.patient_email, whatsapp: cancelled.patient_whatsapp, phone: cancelled.patient_phone },
+          { ...msg, ics: { filename: `${cancelled.reference}.ics`, content: msg.ics } },
+        );
+        await notifyDoctor(
+          `Cancelled by patient: ${cancelled.patient_name} (${cancelled.reference})`,
+          `${cancelled.patient_name} cancelled ${cancelled.service_name} on ${cancelled.start_at}. Refund owed: ${result.refundMinor}. Contact: ${cancelled.patient_email}, ${cancelled.patient_phone}`,
+        );
+      }
+    } catch {
+      // Best-effort: the cancellation stands even if the mail fails.
     }
     return result;
   } catch (e) {

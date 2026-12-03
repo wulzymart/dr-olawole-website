@@ -463,16 +463,13 @@ export function NotificationsForm({
   const { pending, run } = useSave();
   const [email, setEmail] = useState(priv.notify.email);
   const [wa, setWa] = useState(priv.notify.whatsapp);
-  const [hours, setHours] = useState(priv.notify.reminder_hours.join(", "));
   return (
     <div className="grid max-w-3xl gap-6">
       <section className="grid gap-5 rounded-2xl border bg-card p-6">
         <h3 className="font-display text-xl font-semibold">Reminders</h3>
         <div className="flex items-center gap-3"><Switch id="n-email" checked={email} onCheckedChange={setEmail} /><Label htmlFor="n-email">Send email confirmations and reminders</Label></div>
         <div className="flex items-center gap-3"><Switch id="n-wa" checked={wa} onCheckedChange={setWa} /><Label htmlFor="n-wa">Send WhatsApp confirmations and reminders</Label></div>
-        <Field label="Remind patients this many hours before" htmlFor="n-hours" hint="Separate with commas, for example 24, 1">
-          <Input id="n-hours" value={hours} onChange={(e) => setHours(e.target.value)} />
-        </Field>
+        <p className="text-sm text-muted-foreground">Reminders go out automatically 24 hours, 1 hour, and 2 minutes before each consultation.</p>
         <div>
           <Button
             disabled={pending}
@@ -481,7 +478,6 @@ export function NotificationsForm({
                 saveNotifications({
                   email,
                   whatsapp: wa,
-                  reminder_hours: hours.split(",").map((h) => Number(h.trim())).filter((n) => Number.isFinite(n) && n > 0),
                 }),
               )
             }

@@ -370,7 +370,11 @@ describe("patient cancelAction refund wiring", () => {
     expect(r).toEqual({ ok: true, refundMinor: 8000 });
     expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
     expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ refund_status: "manual" }));
-    expect(vi.mocked(notifyDoctor)).toHaveBeenCalledTimes(1);
+    // Manual fallback alert + patient-cancelled notification (Task 7 mails both sides).
+    expect(vi.mocked(notifyDoctor)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(notifyPatient)).toHaveBeenCalledTimes(1);
+    const cancelMail = vi.mocked(notifyPatient).mock.calls[0][2] as { subject: string };
+    expect(cancelMail.subject).toContain("cancelled");
   });
 
   it("never calls the provider when the cancel itself is invalid", async () => {

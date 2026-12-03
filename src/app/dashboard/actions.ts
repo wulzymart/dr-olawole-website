@@ -7,8 +7,9 @@ import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { setSecret, SECRET_KEYS, type SecretKey } from "@/lib/secrets";
 import { afterConfirmed, cancelBooking, executeRefund, loadSettings, rescheduleBooking as moveBooking } from "@/lib/booking/core";
-import { confirmationMessage, summaryMessage } from "@/lib/notify/templates";
+import { cancellationMessage, rescheduleMessage, summaryMessage } from "@/lib/notify/templates";
 import { notifyPatient, sendEmail } from "@/lib/notify/send";
+import { REMINDER_OFFSETS } from "@/lib/notify/reminders";
 import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
 import { sanitizeRich } from "@/lib/sanitize";
@@ -155,14 +156,16 @@ export async function savePayments(raw: unknown): Promise<ActionResult> {
 const notifySchema = z.object({
   email: z.boolean(),
   whatsapp: z.boolean(),
-  reminder_hours: z.array(z.number().int().min(1).max(168)).max(4),
 });
 
 export async function saveNotifications(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = notifySchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  const { error } = await supabase.from("private_settings").update({ notify: p.data }).eq("id", 1);
+  // Fixed reminder set: 24h, 1h, 2min. Custom hours are not accepted; the
+  // cron follows REMINDER_OFFSETS, so the stored value matches it.
+  const notify = { email: p.data.email, whatsapp: p.data.whatsapp, reminder_hours: [...REMINDER_OFFSETS] };
+  const { error } = await supabase.from("private_settings").update({ notify }).eq("id", 1);
   if (error) return fail("Could not save the reminder settings.");
   return ok("Reminder settings saved");
 }
@@ -555,11 +558,11 @@ export async function doctorReschedule(raw: unknown): Promise<ActionResult> {
     // A new time needs fresh reminders: the old "sent" marks belong to the old slot.
     await createAdminClient().from("bookings").update({ reminders_sent: {} }).eq("id", b.id);
     if (p.data.notify && ["confirmed", "awaiting_verification"].includes(moved.booking.status)) {
-      const msg = confirmationMessage(moved.booking, site, moved.booking.meeting_url ?? "", priv.phone_instructions);
+      const msg = rescheduleMessage(moved.booking, site, moved.booking.meeting_url ?? "", priv.phone_instructions);
       await notifyPatient(
         priv,
         { email: moved.booking.patient_email, whatsapp: moved.booking.patient_whatsapp, phone: moved.booking.patient_phone },
-        { ...msg, subject: `New time for your consultation (${moved.booking.reference})` },
+        { ...msg, ics: { filename: `${moved.booking.reference}.ics`, content: msg.ics } },
       );
     }
   } catch (e) {
@@ -574,7 +577,7 @@ const doctorCancelInput = z.object({ id: z.uuid(), reason: z.string().trim().max
 /** The doctor cancels any upcoming live booking with a full refund. The
  * cancellation stands first; the gateway refund then runs best-effort — a
  * provider failure flags the booking for a manual refund but never
- * un-cancels it. */
+ * un-cancels it. The patient gets a cancellation email with the .ics. */
 export async function doctorCancel(raw: unknown): Promise<ActionResult> {
   await requireAdmin();
   const p = doctorCancelInput.safeParse(raw);
@@ -592,6 +595,20 @@ export async function doctorCancel(raw: unknown): Promise<ActionResult> {
       } catch {
         // Best-effort: the cancellation stands; the doctor refunds manually.
       }
+    }
+    try {
+      const cancelled = await getBooking(p.data.id);
+      if (cancelled) {
+        const { site, priv } = await loadSettings();
+        const msg = cancellationMessage(cancelled, site, { refundMinor });
+        await notifyPatient(
+          priv,
+          { email: cancelled.patient_email, whatsapp: cancelled.patient_whatsapp, phone: cancelled.patient_phone },
+          { ...msg, ics: { filename: `${cancelled.reference}.ics`, content: msg.ics } },
+        );
+      }
+    } catch {
+      // Best-effort: the cancellation stands even if the mail fails.
     }
   } catch (e) {
     return fail(e instanceof Error ? e.message : "Could not cancel the booking.");

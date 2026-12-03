@@ -5,6 +5,17 @@ import type { PrivateSettings } from "../types";
 
 type EmailDeliveryResult = { ok: true } | { ok: false; reason: string };
 
+export interface EmailAttachment {
+  /** Display name, e.g. `CON-ABC123.ics`. */
+  filename: string;
+  /** Raw file content; encoded to base64 for the provider. */
+  content: string;
+}
+
+interface EmailOptions {
+  attachments?: EmailAttachment[];
+}
+
 async function deliverWithResend(
   key: string,
   from: string,
@@ -12,12 +23,17 @@ async function deliverWithResend(
   subject: string,
   html: string,
   text: string,
+  opts?: EmailOptions,
 ): Promise<EmailDeliveryResult> {
   try {
+    const attachments = opts?.attachments?.map((a) => ({
+      filename: a.filename,
+      content: Buffer.from(a.content, "utf8").toString("base64"),
+    }));
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, html, text }),
+      body: JSON.stringify({ from, to: [to], subject, html, text, ...(attachments ? { attachments } : {}) }),
     });
     if (!res.ok) return { ok: false, reason: `Email provider replied ${res.status}.` };
     return { ok: true };
@@ -26,10 +42,23 @@ async function deliverWithResend(
   }
 }
 
-export async function sendEmail(to: string, subject: string, html: string, text: string) {
-  const [key, from] = await Promise.all([getSecret("resend_api_key"), getSecret("email_from")]);
-  if (!key || !from) return { ok: false as const, reason: "Email is not configured." };
-  return deliverWithResend(key, from, to, subject, html, text);
+/** Never throws: every failure path resolves a typed failure, so a broken
+ * mail key can never break a paid booking flow. */
+export async function sendEmail(
+  to: string,
+  subject: string,
+  html: string,
+  text: string,
+  opts?: EmailOptions,
+): Promise<EmailDeliveryResult> {
+  try {
+    const [key, from] = await Promise.all([getSecret("resend_api_key"), getSecret("email_from")]);
+    if (!key || !from) return { ok: false as const, reason: "Email is not configured." };
+    return deliverWithResend(key, from, to, subject, html, text, opts);
+  } catch (e) {
+    console.error("sendEmail failed", e instanceof Error ? e.message : e);
+    return { ok: false as const, reason: "Email is not configured." };
+  }
 }
 
 /** Authentication email must work before dashboard integration settings exist. */
@@ -77,15 +106,25 @@ export async function sendWhatsApp(to: string, message: string) {
   return { ok: true as const };
 }
 
+export interface PatientMessage {
+  subject: string;
+  html: string;
+  text: string;
+  /** Calendar invite attached to the email when present (Resend attachment). */
+  ics?: EmailAttachment;
+}
+
 /** Sends over each enabled channel. Failures are logged, never thrown, so a
  * broken email key can never block a paid booking from confirming. */
 export async function notifyPatient(
   settings: Pick<PrivateSettings, "notify">,
   patient: { email: string; whatsapp: string | null; phone: string },
-  msg: { subject: string; html: string; text: string },
+  msg: PatientMessage,
 ) {
   const jobs: Promise<unknown>[] = [];
-  if (settings.notify.email) jobs.push(sendEmail(patient.email, msg.subject, msg.html, msg.text));
+  if (settings.notify.email) {
+    jobs.push(sendEmail(patient.email, msg.subject, msg.html, msg.text, msg.ics ? { attachments: [msg.ics] } : undefined));
+  }
   if (settings.notify.whatsapp) jobs.push(sendWhatsApp(patient.whatsapp || patient.phone, msg.text));
   const results = await Promise.allSettled(jobs);
   for (const r of results) {
