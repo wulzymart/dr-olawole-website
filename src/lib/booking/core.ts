@@ -9,6 +9,7 @@ import { isGridZoned } from "./grid";
 import { getSecret } from "../secrets";
 import { notifyDoctor, notifyPatient } from "../notify/send";
 import { confirmationMessage } from "../notify/templates";
+import { tryClaimGuestBookingsForEmail } from "../patient-auth";
 import { DEFAULT_SITE } from "../data";
 import type { Booking, Currency, PaymentMethod, PrivateSettings, Service, SiteSettings } from "../types";
 
@@ -181,9 +182,16 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
   return { ok: true, booking, needsPayment: !free };
 }
 
-/** Sends confirmations and tells the doctor. Safe to call once per confirmation. */
+/** Sends confirmations and tells the doctor. Safe to call once per confirmation.
+ * Claim runs best-effort first: when the patient verified their email and
+ * later books as a guest, this visit links the new booking to their
+ * account. It never throws, so confirmation emails always go out. */
 export async function afterConfirmed(b: Booking) {
-  const { site, priv } = await loadSettings();
+  try {
+    await tryClaimGuestBookingsForEmail(b.patient_email);
+  } catch {
+    // Best-effort claim: confirmation emails must still go out.
+  }  const { site, priv } = await loadSettings();
   const msg = confirmationMessage(b, site, b.meeting_url ?? "", priv.phone_instructions);
   await notifyPatient(priv, { email: b.patient_email, whatsapp: b.patient_whatsapp, phone: b.patient_phone }, msg);
   await notifyDoctor(
