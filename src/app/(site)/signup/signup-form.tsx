@@ -81,9 +81,6 @@ export function SignupForm({ next }: { next: string }) {
         <Button type="submit" size="lg" variant="outline" disabled={signInPending}>
           {signInPending ? <><Loader2 className="animate-spin" />Signing in</> : "Sign in"}
         </Button>
-        <Link href="/forgot-password" className="text-center text-sm text-muted-foreground underline underline-offset-4">
-          Forgot password?
-        </Link>
       </form>
     </div>
   );

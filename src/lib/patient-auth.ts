@@ -24,6 +24,16 @@ export function validatePatientSignup(
 }
 
 /**
+ * Escapes LIKE metacharacters so `ilike` behaves as an exact
+ * case-insensitive equality: `%`, `_` (SQL wildcards), `*` (the PostgREST
+ * wildcard, translated to `%`), and the backslash itself. Without this, an
+ * address like `john_doe@example.com` would also match `johnadoe@...`.
+ */
+export function escapeIlikeLiteral(value: string): string {
+  return value.replace(/[\\%_*]/g, (c) => `\\${c}`);
+}
+
+/**
  * Keeps redirect targets inside the app. External, protocol-relative, and
  * empty destinations fall back so a crafted ?next= cannot bounce a
  * patient off-site.
@@ -56,39 +66,46 @@ export async function getPatientProfile(userId: string): Promise<PatientProfile 
  * Links guest bookings to an account by email match, verified-email-only.
  * Returns the number of bookings claimed. Unverified accounts, unknown
  * accounts, and failures all resolve to 0 — this runs best-effort inside
- * `afterConfirmed`, which must never throw.
+ * `afterConfirmed` and on account page load, which must never throw.
+ *
+ * Case handling: the stored `patient_email` may carry any casing, so the
+ * match runs against `lower()` on the column side rather than relying on
+ * the input being pre-lowercased.
  */
 export async function linkGuestBookingsToUser(args: { email: string; userId: string }): Promise<number> {
-  const db = createAdminClient();
+  try {
+    const db = createAdminClient();
 
-  const { data } = await db.auth.admin.getUserById(args.userId);
-  if (!data.user || !data.user.email_confirmed_at) return 0;
+    const { data } = await db.auth.admin.getUserById(args.userId);
+    if (!data.user || !data.user.email_confirmed_at) return 0;
 
-  const { data: updated } = await db
-    .from("bookings")
-    .update({ user_id: args.userId })
-    .eq("patient_email", normaliseEmail(args.email))
-    .is("user_id", null)
-    .select("id");
-  return Array.isArray(updated) ? updated.length : 0;
+    const { data: updated } = await db
+      .from("bookings")
+      .update({ user_id: args.userId })
+      .ilike("patient_email", escapeIlikeLiteral(normaliseEmail(args.email)))
+      .is("user_id", null)
+      .select("id");
+    return Array.isArray(updated) ? updated.length : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /**
- * Best-effort claim used by `afterConfirmed`. Looks up the profile that
- * captured this email at signup, then delegates to the verified-email-only
- * link. Never throws.
+ * Best-effort claim used by `afterConfirmed` and the account page. Resolves
+ * the account through the admin user list by email (not via app tables),
+ * then delegates to the verified-email-only link. Never throws, never
+ * blocks confirmation emails or page rendering.
  */
 export async function tryClaimGuestBookingsForEmail(email: string): Promise<number> {
   try {
     const normalised = normaliseEmail(email);
     if (!normalised) return 0;
-    const { data: profile } = await createAdminClient()
-      .from("patient_profiles")
-      .select("user_id")
-      .eq("email", normalised)
-      .maybeSingle();
-    if (!profile) return 0;
-    return await linkGuestBookingsToUser({ email: normalised, userId: profile.user_id as string });
+    const { data, error } = await createAdminClient().auth.admin.listUsers();
+    if (error) return 0;
+    const match = data.users.find((u) => u.email && normaliseEmail(u.email) === normalised);
+    if (!match || !match.email_confirmed_at) return 0;
+    return await linkGuestBookingsToUser({ email: normalised, userId: match.id });
   } catch {
     return 0;
   }

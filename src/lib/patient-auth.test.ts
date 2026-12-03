@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  escapeIlikeLiteral,
   getPatientBookings,
   getPatientProfile,
   linkGuestBookingsToUser,
@@ -71,15 +72,23 @@ function booking(overrides: Partial<Booking> = {}): Booking {
 }
 
 /** A chainable Supabase query builder whose final await resolves `result`. */
-function chain(result: { data: unknown; error: unknown }) {
-  const q: Record<string, ReturnType<typeof vi.fn>> = {};
-  for (const method of ["select", "update", "upsert", "eq", "is", "order", "limit"]) {
+function chain(result: { data: unknown; error: unknown }): Record<string, ReturnType<typeof vi.fn>> & {
+  maybeSingle: ReturnType<typeof vi.fn>;
+  single: ReturnType<typeof vi.fn>;
+  then: (resolve: (value: unknown) => unknown) => Promise<unknown>;
+} {
+  const q = {} as Record<string, ReturnType<typeof vi.fn>>;
+  for (const method of ["select", "update", "upsert", "eq", "ilike", "is", "order", "limit"]) {
     q[method] = vi.fn().mockReturnValue(q);
   }
   q.maybeSingle = vi.fn().mockResolvedValue(result);
   q.single = vi.fn().mockResolvedValue(result);
-  q.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve);
-  return q;
+  (q as Record<string, unknown>).then = (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve);
+  return q as Record<string, ReturnType<typeof vi.fn>> & {
+    maybeSingle: ReturnType<typeof vi.fn>;
+    single: ReturnType<typeof vi.fn>;
+    then: (resolve: (value: unknown) => unknown) => Promise<unknown>;
+  };
 }
 
 describe("validatePatientSignup", () => {
@@ -226,8 +235,31 @@ describe("linkGuestBookingsToUser", () => {
 
     expect(from).toHaveBeenCalledWith("bookings");
     expect(builder.update).toHaveBeenCalledWith({ user_id: USER_ID });
-    expect(builder.eq).toHaveBeenCalledWith("patient_email", "patient@example.com");
+    // Case-insensitive on the column side, so mixed-case stored emails match.
+    expect(builder.ilike).toHaveBeenCalledWith("patient_email", "patient@example.com");
+    expect(builder.eq).not.toHaveBeenCalledWith("patient_email", expect.anything());
     expect(builder.is).toHaveBeenCalledWith("user_id", null);
+  });
+
+  it("escapes LIKE wildcards in the claim email", async () => {
+    const { builder } = mockAdmin(true, [{ id: "b1" }]);
+
+    await expect(linkGuestBookingsToUser({ email: "john_doe%*@example.com", userId: USER_ID })).resolves.toBe(1);
+    expect(builder.ilike).toHaveBeenCalledWith("patient_email", "john\\_doe\\%\\*@example.com");
+  });
+
+  it("never throws: an update failure resolves to 0", async () => {
+    const getUserById = vi.fn().mockResolvedValue({
+      data: { user: { id: USER_ID, email_confirmed_at: "2026-11-01T10:00:00.000Z" } },
+      error: null,
+    });
+    const builder = chain({ data: null, error: { message: "boom" } });
+    vi.mocked(createAdminClient).mockReturnValue({
+      auth: { admin: { getUserById } },
+      from: vi.fn().mockReturnValue(builder),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(linkGuestBookingsToUser({ email: "patient@example.com", userId: USER_ID })).resolves.toBe(0);
   });
 
   it("links nothing when the account does not exist", async () => {
@@ -247,28 +279,53 @@ describe("tryClaimGuestBookingsForEmail", () => {
     vi.clearAllMocks();
   });
 
-  it("returns 0 when no profile matches the email", async () => {
-    const from = vi.fn().mockReturnValue(chain({ data: null, error: null }));
-    vi.mocked(createAdminClient).mockReturnValue({ from } as unknown as ReturnType<typeof createAdminClient>);
-
-    await expect(tryClaimGuestBookingsForEmail("guest@example.com")).resolves.toBe(0);
-  });
-
-  it("delegates to the verified-only link once a profile matches", async () => {
-    const profileQuery = chain({ data: { user_id: USER_ID }, error: null });
+  it("resolves the account via the admin user list and links after verification", async () => {
     const linkQuery = chain({ data: [{ id: "b1" }], error: null });
     const getUserById = vi.fn().mockResolvedValue({
       data: { user: { id: USER_ID, email_confirmed_at: "2026-11-01T10:00:00.000Z" } },
       error: null,
     });
-    const from = vi.fn().mockImplementation((table: string) => (table === "patient_profiles" ? profileQuery : linkQuery));
+    const listUsers = vi.fn().mockResolvedValue({
+      data: { users: [{ id: USER_ID, email: "Patient@Example.com", email_confirmed_at: "2026-11-01T10:00:00.000Z" }] },
+      error: null,
+    });
+    const from = vi.fn().mockReturnValue(linkQuery);
     vi.mocked(createAdminClient).mockReturnValue({
-      auth: { admin: { getUserById } },
+      auth: { admin: { getUserById, listUsers } },
       from,
     } as unknown as ReturnType<typeof createAdminClient>);
 
     await expect(tryClaimGuestBookingsForEmail("PATIENT@example.com")).resolves.toBe(1);
     expect(linkQuery.update).toHaveBeenCalledWith({ user_id: USER_ID });
+  });
+
+  it("returns 0 when no admin user matches the email", async () => {
+    const linkQuery = chain({ data: [{ id: "b1" }], error: null });
+    const listUsers = vi.fn().mockResolvedValue({ data: { users: [] }, error: null });
+    const from = vi.fn().mockReturnValue(linkQuery);
+    vi.mocked(createAdminClient).mockReturnValue({
+      auth: { admin: { getUserById: vi.fn(), listUsers } },
+      from,
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(tryClaimGuestBookingsForEmail("guest@example.com")).resolves.toBe(0);
+    expect(linkQuery.update).not.toHaveBeenCalled();
+  });
+
+  it("returns 0 when the matched admin user is unverified", async () => {
+    const linkQuery = chain({ data: [{ id: "b1" }], error: null });
+    const listUsers = vi.fn().mockResolvedValue({
+      data: { users: [{ id: USER_ID, email: "patient@example.com", email_confirmed_at: null }] },
+      error: null,
+    });
+    const from = vi.fn().mockReturnValue(linkQuery);
+    vi.mocked(createAdminClient).mockReturnValue({
+      auth: { admin: { getUserById: vi.fn(), listUsers } },
+      from,
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(tryClaimGuestBookingsForEmail("patient@example.com")).resolves.toBe(0);
+    expect(linkQuery.update).not.toHaveBeenCalled();
   });
 
   it("never throws: a database failure resolves to 0", async () => {
@@ -277,6 +334,20 @@ describe("tryClaimGuestBookingsForEmail", () => {
     });
 
     await expect(tryClaimGuestBookingsForEmail("patient@example.com")).resolves.toBe(0);
+  });
+});
+
+describe("escapeIlikeLiteral", () => {
+  it("passes plain emails through unchanged", () => {
+    expect(escapeIlikeLiteral("patient@example.com")).toBe("patient@example.com");
+  });
+
+  it("escapes LIKE wildcards and the PostgREST wildcard", () => {
+    expect(escapeIlikeLiteral("john_doe%*@example.com")).toBe("john\\_doe\\%\\*@example.com");
+  });
+
+  it("escapes a literal backslash first", () => {
+    expect(escapeIlikeLiteral("a\\b@example.com")).toBe("a\\\\b@example.com");
   });
 });
 

@@ -191,7 +191,8 @@ export async function afterConfirmed(b: Booking) {
     await tryClaimGuestBookingsForEmail(b.patient_email);
   } catch {
     // Best-effort claim: confirmation emails must still go out.
-  }  const { site, priv } = await loadSettings();
+  }
+  const { site, priv } = await loadSettings();
   const msg = confirmationMessage(b, site, b.meeting_url ?? "", priv.phone_instructions);
   await notifyPatient(priv, { email: b.patient_email, whatsapp: b.patient_whatsapp, phone: b.patient_phone }, msg);
   await notifyDoctor(

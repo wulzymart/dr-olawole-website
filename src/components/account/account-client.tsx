@@ -83,6 +83,16 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
     hour: "numeric",
     minute: "2-digit",
   });
+  const paidAt = booking.paid_at
+    ? new Date(booking.paid_at).toLocaleString("en-NG", {
+        timeZone: timezone,
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : null;
 
   return (
     <div className="grid gap-8">
@@ -123,6 +133,40 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
           </Button>
         </div>
       )}
+
+      <section aria-labelledby="receipt" className="rounded-3xl border border-border bg-white p-6">
+        <h2 id="receipt" className="font-display text-xl font-semibold">
+          Receipt
+        </h2>
+        <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-muted-foreground">Amount charged</dt>
+            <dd className="font-semibold">
+              {booking.payment_status === "waived" ? "No charge" : formatMoney(booking.amount_minor, booking.currency)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Currency</dt>
+            <dd className="font-semibold">{booking.currency}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Payment method</dt>
+            <dd className="font-semibold">{booking.payment_method ?? "—"}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Payment status</dt>
+            <dd className="font-semibold">{paymentLabel(booking)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Payment reference</dt>
+            <dd className="font-semibold">{booking.payment_reference ?? booking.reference}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Date paid</dt>
+            <dd className="font-semibold">{paidAt ?? "—"}</dd>
+          </div>
+        </dl>
+      </section>
 
       <section className="rounded-3xl border border-border bg-white p-6">
         <h2 className="font-display text-xl font-semibold">Change this appointment</h2>
