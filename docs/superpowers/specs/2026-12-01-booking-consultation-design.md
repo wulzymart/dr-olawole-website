@@ -42,7 +42,7 @@ Today most of the booking machine already exists (`src/app/(site)/book/page.tsx`
 ## Non-goals
 
 - Pounds, euros, or any third currency. We stay NGN + USD. No currency picker.
-- Bank transfer / manual verification UI (removed). `awaiting_verification` and `pending_verification` survive only as read states for legacy rows; no code path creates them.
+- Bank transfer / manual verification UI for new bookings (removed — gateway-only for new bookings). `awaiting_verification` and `pending_verification` survive only as read/confirm states for legacy in-flight transfer rows; no code path creates them.
 - Two-way sync (personal Google events blocking app slots) in this pass, unless the builder finds it free via `freebusy.query`.
 - Changing the 15-minute grid, availability rules model, notes, or articles.
 
