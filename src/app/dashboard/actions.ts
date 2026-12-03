@@ -104,7 +104,6 @@ const rulesSchema = z.object({
   min_notice_hours: z.number().int().min(0).max(720),
   max_advance_days: z.number().int().min(1).max(365),
   hold_minutes: z.number().int().min(5).max(240),
-  bank_hold_hours: z.number().int().min(1).max(168),
   default_meet_url: z.url("Enter a full link starting with https://").or(z.literal("")).nullable(),
   phone_instructions: z.string().trim().max(500).nullable(),
 });
@@ -486,13 +485,16 @@ function refreshBooking(id: string) {
   revalidatePath(`/dashboard/bookings/${id}`);
 }
 
-/** The doctor has seen the transfer arrive: confirm the booking and tell the patient. */
+/** Legacy in-flight transfers only: the doctor has seen the transfer arrive.
+ * New bookings are gateway-only, so this path only ever fires for rows
+ * created before the cutover. Meet link seeds null (link-pending) and the
+ * calendar sync mints the fresh link via afterConfirmed. */
 export async function confirmBankPayment(id: string): Promise<ActionResult> {
   await requireAdmin();
   const b = await getBooking(id);
   if (!b) return fail("Booking not found.");
+  if (b.payment_method !== "bank_transfer") return fail("Only legacy transfer bookings use this path.");
   if (b.payment_status === "paid") return ok("Already confirmed");
-  const { priv } = await loadSettings();
   const { data, error } = await createAdminClient()
     .from("bookings")
     .update({
@@ -501,7 +503,7 @@ export async function confirmBankPayment(id: string): Promise<ActionResult> {
       payment_method: "bank_transfer",
       paid_at: new Date().toISOString(),
       hold_expires_at: null,
-      meeting_url: b.meeting_mode === "meet" ? (b.meeting_url ?? priv.default_meet_url) : b.meeting_url,
+      meeting_url: null,
     })
     .eq("id", id)
     .select("*")
@@ -555,9 +557,7 @@ export async function doctorReschedule(raw: unknown): Promise<ActionResult> {
   try {
     const { calendarSyncHooks } = await import("@/lib/google/calendar");
     const moved = await moveBooking({ bookingId: b.id, actor: "doctor", newStartIso: start.toUTC().toISO()!, sync: calendarSyncHooks });
-    // A new time needs fresh reminders: the old "sent" marks belong to the old slot.
-    await createAdminClient().from("bookings").update({ reminders_sent: {} }).eq("id", b.id);
-    if (p.data.notify && ["confirmed", "awaiting_verification"].includes(moved.booking.status)) {
+    if (p.data.notify && moved.booking.status === "confirmed") {
       const msg = rescheduleMessage(moved.booking, site, moved.booking.meeting_url ?? "", priv.phone_instructions);
       await notifyPatient(
         priv,
@@ -635,7 +635,23 @@ export async function markManualRefundComplete(id: string): Promise<ActionResult
 
 export async function markRefunded(id: string): Promise<ActionResult> {
   await requireAdmin();
-  const { error } = await createAdminClient().from("bookings").update({ payment_status: "refunded" }).eq("id", id);
+  const b = await getBooking(id);
+  if (!b) return fail("Booking not found.");
+  // Reconcile by reference: a refund already recorded through the refund
+  // path (succeeded or awaiting manual completion) is never overwritten —
+  // this only closes the loop for rows the refund path never touched.
+  if (b.refund_status === "succeeded" || b.refund_status === "manual") {
+    return ok(b.refund_status === "manual" ? "Already flagged for a manual refund — complete it above" : "Already refunded");
+  }
+  const owed = b.refund_amount_minor ?? (b.status === "cancelled" ? b.amount_minor : null);
+  const { error } = await createAdminClient()
+    .from("bookings")
+    .update({
+      payment_status: "refunded",
+      refund_status: "succeeded",
+      ...(owed == null ? {} : { refund_amount_minor: owed }),
+    })
+    .eq("id", id);
   if (error) return fail("Could not update the payment.");
   refreshBooking(id);
   return ok("Marked as refunded");

@@ -1,8 +1,10 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { CalendarPlus, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cancelAction, getRescheduleSlots, rescheduleAction } from "@/app/actions/booking";
 import { formatMoney } from "@/lib/money";
 import { MODE_LABEL, type Booking } from "@/lib/types";
 
@@ -127,7 +129,7 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
               <p className="rounded-xl bg-mint-100 p-4 text-sm">Your video link is being prepared and will be emailed to you.</p>
             ))}
           <Button asChild size="lg" variant="outline">
-            <a href={`/booking/${booking.reference}/calendar.ics`}>
+            <a href={`/booking/${booking.reference}/calendar.ics?t=${booking.access_token}`}>
               <CalendarPlus /> Add to calendar
             </a>
           </Button>
@@ -168,11 +170,97 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
         </dl>
       </section>
 
+      <ManageBooking booking={booking} timezone={timezone} />
+    </div>
+  );
+}
+
+function dayKeyLocal(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function keyInZone(iso: string, tz: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
+function timeInZone(iso: string, tz: string) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso)).toUpperCase();
+}
+
+/** Self-serve reschedule + cancel for a confirmed booking. Reschedule offers
+ * real availability (grid + double-booking exclusion, same as a fresh
+ * booking) and moves the patient to /account with a toast; cancel confirms
+ * twice, then reports the refund outcome inline. */
+function ManageBooking({ booking, timezone }: { booking: Booking; timezone: string }) {
+  const [pending, start] = useTransition();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [slotsByDay, setSlotsByDay] = useState<Record<string, string[]>>({});
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [newStart, setNewStart] = useState<string | null>(null);
+  const reqId = useRef(0);
+
+  const upcoming = booking.status === "confirmed" && new Date(booking.start_at).getTime() > Date.now();
+  const inside5h = upcoming && new Date(booking.start_at).getTime() - Date.now() < 5 * 3600 * 1000;
+
+  const loadSlots = useCallback(async () => {
+    const my = ++reqId.current;
+    setLoadingSlots(true);
+    const from = new Date();
+    const pad = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const fmt = (d: Date) => dayKeyLocal(d);
+    const res = await getRescheduleSlots({
+      bookingId: booking.id,
+      from: fmt(from),
+      to: fmt(pad(from, 61)),
+    });
+    if (my !== reqId.current) return;
+    if ("slots" in res) {
+      const grouped: Record<string, string[]> = {};
+      for (const iso of Object.values(res.slots).flat()) (grouped[keyInZone(iso, timezone)] ??= []).push(iso);
+      for (const k of Object.keys(grouped)) grouped[k].sort();
+      setSlotsByDay(grouped);
+    } else {
+      setNotice(res.error);
+    }
+    setLoadingSlots(false);
+  }, [booking.id, timezone]);
+
+  useEffect(() => {
+    if (moving && Object.keys(slotsByDay).length === 0 && !loadingSlots) void loadSlots();
+  }, [moving, slotsByDay, loadingSlots, loadSlots]);
+
+  function doReschedule() {
+    if (!newStart) return;
+    start(async () => {
+      const r = await rescheduleAction({ bookingId: booking.id, newStartIso: newStart });
+      if (r.ok) {
+        window.location.assign(r.redirect);
+        return;
+      }
+      setNotice(r.error);
+    });
+  }
+
+  function doCancel() {
+    start(async () => {
+      const r = await cancelAction({ bookingId: booking.id });
+      if (r.ok) {
+        window.location.assign("/account");
+        return;
+      }
+      setNotice(r.error);
+      setConfirmingCancel(false);
+    });
+  }
+
+  if (!upcoming) {
+    return (
       <section className="rounded-3xl border border-border bg-white p-6">
         <h2 className="font-display text-xl font-semibold">Change this appointment</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          Self-serve reschedule and cancellation arrive in the next update. To move or cancel for now, reply to your
-          confirmation email.
+          This appointment can no longer be moved or cancelled online. To book again, pick a new time.
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
           <Button asChild size="sm" variant="outline">
@@ -180,7 +268,101 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
           </Button>
         </div>
       </section>
-    </div>
+    );
+  }
+
+  const dayKeys = Object.keys(slotsByDay).sort();
+
+  return (
+    <section className="rounded-3xl border border-border bg-white p-6" aria-label="Change this appointment">
+      <h2 className="font-display text-xl font-semibold">Change this appointment</h2>
+      {notice && (
+        <p role="alert" className="mt-3 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+          {notice}
+        </p>
+      )}
+      {inside5h ? (
+        <p className="mt-2 text-sm text-muted-foreground">
+          This appointment starts within 5 hours, so it can no longer be moved or cancelled online. Reply to your
+          confirmation email and I will help.
+        </p>
+      ) : (
+        <div className="mt-4 grid gap-6">
+          <div className="grid gap-3">
+            <h3 className="font-semibold">Move to another time</h3>
+            {!moving ? (
+              <Button size="sm" variant="outline" className="w-fit" onClick={() => setMoving(true)}>
+                Choose a new time
+              </Button>
+            ) : (
+              <div className="grid gap-3">
+                {loadingSlots && <p className="text-sm text-muted-foreground" aria-live="polite">Checking open times…</p>}
+                {!loadingSlots && dayKeys.length === 0 && (
+                  <p className="text-sm text-muted-foreground">No open times in the next 60 days. Try again later.</p>
+                )}
+                {dayKeys.slice(0, 14).map((day) => (
+                  <details key={day} className="rounded-xl border border-border">
+                    <summary className="cursor-pointer px-4 py-2 text-sm font-semibold">
+                      {new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
+                    </summary>
+                    <div className="grid grid-cols-3 gap-2 p-4 sm:grid-cols-4">
+                      {slotsByDay[day].map((iso) => (
+                        <button
+                          key={iso}
+                          type="button"
+                          onClick={() => setNewStart(iso)}
+                          aria-pressed={newStart === iso}
+                          className={
+                            newStart === iso
+                              ? "h-10 cursor-pointer rounded-lg border-2 border-pine-900 bg-pine-900 text-sm font-semibold tabular-nums text-cream"
+                              : "h-10 cursor-pointer rounded-lg border-2 border-border bg-white text-sm font-semibold tabular-nums hover:border-pine-700"
+                          }
+                        >
+                          {timeInZone(iso, timezone)}
+                        </button>
+                      ))}
+                    </div>
+                  </details>
+                ))}
+                <div className="flex flex-wrap gap-3">
+                  <Button size="sm" disabled={pending || !newStart} onClick={doReschedule}>
+                    {pending ? "Moving…" : "Move to this time"}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setMoving(false); setNewStart(null); }}>
+                    Keep my time
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="grid gap-3 border-t border-border pt-6">
+            <h3 className="font-semibold">Cancel this appointment</h3>
+            <p className="text-sm text-muted-foreground">
+              {booking.amount_minor === 0
+                ? "Cancelling is free — no payment was taken."
+                : "Cancel more than 24 hours before and you get a full refund; inside 24 hours a 20% fee applies."}
+            </p>
+            {!confirmingCancel ? (
+              <Button size="sm" variant="outline" className="w-fit" disabled={pending} onClick={() => setConfirmingCancel(true)}>
+                Cancel appointment
+              </Button>
+            ) : (
+              <div className="grid gap-2">
+                <p id="patient-cancel-confirm" className="text-sm font-semibold">Are you sure? This cannot be undone.</p>
+                <div className="flex flex-wrap gap-3">
+                  <Button size="sm" variant="destructive" disabled={pending} onClick={doCancel}>
+                    {pending ? "Cancelling…" : "Yes, cancel it"}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmingCancel(false)}>
+                    Keep my appointment
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

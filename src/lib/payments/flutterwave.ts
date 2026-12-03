@@ -46,6 +46,7 @@ export async function flutterwaveVerifyByReference(reference: string) {
     amountMinor: Math.round(Number(json.data.amount) * 100),
     currency: json.data.currency as string,
     reference: json.data.tx_ref as string,
+    providerReference: String(json.data.id ?? json.data.flw_ref ?? json.data.tx_ref),
   };
 }
 

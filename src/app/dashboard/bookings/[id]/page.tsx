@@ -57,6 +57,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
               <Video /> Join video call
             </a>
           </Button>
+        ) : b.calendar_status === "failed" ? (
+          "Link failed — Google could not create the Meet link. Send the patient a link manually."
         ) : (
           "Link on its way — the Meet link appears here once Google creates it."
         )
@@ -68,7 +70,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
       "Google event",
       <span key="g" className="inline-flex flex-wrap items-center gap-2">
         <Badge variant={CALENDAR[b.calendar_status].variant}>{CALENDAR[b.calendar_status].label}</Badge>
-        {b.google_event_id && <span className="text-sm text-muted-foreground">Event {b.google_event_id}</span>}
+        {b.google_event_id && b.meeting_mode !== "meet" && <span className="text-sm text-muted-foreground">Event {b.google_event_id} (no video link needed)</span>}
+        {b.google_event_id && b.meeting_mode === "meet" && <span className="text-sm text-muted-foreground">Event {b.google_event_id}</span>}
       </span>,
     ],
     [

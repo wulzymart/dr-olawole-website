@@ -31,10 +31,12 @@ export async function loadSettings() {
 
 /**
  * Which payment methods can actually be used right now (switched on and keyed).
- * Gateway-only: bank transfer is never offered. `display_mode` narrows the
- * choice: "both" lets the patient pick among keyed gateways, while a
- * single-gateway mode blocks paid booking when that gateway is unusable
- * (misconfiguration must not silently fall back to the other gateway).
+ * Gateway-only: bank transfer is never offered — legacy rows still carry the
+ * value in the database, but no checkout path accepts it. `display_mode`
+ * narrows the choice: "both" lets the patient pick among keyed gateways,
+ * while a single-gateway mode blocks paid booking when that gateway is
+ * unusable (misconfiguration must not silently fall back to the other
+ * gateway).
  */
 export async function enabledMethods(priv: PrivateSettings, currency: Currency) {
   const mode = priv.payments.display_mode ?? "both";
@@ -90,7 +92,7 @@ export const bookingInput = z.object({
   serviceId: z.uuid(),
   start: z.iso.datetime(),
   mode: z.enum(["meet", "phone", "whatsapp"]),
-  method: z.enum(["paystack", "flutterwave", "bank_transfer"]).optional(),
+  method: z.enum(["paystack", "flutterwave"]).optional(),
   name: z.string().trim().min(2, "Enter your full name").max(120),
   email: z.email("Enter a valid email address").max(200),
   phone: z
@@ -152,7 +154,7 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
   }
 
   const start = DateTime.fromISO(input.start).toUTC();
-  const holdMinutes = input.method === "bank_transfer" ? priv.bank_hold_hours * 60 : priv.hold_minutes;
+  const holdMinutes = priv.hold_minutes;
   const row = {
     reference: newReference(),
     access_token: randomToken(),
@@ -178,7 +180,7 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
     payment_status: free ? "waived" : "unpaid",
     payment_method: free ? "free" : input.method,
     hold_expires_at: free ? null : DateTime.now().plus({ minutes: holdMinutes }).toUTC().toISO(),
-    meeting_url: input.mode === "meet" ? priv.default_meet_url : null,
+    meeting_url: null, // link-pending: the calendar sync mints the fresh Meet link, never the shared permanent one.
   };
 
   const { data, error } = await db.from("bookings").insert(row).select("*").single();
@@ -208,13 +210,14 @@ export async function afterConfirmed(b: Booking) {
     // Best-effort claim: confirmation emails must still go out.
   }
   const { site, priv } = await loadSettings();
-  if (b.meeting_mode === "meet") {
-    try {
-      const { syncAfterConfirmed } = await import("../google/calendar");
-      await syncAfterConfirmed(b);
-    } catch {
-      // Best-effort: the booking stands, the retry queue picks it up.
-    }
+  // Every confirmed booking is mirrored to the dedicated Google Calendar:
+  // meet-mode events carry the fresh Meet link, phone/WhatsApp events carry
+  // the call details in the description so nothing confirmed stays invisible.
+  try {
+    const { syncAfterConfirmed } = await import("../google/calendar");
+    await syncAfterConfirmed(b);
+  } catch {
+    // Best-effort: the booking stands, the retry queue picks it up.
   }
   const db = createAdminClient();
   const { data: fresh } = await db.from("bookings").select("*").eq("id", b.id).maybeSingle();
@@ -240,13 +243,18 @@ export { calendarSyncHooks } from "../google/calendar";
 
 /**
  * Marks a booking paid after the provider has been asked directly (never
- * from a redirect alone). Idempotent, and checks amount and currency.
+ * from a redirect alone). Idempotent, checks amount and currency.
+ * Gateway-only: only paystack/flutterwave settle here. The provider's
+ * transaction id is stored on `payment_reference` alongside our reference —
+ * it is the key the refund call needs when the gateway dashboard shows a
+ * different id from our booking reference.
  */
 export async function settlePayment(args: {
   reference: string;
   provider: "paystack" | "flutterwave";
   paidAmountMinor: number;
   paidCurrency: string;
+  providerReference?: string | null;
 }) {
   const db = createAdminClient();
   const { data } = await db.from("bookings").select("*").eq("reference", args.reference).maybeSingle();
@@ -269,7 +277,9 @@ export async function settlePayment(args: {
     status: "confirmed" as const,
     payment_status: "paid" as const,
     payment_method: args.provider,
-    payment_reference: args.reference,
+    // Provider transaction id when the verify call returned one; otherwise
+    // our reference stays the refund key.
+    payment_reference: args.providerReference || args.reference,
     paid_at: new Date().toISOString(),
     hold_expires_at: null,
   };
@@ -280,7 +290,7 @@ export async function settlePayment(args: {
     // so record it and alert the doctor to rebook or refund.
     await db
       .from("bookings")
-      .update({ payment_status: "paid", payment_reference: args.reference, paid_at: patch.paid_at })
+      .update({ payment_status: "paid", payment_reference: args.providerReference || args.reference, paid_at: patch.paid_at })
       .eq("id", b.id);
     await notifyDoctor(
       `Action needed: paid booking ${b.reference} lost its slot`,
@@ -317,42 +327,51 @@ export function refundDueMinor(booking: Booking, actor: "patient" | "doctor"): n
 
 /**
  * Runs a gateway refund for an already-cancelled booking and records the
- * outcome. Takes the booking's `payment_method` (paystack or flutterwave)
- * and never throws: a refused API call resolves `manual` with a doctor
- * alert, while a validation error (wrong method, zero amount, never paid)
- * records `failed`. Free bookings resolve `succeeded` with no gateway call
- * — nothing was ever charged.
+ * outcome. The refund key is the provider transaction id stored at settle
+ * (`payment_reference`), falling back to our reference for rows settled
+ * before the transaction id was stored. Takes the booking's `payment_method`
+ * (paystack or flutterwave) and never throws: a refused API call resolves
+ * `manual` with a doctor alert, while a validation error (wrong method,
+ * zero amount, never paid) records `failed`. Free bookings resolve
+ * `succeeded` with no gateway call — nothing was ever charged.
  */
 export async function executeRefund(booking: Booking, amountMinor: number): Promise<RefundStatus> {
   const db = createAdminClient();
-  const record = async (status: RefundStatus, paymentStatus: Booking["payment_status"]) => {
+  const record = async (status: RefundStatus, paymentStatus: Booking["payment_status"], refundAmountMinor?: number | null) => {
     await db
       .from("bookings")
-      .update({ refund_status: status, payment_status: paymentStatus })
+      .update({
+        refund_status: status,
+        payment_status: paymentStatus,
+        // Keep the owed amount on the row so markRefunded / markManualRefundComplete
+        // reconcile by reference — a second click never double-refunds.
+        ...(refundAmountMinor === undefined ? {} : { refund_amount_minor: refundAmountMinor }),
+      })
       .eq("id", booking.id);
     return status;
   };
+  if (booking.refund_status === "succeeded") return "succeeded";
   if (booking.amount_minor === 0) {
-    return record("succeeded", booking.payment_status);
+    return record("succeeded", booking.payment_status, 0);
   }
   if (amountMinor <= 0 || booking.payment_status !== "paid") {
-    return record("failed", booking.payment_status);
+    return record("failed", booking.payment_status, amountMinor > 0 ? amountMinor : booking.refund_amount_minor ?? null);
   }
   if (booking.payment_method !== "paystack" && booking.payment_method !== "flutterwave") {
-    return record("failed", booking.payment_status);
+    return record("failed", booking.payment_status, amountMinor);
   }
   const refund =
     booking.payment_method === "paystack"
       ? await paystackRefund({ reference: booking.payment_reference ?? booking.reference, amountMinor })
       : await flutterwaveRefund({ reference: booking.payment_reference ?? booking.reference, amountMinor });
-  if (refund.ok) return record("succeeded", "refunded");
+  if (refund.ok) return record("succeeded", "refunded", amountMinor);
   await notifyDoctor(
     `Manual refund needed: ${booking.reference}`,
     `${booking.patient_name} (${booking.patient_email}, ${booking.patient_phone}) is owed ${booking.currency} ${(
       amountMinor / 100
     ).toFixed(2)} for cancelled booking ${booking.reference}. The gateway refund did not go through — refund from your provider dashboard, then mark it complete.`,
   );
-  return record("manual", booking.payment_status);
+  return record("manual", booking.payment_status, amountMinor);
 }
 
 export type CalendarSyncHooks = {
@@ -360,7 +379,7 @@ export type CalendarSyncHooks = {
   onCancelled(b: Booking): Promise<void>;
 };
 
-const RESCHEDULABLE_DOCTOR: Booking["status"][] = ["confirmed", "pending_payment", "no_show"];
+const RESCHEDULABLE_DOCTOR: Booking["status"][] = ["confirmed", "pending_payment", "awaiting_verification", "no_show"];
 const CANCELLABLE_DOCTOR: Booking["status"][] = ["confirmed", "pending_payment", "awaiting_verification", "no_show"];
 
 function notFoundError(): Error {
@@ -441,6 +460,9 @@ export async function rescheduleBooking(args: {
     start_at: start.toISO()!,
     end_at: start.plus({ minutes: duration }).toISO()!,
     calendar_status: "pending" as const,
+    // A new time needs fresh reminders: the old "sent" marks belong to the
+    // old slot. Centralised here so patient and doctor moves both reset.
+    reminders_sent: {},
   };
   const { data: updated, error } = await db.from("bookings").update(patch).eq("id", booking.id).select("*").single();
   if (error || !updated) throw new Error("We could not move your booking. Please try again.");

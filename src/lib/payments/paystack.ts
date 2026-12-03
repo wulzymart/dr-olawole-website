@@ -44,6 +44,7 @@ export async function paystackVerify(reference: string) {
     amountMinor: json.data.amount as number,
     currency: json.data.currency as string,
     reference: json.data.reference as string,
+    providerReference: String(json.data.id ?? json.data.reference),
   };
 }
 

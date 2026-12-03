@@ -101,7 +101,10 @@ export async function tryClaimGuestBookingsForEmail(email: string): Promise<numb
   try {
     const normalised = normaliseEmail(email);
     if (!normalised) return 0;
-    const { data, error } = await createAdminClient().auth.admin.listUsers();
+    // listUsers paginates (default 50): fetch a large page so claim works
+    // well past early growth. A targeted email lookup is a later
+    // optimisation if the practice ever nears this ceiling.
+    const { data, error } = await createAdminClient().auth.admin.listUsers({ page: 1, perPage: 1000 });
     if (error) return 0;
     const match = data.users.find((u) => u.email && normaliseEmail(u.email) === normalised);
     if (!match || !match.email_confirmed_at) return 0;

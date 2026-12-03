@@ -11,7 +11,7 @@ export type BookingStatus =
   | "expired";
 
 export type PaymentStatus = "unpaid" | "pending_verification" | "paid" | "failed" | "refunded" | "waived";
-export type PaymentMethod = "paystack" | "flutterwave" | "bank_transfer" | "free";
+export type PaymentMethod = "paystack" | "flutterwave" | "bank_transfer" | "free"; // bank_transfer: legacy rows only; new bookings are gateway-only.
 
 export type GatewayDisplayMode = "both" | "paystack_only" | "flutterwave_only";
 export type RefundStatus = "none" | "pending" | "succeeded" | "failed" | "manual";

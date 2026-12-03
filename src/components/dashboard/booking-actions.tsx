@@ -57,7 +57,7 @@ export function BookingActions({ id, status, paymentStatus, refundStatus, meetin
       {status === "awaiting_verification" && (
         <section className="rounded-2xl border border-coral-400 bg-coral-400/10 p-5">
           <h3 className="font-display text-xl font-semibold">Confirm the transfer</h3>
-          <p className="mt-1 text-sm text-muted-foreground">Only confirm once the money is in your bank account. The patient is told straight away.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Legacy transfer booking. Only confirm once the money is in your bank account. The patient is told straight away.</p>
           <Button className="mt-4" disabled={pending} onClick={() => run(() => confirmBankPayment(id))}>
             {pending ? <Loader2 className="animate-spin" /> : null} I have received the payment
           </Button>

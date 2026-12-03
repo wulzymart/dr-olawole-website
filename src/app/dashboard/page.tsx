@@ -66,14 +66,14 @@ export default async function Overview() {
     { done: (hours.count ?? 0) > 0, label: "Set your weekly hours", href: "/dashboard/schedule" },
     { done: paymentsReady, label: "Switch on a way to get paid", href: "/dashboard/settings?tab=payments" },
     { done: keys.resend_api_key.saved && keys.email_from.saved, label: "Connect email so patients get confirmations", href: "/dashboard/settings?tab=integrations" },
-    { done: Boolean(priv.default_meet_url), label: "Add your Google Meet link", href: "/dashboard/settings?tab=booking" },
+    { done: keys.google_client_id.saved && keys.google_client_secret.saved, label: "Connect Google Calendar for video links", href: "/dashboard/settings?tab=booking" },
     { done: Boolean(site.contact_email), label: "Add the email where you want booking alerts", href: "/dashboard/settings?tab=profile" },
   ].filter((s) => !s.done);
 
   const stats = [
     { label: "Today", value: today.count ?? 0, hint: "consultations" },
     { label: "Next 7 days", value: week.count ?? 0, hint: "consultations" },
-    { label: "To verify", value: toVerify.length, hint: "bank transfers", alert: toVerify.length > 0 },
+    { label: "To verify", value: toVerify.length, hint: "transfers to check", alert: toVerify.length > 0 },
     { label: "Drafts", value: drafts.count ?? 0, hint: "articles" },
   ];
 
@@ -148,9 +148,9 @@ export default async function Overview() {
                 <li key={b.id}>
                   <Link href={`/dashboard/bookings/${b.id}`} className="flex flex-wrap items-center justify-between gap-3 p-5 hover:bg-mint-50">
                     <span>
-                      <span className="block font-semibold">{b.patient_name} says they have paid {formatMoney(b.amount_minor, b.currency)}</span>
+                      <span className="block font-semibold">{b.patient_name} is waiting on an old transfer booking for {formatMoney(b.amount_minor, b.currency)}</span>
                       <span className="text-sm text-muted-foreground">
-                        {b.service_name}, {fmtDateTime(b.start_at, zone)}. Check your bank, then confirm.
+                        {b.service_name}, {fmtDateTime(b.start_at, zone)}. New bookings are gateway-only.
                       </span>
                     </span>
                     <BookingStatusBadge status={b.status} />

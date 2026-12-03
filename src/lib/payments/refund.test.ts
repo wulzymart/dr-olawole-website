@@ -214,7 +214,7 @@ describe("executeRefund", () => {
     expect(calls).toHaveLength(1);
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ transaction: "CON-ABC123", amount: 8000 });
     expect(bookingsQ.update).toHaveBeenCalledWith(
-      expect.objectContaining({ refund_status: "succeeded", payment_status: "refunded" }),
+      expect.objectContaining({ refund_status: "succeeded", payment_status: "refunded", refund_amount_minor: 8000 }),
     );
     expect(vi.mocked(notifyDoctor)).not.toHaveBeenCalled();
   });
@@ -235,7 +235,7 @@ describe("executeRefund", () => {
     const { bookingsQ } = mockDb({ booking: booking() });
     const status = await executeRefund(booking(), 8000);
     expect(status).toBe("manual");
-    expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ refund_status: "manual" }));
+    expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ refund_status: "manual", refund_amount_minor: 8000 }));
     expect(vi.mocked(notifyDoctor)).toHaveBeenCalledTimes(1);
     const [subject, body] = vi.mocked(notifyDoctor).mock.calls[0];
     expect(`${subject} ${body}`).toContain("CON-ABC123");
@@ -289,24 +289,34 @@ describe("settlePayment confirmation wiring", () => {
 
   it("verifies amount + currency, then confirms and triggers calendar create + confirmation", async () => {
     stubFetch(() => okJson({})); // no provider calls expected on this path
-    const updated = { ...pending(), status: "confirmed", payment_status: "paid" };
+    const updated = { ...pending(), status: "confirmed", payment_status: "paid", payment_reference: "PSK-TX-1" };
     const { bookingsQ } = mockDb({ booking: pending(), updated });
-    const r = await settlePayment({ reference: "CON-ABC123", provider: "paystack", paidAmountMinor: 10000, paidCurrency: "USD" });
+    const r = await settlePayment({ reference: "CON-ABC123", provider: "paystack", paidAmountMinor: 10000, paidCurrency: "USD", providerReference: "PSK-TX-1" });
     expect(r).toMatchObject({ ok: true, already: false });
     expect(bookingsQ.update).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "confirmed", payment_status: "paid", payment_method: "paystack" }),
+      expect.objectContaining({ status: "confirmed", payment_status: "paid", payment_method: "paystack", payment_reference: "PSK-TX-1" }),
     );
     expect(vi.mocked(syncAfterConfirmed)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(notifyPatient)).toHaveBeenCalledTimes(1);
   });
 
-  it("skips the calendar create for non-meet bookings but still confirms", async () => {
+  it("keeps our reference when the provider id is missing", async () => {
+    stubFetch(() => okJson({}));
+    const updated = { ...pending(), status: "confirmed", payment_status: "paid" };
+    const { bookingsQ } = mockDb({ booking: pending(), updated });
+    const r = await settlePayment({ reference: "CON-ABC123", provider: "paystack", paidAmountMinor: 10000, paidCurrency: "USD" });
+    expect(r).toMatchObject({ ok: true });
+    expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ payment_reference: "CON-ABC123" }));
+  });
+
+  it("phones confirm through the calendar sync too (all-mode mirror)", async () => {
+    stubFetch(() => okJson({})); // no provider calls expected on this path
     const phone = pending();
     phone.meeting_mode = "phone";
     mockDb({ booking: phone, updated: { ...phone, status: "confirmed", payment_status: "paid" } });
     const r = await settlePayment({ reference: "CON-ABC123", provider: "paystack", paidAmountMinor: 10000, paidCurrency: "USD" });
     expect(r).toMatchObject({ ok: true });
-    expect(vi.mocked(syncAfterConfirmed)).not.toHaveBeenCalled();
+    expect(vi.mocked(syncAfterConfirmed)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(notifyPatient)).toHaveBeenCalledTimes(1);
   });
 
@@ -351,7 +361,7 @@ describe("settlePayment confirmation wiring", () => {
 describe("patient cancelAction refund wiring", () => {
   const inside24h = () =>
     booking({ start_at: "2026-12-03T14:00:00.000Z", end_at: "2026-12-03T14:30:00.000Z" });
-  const cancelled = () => ({ ...inside24h(), status: "cancelled", refund_status: "none", refund_amount_minor: 8000 });
+  const cancelled = () => ({ ...inside24h(), status: "cancelled" as const, refund_status: "none" as const, refund_amount_minor: null });
 
   it("executes the 80% provider refund but still returns ok", async () => {
     const { calls } = stubFetch(() => okJson({ status: true, data: { id: 11 } }));
@@ -384,6 +394,23 @@ describe("patient cancelAction refund wiring", () => {
     mockDb({ booking: linkPending });
     const r = await cancelAction({ bookingId: USER_ID });
     expect(r.ok).toBe(false);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("records the refund amount on the row and never double-refunds", async () => {
+    stubFetch(() => okJson({ status: true, data: { id: 12 } }));
+    const { bookingsQ } = mockDb({ booking: inside24h(), updated: cancelled() });
+    const r = await cancelAction({ bookingId: USER_ID });
+    expect(r).toEqual({ ok: true, refundMinor: 8000 });
+    expect(bookingsQ.update).toHaveBeenCalledWith(
+      expect.objectContaining({ refund_status: "succeeded", refund_amount_minor: 8000 }),
+    );
+    // A second executeRefund after a succeeded refund resolves without a new provider call.
+    const { fn } = stubFetch(() => okJson({ status: true, data: {} }));
+    const refunded = { ...cancelled(), refund_status: "succeeded" as const, refund_amount_minor: 8000 };
+    mockDb({ booking: refunded });
+    const again = await executeRefund(refunded, 8000);
+    expect(again).toBe("succeeded");
     expect(fn).not.toHaveBeenCalled();
   });
 });

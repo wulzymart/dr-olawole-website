@@ -25,7 +25,8 @@ const MODE_META: Record<MeetingMode, { label: string; hint: string; icon: typeof
 const METHOD_META: Record<PaymentMethod, { label: string; hint: string }> = {
   paystack: { label: "Card, bank or USSD", hint: "Secure checkout by Paystack" },
   flutterwave: { label: "Card or bank account", hint: "Secure checkout by Flutterwave" },
-  bank_transfer: { label: "Bank transfer", hint: "Send to my account, then confirm here" },
+  // Legacy rows only: new bookings are gateway-only, so this never renders.
+  bank_transfer: { label: "Bank transfer", hint: "Legacy option, no longer offered" },
   free: { label: "", hint: "" },
 };
 

@@ -68,9 +68,9 @@ function details(b: Booking, site: SiteSettings, hostUrl: string) {
 
 function howToJoin(b: Booking, meetUrl: string, phoneNote?: string | null) {
   const note = phoneNote ? ` ${phoneNote}` : "";
-  if (b.meeting_mode === "phone") return `I will call you on ${b.patient_phone}.`;
-  if (b.meeting_mode === "whatsapp") return `I will call you on WhatsApp (${b.patient_whatsapp || b.patient_phone}).`;
-  void meetUrl;
+  if (b.meeting_mode === "phone") return `I will call you on ${b.patient_phone}.${note}`;
+  if (b.meeting_mode === "whatsapp") return `I will call you on WhatsApp (${b.patient_whatsapp || b.patient_phone}).${note}`;
+  if (meetUrl) return `Join with this link at the start time: ${meetUrl}.${note}`;
   return `Use the join link at the start time.${note}`;
 }
 
@@ -83,14 +83,18 @@ export interface BookingEmail {
 
 export function confirmationMessage(b: Booking, site: SiteSettings, meetUrl: string, phoneNote?: string | null): BookingEmail {
   const d = details(b, site, meetUrl);
+  const selfServe =
+    b.user_id || b.status === "confirmed"
+      ? `<p><a href="${siteUrl()}/account" style="color:#b8401c">Manage this appointment</a> — move it up to 5 hours before, or cancel it yourself.</p>`
+      : "";
   return {
     subject: `Confirmed: ${b.service_name} on ${DateTime.fromISO(b.start_at).setZone(site.timezone).toFormat("d LLL, h:mm a")}`,
     html: shell(
       site,
       `Your consultation is confirmed, ${b.patient_name.split(" ")[0]}`,
-      `<p>${howToJoin(b, meetUrl, phoneNote)}</p>${d.html}<p>Need to change the time? Reply to this message or contact me before the session.</p>`,
+      `<p>${howToJoin(b, meetUrl, phoneNote)}</p>${d.html}${selfServe}<p>Need to change the time? Reply to this message or contact me before the session.</p>`,
     ),
-    text: `Your consultation is confirmed.\n${howToJoin(b, meetUrl, phoneNote)}\n\n${d.text}`,
+    text: `Your consultation is confirmed.\n${howToJoin(b, meetUrl, phoneNote)}\n\n${d.text}${b.user_id || b.status === "confirmed" ? "\n\nManage this appointment: /account (move up to 5h before, or cancel)" : ""}`,
     ics: buildIcs(b, site),
   };
 }
@@ -137,27 +141,6 @@ export function reminderMessage(b: Booking, site: SiteSettings, meetUrl: string,
     subject: `Reminder: your consultation is ${lead}`,
     html: shell(site, `Your consultation is ${lead}`, d.html),
     text: `Reminder: your consultation is ${lead}.\n\n${d.text}`,
-  };
-}
-
-export function bankTransferMessage(b: Booking, site: SiteSettings, bank: Record<string, string | undefined>, holdUntil: string) {
-  const link = `${siteUrl()}/booking/${b.reference}?t=${b.access_token}`;
-  const amount = formatMoney(b.amount_minor, b.currency);
-  const lines = [
-    `Amount: ${amount}`,
-    bank.bank_name && `Bank: ${bank.bank_name}`,
-    bank.account_name && `Account name: ${bank.account_name}`,
-    bank.account_number && `Account number: ${bank.account_number}`,
-    `Use this reference: ${b.reference}`,
-  ].filter(Boolean) as string[];
-  return {
-    subject: `Complete your booking: bank transfer details`,
-    html: shell(
-      site,
-      "Complete your booking",
-      `<p>Your time is held until <strong>${whenText(holdUntil, site.timezone)}</strong>. Send the transfer, then confirm on your booking page.</p><p>${lines.join("<br>")}</p><p><a href="${link}" style="color:#b8401c">Open your booking</a></p>`,
-    ),
-    text: `Your time is held until ${whenText(holdUntil, site.timezone)}.\n\n${lines.join("\n")}\n\nConfirm here: ${link}`,
   };
 }
 

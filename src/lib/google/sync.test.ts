@@ -158,6 +158,25 @@ describe("google calendar sync", () => {
     expect(body.conferenceData.createRequest.conferenceSolutionKey.type).toBe("hangoutsMeet");
   });
 
+  it("non-meet events carry call details and no conferenceData", async () => {
+    const { createConsultEvent } = await import("./calendar");
+    mockDb({ booking: booking({ meeting_mode: "phone" }) });
+    setNextFetch({
+      ok: true,
+      status: 200,
+      body: { id: "evt-phone" },
+    });
+    const out = await createConsultEvent(booking({ meeting_mode: "phone" }));
+    expect(out).toEqual({ eventId: "evt-phone", meetUrl: "" });
+    const calCall = fetchCalls.find((c) => c.url.includes("calendar/v3/calendars"));
+    expect(calCall).toBeDefined();
+    expect(calCall!.url).toContain("conferenceDataVersion=1");
+    const body = JSON.parse(String(calCall!.init?.body));
+    expect(body.attendees).toEqual([{ email: "patient@example.com" }]);
+    expect(body.conferenceData).toBeUndefined();
+    expect(String(body.description)).toContain("+2348000000000");
+  });
+
   it("updateConsultEvent on 404 resolves (idempotent) and marks synced", async () => {
     const { updateConsultEvent } = await import("./calendar");
     mockDb({ booking: booking({ google_event_id: "evt-gone" }) });

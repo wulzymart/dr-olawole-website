@@ -193,6 +193,8 @@ describe("calendar-invite emails", () => {
     expect(`${msg.subject} ${msg.html} ${msg.text}`).not.toMatch(/separate .*calendar invit/i);
     expect(msg.html).toContain("https://meet.example/abc");
     expect(msg.html).toContain("/booking/CON-ABC123?t=token");
+    expect(msg.html).toContain("/booking/CON-ABC123/calendar.ics?t=token");
+    expect(msg.text).toContain("/booking/CON-ABC123/calendar.ics?t=token");
     expect(msg.html).toContain("calendar.google.com/calendar/render");
     expect(msg.text).toContain("/booking/CON-ABC123?t=token");
   });

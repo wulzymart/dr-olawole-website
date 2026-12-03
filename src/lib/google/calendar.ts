@@ -61,15 +61,25 @@ async function calendarId(): Promise<string | null> {
 }
 
 function eventBody(b: Booking) {
+  const how =
+    b.meeting_mode === "phone"
+      ? `Phone call — the doctor calls ${b.patient_phone}`
+      : b.meeting_mode === "whatsapp"
+        ? `WhatsApp call — the doctor calls ${b.patient_whatsapp || b.patient_phone}`
+        : "Google Meet video call";
   return {
     summary: `${b.service_name} — ${b.patient_name}`,
-    description: `Booking ${b.reference}`,
+    description: `Booking ${b.reference}\n${how}`,
     start: { dateTime: DateTime.fromISO(b.start_at).toUTC().toISO(), timeZone: "UTC" },
     end: { dateTime: DateTime.fromISO(b.end_at).toUTC().toISO(), timeZone: "UTC" },
     attendees: [{ email: b.patient_email }],
-    conferenceData: {
-      createRequest: { requestId: b.reference, conferenceSolutionKey: { type: "hangoutsMeet" } },
-    },
+    ...(b.meeting_mode === "meet"
+      ? {
+          conferenceData: {
+            createRequest: { requestId: b.reference, conferenceSolutionKey: { type: "hangoutsMeet" } },
+          },
+        }
+      : {}),
   };
 }
 

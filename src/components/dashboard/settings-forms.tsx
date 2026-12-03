@@ -216,7 +216,6 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
     min_notice_hours: String(priv.min_notice_hours),
     max_advance_days: String(priv.max_advance_days),
     hold_minutes: String(priv.hold_minutes),
-    bank_hold_hours: String(priv.bank_hold_hours),
     default_meet_url: priv.default_meet_url ?? "",
     phone_instructions: priv.phone_instructions ?? "",
   });
@@ -236,7 +235,6 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
             min_notice_hours: Number(v.min_notice_hours),
             max_advance_days: Number(v.max_advance_days),
             hold_minutes: Number(v.hold_minutes),
-            bank_hold_hours: Number(v.bank_hold_hours),
             default_meet_url: v.default_meet_url || null,
             phone_instructions: v.phone_instructions || null,
           }),
@@ -249,9 +247,8 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
         {num("min_notice_hours", "Earliest booking (hours ahead)", "Stops last-minute bookings")}
         {num("max_advance_days", "Furthest booking (days ahead)", "How far into the future")}
         {num("hold_minutes", "Hold a slot while a patient pays (minutes)", "Card or online payment")}
-        {num("bank_hold_hours", "Hold a slot for bank transfer (hours)", "Time to send the transfer")}
       </div>
-      <Field label="Your Google Meet link" htmlFor="r-meet" hint="Create a Meet room with a permanent link and paste it here. Patients get it after payment. You can override it per consultation.">
+      <Field label="Fallback video link (optional)" htmlFor="r-meet" hint="Only used if Google Calendar cannot create a fresh Meet link. Leave empty once Google is connected.">
         <Input id="r-meet" inputMode="url" value={v.default_meet_url} onChange={(e) => setV({ ...v, default_meet_url: e.target.value })} placeholder="https://meet.google.com/abc-defg-hij" />
       </Field>
       <Field label="Message for phone and WhatsApp calls" htmlFor="r-phone" hint="Shown to the patient, for example which number you will call from.">
@@ -285,9 +282,9 @@ export function GoogleCalendarCard() {
       <div>
         <h3 className="font-display text-xl font-semibold">Google Calendar</h3>
         <p className="text-sm text-muted-foreground">
-          Each confirmed booking gets its own Google Meet link, saved on the booking and mirrored to your Google Calendar.
-          Connecting replaces the permanent Meet link above for new bookings. Disconnecting keeps old events and links —
-          only new bookings stop syncing.
+          Every confirmed booking gets a calendar event: video calls get their own Google Meet link, phone and
+          WhatsApp calls carry the call details on the event. Connecting replaces the permanent Meet link above for
+          new bookings. Disconnecting keeps old events and links — only new bookings stop syncing.
         </p>
       </div>
       {!loaded ? (
@@ -316,7 +313,7 @@ export function GoogleCalendarCard() {
       ) : (
         <div className="grid gap-3">
           <p className="text-sm text-muted-foreground">
-            Not connected. Save your Google client ID and secret under Reminders and email → Google keys, then connect.
+            Not connected. Save your Google client ID and secret under Google (Calendar + Meet) below, then connect.
           </p>
           <div>
             <Button type="button" asChild>

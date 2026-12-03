@@ -29,10 +29,22 @@ export async function GET(request: Request) {
       JSON.stringify({ access_token: tokens.access_token, expires_at: new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString() }),
     );
     const email = await googleAccountEmail(tokens.access_token);
-    await createAdminClient()
+    const db = createAdminClient();
+    await db
       .from("private_settings")
       .update({ google_calendar: { connected_email: email, calendar_id: "primary" } })
       .eq("id", 1);
+    // Late-connect catch-up: future confirmed bookings made while Google was
+    // disconnected go to the retry queue so the cron creates their events.
+    // Past bookings are history — untouched. Capped at 200 rows.
+    await db
+      .from("bookings")
+      .update({ calendar_status: "pending" })
+      .eq("status", "confirmed")
+      .is("google_event_id", null)
+      .eq("calendar_status", "none")
+      .gt("end_at", new Date().toISOString())
+      .limit(200);
     return NextResponse.redirect(new URL(settingsUrl(true, "Google Calendar connected."), request.url));
   } catch {
     return NextResponse.redirect(new URL(settingsUrl(false, "Google would not finish connecting. Please try again."), request.url));

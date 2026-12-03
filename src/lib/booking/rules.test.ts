@@ -286,8 +286,8 @@ describe("rescheduleBooking", () => {
     ).rejects.toThrow(/just been taken/);
   });
 
-  it("moves the booking, flags the calendar pending, and notifies sync", async () => {
-    const current = booking();
+  it("moves the booking, flags the calendar pending, resets reminders, and notifies sync", async () => {
+    const current = booking({ reminders_sent: { "24": "2026-11-01T10:00:00.000Z" } });
     const hooks = sync();
     const { bookingsQ } = mockDb({
       booking: current,
@@ -302,7 +302,7 @@ describe("rescheduleBooking", () => {
     });
     expect(result).toMatchObject({ ok: true });
     expect(bookingsQ.update).toHaveBeenCalledWith(
-      expect.objectContaining({ start_at: wantedIso(), calendar_status: "pending" }),
+      expect.objectContaining({ start_at: wantedIso(), calendar_status: "pending", reminders_sent: {} }),
     );
     expect(bookingsQ.neq).toHaveBeenCalledWith("id", "b1");
     expect(hooks.onRescheduled).toHaveBeenCalledTimes(1);
@@ -310,12 +310,32 @@ describe("rescheduleBooking", () => {
 
   it("still succeeds when the calendar hook throws", async () => {
     const current = booking();
-    mockDb({ booking: current, updated: { ...current, start_at: wantedIso() } });
+    mockDb({ booking: current, updated: { ...current, start_at: wantedIso(), reminders_sent: {} } });
     const hooks = sync();
     hooks.onRescheduled.mockRejectedValueOnce(new Error("calendar down"));
     await expect(
       rescheduleBooking({ bookingId: "b1", actor: "patient", actorUserId: USER_ID, newStartIso: FAR_SLOT, sync: hooks }),
     ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("links patient self-serve to a verified account claim (awaiting_verification is legacy)", async () => {
+    // Gateway-only: new bookings never land in awaiting_verification, but a
+    // legacy transfer row stays movable/cancellable by the doctor, not the
+    // patient — the 5h/24h self-serve rules apply to confirmed bookings only.
+    mockDb({ booking: booking({ status: "awaiting_verification" }) });
+    await expect(
+      rescheduleBooking({ bookingId: "b1", actor: "patient", actorUserId: USER_ID, newStartIso: FAR_SLOT }),
+    ).rejects.toThrow(/confirmed/);
+    mockDb({ booking: booking({ status: "awaiting_verification" }) });
+    await expect(cancelBooking({ bookingId: "b1", actor: "patient", actorUserId: USER_ID })).rejects.toThrow(
+      /Pending holds expire/,
+    );
+    const current = booking({ status: "awaiting_verification" });
+    mockDb({ booking: current, updated: { ...current, status: "cancelled", cancelled_by: "doctor" } });
+    await expect(cancelBooking({ bookingId: "b1", actor: "doctor" })).resolves.toEqual({
+      ok: true,
+      refundMinor: expect.any(Number),
+    });
   });
 });
 

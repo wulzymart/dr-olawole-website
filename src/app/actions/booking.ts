@@ -17,7 +17,7 @@ import { getVisitorCurrency } from "@/lib/geo";
 import { requirePatient } from "@/lib/patient-auth";
 import { paystackInitialize } from "@/lib/payments/paystack";
 import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
-import { bankTransferMessage, cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
+import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
 import { notifyDoctor, notifyPatient } from "@/lib/notify/send";
 import { siteUrl } from "@/lib/utils";
 import type { Booking, PaymentMethod, Service } from "@/lib/types";
@@ -89,14 +89,10 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
       });
       return { ok: true, redirect: r.link };
     }
-    // Bank transfer: the slot is held, the patient pays and then confirms on their booking page.
-    const { site, priv } = await loadSettings();
-    await notifyPatient(
-      priv,
-      { email: b.patient_email, whatsapp: b.patient_whatsapp, phone: b.patient_phone },
-      bankTransferMessage(b, site, priv.bank_details, b.hold_expires_at!),
-    );
-    return { ok: true, redirect: page };
+    // Gateway-only: the method is paystack or flutterwave by the time a paid
+    // booking reaches here (createBooking rejects anything else), so falling
+    // through means a stale client — never start a payment for it.
+    return { ok: false, error: "Choose one of the available payment methods.", field: "method" };
   } catch (e) {
     // Release the slot straight away if the payment provider could not start.
     await db.from("bookings").update({ status: "cancelled", cancelled_reason: "Payment could not be started", cancelled_at: new Date().toISOString() }).eq("id", b.id);
@@ -105,7 +101,13 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
   }
 }
 
-/** Patient says they have sent a bank transfer; the doctor verifies it. */
+export async function paymentMethodsFor(): Promise<PaymentMethod[]> {
+  return (await getCheckoutOptions()).methods;
+}
+
+/** Legacy in-flight transfers only: new bookings are gateway-only (the
+ * bookingInput enum rejects bank_transfer at creation), but rows created
+ * before the gateway-only cutover still need this confirm path. */
 export async function markTransferSent(reference: string, token: string, transferNote: string) {
   const b = await getBookingByToken(reference, token);
   if (!b) return { ok: false as const, error: "Booking not found." };
@@ -131,14 +133,29 @@ export async function markTransferSent(reference: string, token: string, transfe
   return { ok: true as const };
 }
 
-export async function paymentMethodsFor(): Promise<PaymentMethod[]> {
-  return (await getCheckoutOptions()).methods;
-}
-
 const moveInput = z.object({
   bookingId: z.uuid(),
   newStartIso: z.iso.datetime(),
 });
+
+/** Patient-scoped open times for moving one of their own bookings. The
+ * booking's own current hold is excluded (so it never blocks itself), but
+ * every other live hold still blocks — same rule as a fresh booking. */
+export async function getRescheduleSlots(raw: unknown): Promise<{ slots: Record<string, string[]> } | { error: string }> {
+  const parsed = z.object({ bookingId: z.uuid() }).and(range.omit({ serviceId: true })).safeParse(raw);
+  if (!parsed.success) return { error: "Choose a date range." };
+  const { user } = await requirePatient("/account");
+  const { data } = await createAdminClient().from("bookings").select("service_id, service_name, duration_minutes").eq("id", parsed.data.bookingId).eq("user_id", user.id).maybeSingle();
+  if (!data) return { error: "That booking could not be found." };
+  const row = data as { service_id: string | null; service_name: string; duration_minutes: number };
+  const db = createAdminClient();
+  const { data: service } = row.service_id
+    ? await db.from("services").select("*").eq("id", row.service_id).eq("is_active", true).maybeSingle()
+    : { data: null };
+  const svc = (service ?? { duration_minutes: row.duration_minutes }) as Service;
+  const cappedTo = new Date(Math.min(Date.parse(parsed.data.to), Date.parse(parsed.data.from) + 62 * 86_400_000));
+  return { slots: await availableSlots(svc, parsed.data.from, cappedTo.toISOString().slice(0, 10), parsed.data.bookingId) };
+}
 
 /** Patient moves their own booking. Doctor moves are Task 6's (`doctorReschedule`).
  * The patient gets a reschedule email with the new .ics. */

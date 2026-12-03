@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     // Confirm with Paystack directly rather than trusting the payload alone.
     const v = await paystackVerify(reference);
     if (v?.paid) {
-      await settlePayment({ reference, provider: "paystack", paidAmountMinor: v.amountMinor, paidCurrency: v.currency });
+      await settlePayment({ reference, provider: "paystack", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
     }
   }
   return NextResponse.json({ received: true });
