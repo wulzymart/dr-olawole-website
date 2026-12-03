@@ -48,7 +48,7 @@ export async function enabledMethods(priv: PrivateSettings, currency: Currency) 
   return methods;
 }
 
-export async function availableSlots(service: Service, from: string, to: string) {
+export async function availableSlots(service: Service, from: string, to: string, excludeBookingId?: string) {
   const db = createAdminClient();
   const { site, priv } = await loadSettings();
   await db.rpc("expire_stale_holds");
@@ -56,15 +56,18 @@ export async function availableSlots(service: Service, from: string, to: string)
     from: DateTime.fromISO(from, { zone: site.timezone }).startOf("day").minus({ days: 1 }).toUTC().toISO()!,
     to: DateTime.fromISO(to, { zone: site.timezone }).endOf("day").plus({ days: 1 }).toUTC().toISO()!,
   };
+  const busyQuery = db
+    .from("bookings")
+    .select("start_at, end_at")
+    .in("status", [...LIVE_STATUSES])
+    .lt("start_at", range.to)
+    .gt("end_at", range.from);
+  // When moving a booking, its own current hold must not block the new time.
+  const busyFiltered = excludeBookingId ? busyQuery.neq("id", excludeBookingId) : busyQuery;
   const [{ data: rules }, { data: exceptions }, { data: busy }] = await Promise.all([
     db.from("availability_rules").select("weekday, start_time, end_time"),
     db.from("availability_exceptions").select("on_date, is_closed, start_time, end_time").gte("on_date", from).lte("on_date", to),
-    db
-      .from("bookings")
-      .select("start_at, end_at")
-      .in("status", [...LIVE_STATUSES])
-      .lt("start_at", range.to)
-      .gt("end_at", range.from),
+    busyFiltered,
   ]);
   return computeSlots({
     tz: site.timezone,
@@ -98,6 +101,9 @@ export const bookingInput = z.object({
   reason: z.string().trim().max(1500).optional().or(z.literal("")),
   timezone: z.string().max(64).optional(),
   consent: z.literal(true, { error: "Please accept the terms to continue" }),
+  age: z.number().int().min(0).max(120),
+  gender: z.enum(["Female", "Male", "Other", "Prefer not to say"]),
+  address: z.string().trim().min(5).max(300),
 });
 export type BookingInput = z.infer<typeof bookingInput>;
 
@@ -157,6 +163,9 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
     patient_email: input.email.toLowerCase(),
     patient_phone: input.phone,
     patient_whatsapp: input.whatsapp || null,
+    patient_age: input.age,
+    patient_gender: input.gender,
+    patient_address: input.address,
     reason: input.reason || null,
     meeting_mode: input.mode,
     patient_timezone: input.timezone ?? null,
@@ -258,4 +267,168 @@ export async function getBookingByToken(reference: string, token: string) {
   // Constant-time comparison avoids leaking the token through timing.
   const { safeEqual } = await import("../crypto");
   return safeEqual(b.access_token, token) ? b : null;
+}
+
+/**
+ * What cancelling this booking owes back. Pure: inside24h means less than 24h
+ * remain before the start. A patient cancelling inside 24h loses 20%; a free
+ * booking refunds nothing; the doctor always refunds in full.
+ */
+export function refundDueMinor(booking: Booking, actor: "patient" | "doctor"): number {
+  if (booking.amount_minor === 0) return 0;
+  if (actor === "doctor") return booking.amount_minor;
+  const inside24h = DateTime.fromISO(booking.start_at).toMillis() - Date.now() < 24 * 3600 * 1000;
+  return inside24h ? Math.round(booking.amount_minor * 0.8) : booking.amount_minor;
+}
+
+export type CalendarSyncHooks = {
+  onRescheduled(b: Booking): Promise<void>;
+  onCancelled(b: Booking): Promise<void>;
+};
+
+const RESCHEDULABLE_DOCTOR: Booking["status"][] = ["confirmed", "pending_payment", "no_show"];
+const CANCELLABLE_DOCTOR: Booking["status"][] = ["confirmed", "pending_payment", "awaiting_verification", "no_show"];
+
+function notFoundError(): Error {
+  return new Error("Booking not found.");
+}
+
+function pastError(): Error {
+  return new Error("That appointment has already passed. Please create a new booking instead.");
+}
+
+function terminalError(): Error {
+  return new Error("That booking can no longer be moved. Please create a new booking instead.");
+}
+
+async function loadBookingForRules(bookingId: string, actor: "patient" | "doctor", actorUserId?: string) {
+  const { data } = await createAdminClient().from("bookings").select("*").eq("id", bookingId).maybeSingle();
+  if (!data) throw notFoundError();
+  const booking = data as Booking;
+  if (actor === "patient" && booking.user_id !== actorUserId) throw notFoundError();
+  return booking;
+}
+
+/** The new start must pass the same grid + slot-free checks as a fresh booking. */
+async function assertSlotFree(service: Service, booking: Booking, newStartIso: string) {
+  const { site } = await loadSettings();
+  if (!isGridZoned(newStartIso, site.timezone)) {
+    throw new Error("Times step every 15 minutes. Please choose an offered time.");
+  }
+  const day = DateTime.fromISO(newStartIso).setZone(site.timezone).toFormat("yyyy-MM-dd");
+  const slots = await availableSlots(service, day, day, booking.id);
+  const wanted = DateTime.fromISO(newStartIso).toUTC().toISO()!;
+  if (!(slots[day] ?? []).includes(wanted)) {
+    throw new Error("That time has just been taken. Please choose another.");
+  }
+  return { start: DateTime.fromISO(newStartIso).toUTC(), duration: booking.duration_minutes };
+}
+
+/**
+ * Moves a booking to a new start, preserving duration. Patient moves need a
+ * confirmed booking at least 5h away; the doctor can move any upcoming
+ * confirmed / link-pending / no-show at any time before the start. The
+ * calendar is flagged pending for Task 5 to pick up; `sync` is best-effort
+ * and never fails the move. Task 6 calls this for doctor reschedules.
+ */
+export async function rescheduleBooking(args: {
+  bookingId: string;
+  actor: "patient" | "doctor";
+  actorUserId?: string;
+  newStartIso: string;
+  sync?: CalendarSyncHooks;
+}): Promise<{ ok: true; booking: Booking }> {
+  const booking = await loadBookingForRules(args.bookingId, args.actor, args.actorUserId);
+
+  if (new Date(booking.start_at).getTime() <= Date.now()) throw pastError();
+
+  if (args.actor === "patient") {
+    if (booking.status !== "confirmed") {
+      throw new Error("Only confirmed bookings can be rescheduled. Please create a new booking instead.");
+    }
+    if (new Date(booking.start_at).getTime() - Date.now() < 5 * 3600 * 1000) {
+      throw new Error("You can reschedule up to 5 hours before your appointment.");
+    }
+  } else {
+    if (!RESCHEDULABLE_DOCTOR.includes(booking.status)) throw terminalError();
+  }
+
+  const db = createAdminClient();
+  const serviceRow = booking.service_id
+    ? await db.from("services").select("*").eq("id", booking.service_id).maybeSingle()
+    : { data: null };
+  const service = (serviceRow.data ?? {
+    id: booking.service_id ?? "",
+    duration_minutes: booking.duration_minutes,
+  }) as Service;
+  const { start, duration } = await assertSlotFree(service, booking, args.newStartIso);
+
+  const patch = {
+    start_at: start.toISO()!,
+    end_at: start.plus({ minutes: duration }).toISO()!,
+    calendar_status: "pending" as const,
+  };
+  const { data: updated, error } = await db.from("bookings").update(patch).eq("id", booking.id).select("*").single();
+  if (error || !updated) throw new Error("We could not move your booking. Please try again.");
+  const moved = updated as Booking;
+
+  if (args.sync) {
+    try {
+      await args.sync.onRescheduled(moved);
+    } catch {
+      // Best-effort: the move stands, the calendar catches up later.
+    }
+  }
+  return { ok: true, booking: moved };
+}
+
+/**
+ * Cancels a booking and computes what is owed back. Patients can only cancel
+ * confirmed bookings (link-pending holds expire on their own); the doctor can
+ * cancel any upcoming live booking. Task 6 executes the gateway refund — this
+ * only records `refund_status: "none"`. Task 6 calls this for doctor cancels.
+ */
+export async function cancelBooking(args: {
+  bookingId: string;
+  actor: "patient" | "doctor";
+  actorUserId?: string;
+  sync?: CalendarSyncHooks;
+}): Promise<{ ok: true; refundMinor: number }> {
+  const booking = await loadBookingForRules(args.bookingId, args.actor, args.actorUserId);
+
+  if (new Date(booking.start_at).getTime() <= Date.now()) throw pastError();
+
+  if (args.actor === "patient") {
+    if (booking.status !== "confirmed") {
+      throw new Error("This booking cannot be cancelled. Pending holds expire on their own.");
+    }
+  } else {
+    if (!CANCELLABLE_DOCTOR.includes(booking.status)) throw terminalError();
+  }
+
+  const refundMinor = refundDueMinor(booking, args.actor);
+  const patch = {
+    status: "cancelled" as const,
+    cancelled_by: args.actor as Booking["cancelled_by"],
+    refund_amount_minor: refundMinor,
+    refund_status: "none" as const,
+    hold_expires_at: null,
+  };
+  const { data: updated, error } = await createAdminClient()
+    .from("bookings")
+    .update(patch)
+    .eq("id", booking.id)
+    .select("*")
+    .single();
+  if (error || !updated) throw new Error("We could not cancel your booking. Please try again.");
+  const cancelled = updated as Booking;
+
+  if (args.sync) {
+    try {
+      await args.sync.onCancelled(cancelled);
+    } catch {
+      // Best-effort: the cancellation stands, the calendar catches up later.
+    }
+  }
+  return { ok: true, refundMinor };
 }

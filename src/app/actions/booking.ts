@@ -2,8 +2,18 @@
 
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { availableSlots, bookingInput, createBooking, enabledMethods, getBookingByToken, loadSettings } from "@/lib/booking/core";
+import {
+  availableSlots,
+  bookingInput,
+  cancelBooking,
+  createBooking,
+  enabledMethods,
+  getBookingByToken,
+  loadSettings,
+  rescheduleBooking,
+} from "@/lib/booking/core";
 import { getVisitorCurrency } from "@/lib/geo";
+import { requirePatient } from "@/lib/patient-auth";
 import { paystackInitialize } from "@/lib/payments/paystack";
 import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
 import { bankTransferMessage } from "@/lib/notify/templates";
@@ -122,5 +132,39 @@ export async function markTransferSent(reference: string, token: string, transfe
 
 export async function paymentMethodsFor(): Promise<PaymentMethod[]> {
   return (await getCheckoutOptions()).methods;
+}
+
+const moveInput = z.object({
+  bookingId: z.uuid(),
+  newStartIso: z.iso.datetime(),
+});
+
+/** Patient moves their own booking. Doctor moves are Task 6's (`doctorReschedule`). */
+export async function rescheduleAction(raw: unknown): Promise<SubmitResult> {
+  const parsed = moveInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "Choose an offered day and time." };
+  const { user } = await requirePatient("/account");
+  try {
+    await rescheduleBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, newStartIso: parsed.data.newStartIso });
+    return { ok: true, redirect: "/account" };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "We could not move your booking. Please try again." };
+  }
+}
+
+const cancelInput = z.object({ bookingId: z.uuid() });
+
+export type CancelResult = { ok: true; refundMinor: number } | { ok: false; error: string };
+
+/** Patient cancels their own booking. Doctor cancels are Task 6's (`doctorCancel`). */
+export async function cancelAction(raw: unknown): Promise<CancelResult> {
+  const parsed = cancelInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "That booking could not be found." };
+  const { user } = await requirePatient("/account");
+  try {
+    return await cancelBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id });
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "We could not cancel your booking. Please try again." };
+  }
 }
 

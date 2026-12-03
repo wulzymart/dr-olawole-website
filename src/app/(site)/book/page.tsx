@@ -3,6 +3,9 @@ import { BookingWizard } from "@/components/booking/booking-wizard";
 import { enabledMethods, loadSettings } from "@/lib/booking/core";
 import { getServices } from "@/lib/data";
 import { getVisitorCurrency } from "@/lib/geo";
+import { getPatientProfile } from "@/lib/patient-auth";
+import { createClient } from "@/lib/supabase/server";
+import type { PatientProfile } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Book a consultation",
@@ -17,6 +20,17 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
   const [services, { site, priv }] = await Promise.all([getServices(), loadSettings()]);
   const methods = await enabledMethods(priv, currency);
 
+  // Signed-in patients get their saved biodata prefilled; guests book with a blank form.
+  let initialProfile: PatientProfile | null = null;
+  try {
+    const {
+      data: { user },
+    } = await (await createClient()).auth.getUser();
+    if (user) initialProfile = await getPatientProfile(user.id);
+  } catch {
+    // Never block booking on a profile read.
+  }
+
   return (
     <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 lg:py-20">
       <header className="max-w-3xl">
@@ -26,7 +40,14 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
         </p>
       </header>
       <div className="mt-14">
-        <BookingWizard services={services} currency={currency} methods={methods} initialSlug={service} doctorName={site.short_name} />
+        <BookingWizard
+          services={services}
+          currency={currency}
+          methods={methods}
+          initialSlug={service}
+          doctorName={site.short_name}
+          initialProfile={initialProfile}
+        />
       </div>
     </div>
   );
