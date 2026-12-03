@@ -113,8 +113,8 @@ export function ServiceManager({ services }: { services: Service[] }) {
                   <dd className="font-semibold tabular-nums">{formatMoney(s.price_ngn_kobo, "NGN")}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold text-muted-foreground">Everywhere else</dt>
-                  <dd className="font-semibold tabular-nums">{s.price_usd_cents == null ? "Not set" : formatMoney(s.price_usd_cents, "USD")}</dd>
+                  <dt className="text-xs font-semibold text-muted-foreground">Outside Nigeria (USD)</dt>
+                  <dd className="font-semibold tabular-nums">{formatMoney(s.price_usd_cents, "USD")}</dd>
                 </div>
               </dl>
               <div className="mt-4 flex gap-2">
@@ -162,11 +162,11 @@ export function ServiceManager({ services }: { services: Service[] }) {
                 <Field label="Length (minutes)" htmlFor="sv-dur" hint="In 15-minute steps">
                   <Input id="sv-dur" type="number" min={15} max={480} step={15} value={draft.duration_minutes} onChange={(e) => set("duration_minutes", e.target.value)} required />
                 </Field>
-                <Field label="Price in naira (₦)" htmlFor="sv-ngn" hint="0 means free">
+                <Field label="Price in naira (₦)" htmlFor="sv-ngn" hint="0 means free for patients paying in naira">
                   <Input id="sv-ngn" inputMode="decimal" value={draft.price_ngn} onChange={(e) => set("price_ngn", e.target.value)} required />
                 </Field>
-                <Field label="Price in dollars ($)" htmlFor="sv-usd" hint="Needed for patients abroad">
-                  <Input id="sv-usd" inputMode="decimal" value={draft.price_usd} onChange={(e) => set("price_usd", e.target.value)} />
+                <Field label="Price in dollars ($)" htmlFor="sv-usd" hint="Required — patients abroad cannot book without it. 0 means free for patients paying in dollars.">
+                  <Input id="sv-usd" inputMode="decimal" value={draft.price_usd} onChange={(e) => set("price_usd", e.target.value)} required />
                 </Field>
               </div>
               <fieldset className="grid gap-2.5">

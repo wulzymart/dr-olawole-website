@@ -378,6 +378,15 @@ function SecretField({ k, status, onChanged }: { k: SecretKey; status: { saved: 
   );
 }
 
+type PayToggleKey = Exclude<keyof PrivateSettings["payments"], "display_mode">;
+type DisplayMode = PrivateSettings["payments"]["display_mode"];
+
+const DISPLAY_MODES: { id: DisplayMode; label: string; hint: string }[] = [
+  { id: "both", label: "Both gateways", hint: "Patients choose Paystack or Flutterwave." },
+  { id: "paystack_only", label: "Paystack only", hint: "Only Paystack is offered at checkout." },
+  { id: "flutterwave_only", label: "Flutterwave only", hint: "Only Flutterwave is offered at checkout." },
+];
+
 export function PaymentsForm({
   priv,
   secrets,
@@ -390,12 +399,11 @@ export function PaymentsForm({
   refresh: () => void;
 }) {
   const { pending, run } = useSave();
-  const [pay, setPay] = useState(priv.payments);
+  const [pay, setPay] = useState({ ...priv.payments, display_mode: priv.payments.display_mode ?? ("both" as DisplayMode) });
   const [bank, setBank] = useState({ bank_name: "", account_name: "", account_number: "", note: "", ...priv.bank_details });
   // Task 2 removed bank transfer: paid bookings are gateway-only. The bank
   // account fields below stay so existing details are kept in storage, but
   // there is no on/off toggle card for transfer anymore.
-  type PayToggleKey = Exclude<keyof typeof pay, "display_mode">;
   const card = (id: PayToggleKey, title: string, blurb: string, children?: React.ReactNode) => (
     <section className="grid gap-4 rounded-2xl border bg-card p-6">
       <div className="flex items-start justify-between gap-4">
@@ -417,7 +425,7 @@ export function PaymentsForm({
         <>
           <SecretField k="paystack_secret" status={secrets.paystack_secret} onChanged={refresh} />
           <p className="text-sm text-muted-foreground">
-            In Paystack, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/paystack</code>. Charging in dollars needs USD enabled on your Paystack account.
+            In Paystack, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/paystack</code>. USD must be enabled on your Paystack dashboard for dollar charges — confirm before going live.
           </p>
         </>
       ))}
@@ -426,10 +434,30 @@ export function PaymentsForm({
           <SecretField k="flutterwave_secret" status={secrets.flutterwave_secret} onChanged={refresh} />
           <SecretField k="flutterwave_webhook_hash" status={secrets.flutterwave_webhook_hash} onChanged={refresh} />
           <p className="text-sm text-muted-foreground">
-            In Flutterwave, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/flutterwave</code> and use the same secret hash as above.
+            In Flutterwave, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/flutterwave</code> and use the same secret hash as above. USD must be enabled on your Flutterwave dashboard for dollar charges — confirm before going live.
           </p>
         </>
       ))}
+      <fieldset className="grid gap-3 rounded-2xl border bg-card p-6">
+        <legend className="font-display text-xl font-semibold">Which gateways patients see</legend>
+        <p className="-mt-1 text-sm text-muted-foreground">Only gateways you switch on above are offered, narrowed by this choice.</p>
+        {DISPLAY_MODES.map((m) => (
+          <div key={m.id} className="flex items-start gap-2.5">
+            <input
+              id={`display-${m.id}`}
+              type="radio"
+              name="gateway-display-mode"
+              className="mt-1 size-4 accent-pine-900"
+              checked={pay.display_mode === m.id}
+              onChange={() => setPay({ ...pay, display_mode: m.id })}
+            />
+            <div>
+              <Label htmlFor={`display-${m.id}`}>{m.label}</Label>
+              <p className="text-sm text-muted-foreground">{m.hint}</p>
+            </div>
+          </div>
+        ))}
+      </fieldset>
       <section className="grid gap-4 rounded-2xl border bg-card p-6">
         <div>
           <h3 className="font-display text-xl font-semibold">Bank details on file</h3>

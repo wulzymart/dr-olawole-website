@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DateTime } from "luxon";
+import { Video, VideoOff } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { fmtDateTime } from "@/lib/format";
@@ -102,6 +103,24 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
                   <TableCell>
                     {b.service_name}
                     <div className="text-sm text-muted-foreground">{b.duration_minutes} min</div>
+                    {b.meeting_mode === "meet" && (
+                      b.meeting_url ? (
+                        <a
+                          href={b.meeting_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Join video call for ${b.patient_name}`}
+                          title="Join video call"
+                          className="mt-1 inline-flex items-center gap-1 text-sm font-semibold text-coral-700 hover:underline"
+                        >
+                          <Video className="size-4" aria-hidden /> Join
+                        </a>
+                      ) : (
+                        <span className="mt-1 inline-flex items-center gap-1 text-sm text-muted-foreground" title="Video link is being prepared">
+                          <VideoOff className="size-4" aria-hidden /> Link pending
+                        </span>
+                      )
+                    )}
                   </TableCell>
                   <TableCell><BookingStatusBadge status={b.status} /></TableCell>
                   <TableCell><PaymentBadge status={b.payment_status} /></TableCell>
