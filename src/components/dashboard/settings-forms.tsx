@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Check, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/field";
 import { RichEditor, type EditorValue } from "@/components/editor/rich-editor";
 import {
+  disconnectGoogleAction,
+  getGoogleStatusAction,
   removeSecret,
   saveBookingRules,
   saveNotifications,
@@ -214,7 +216,6 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
     min_notice_hours: String(priv.min_notice_hours),
     max_advance_days: String(priv.max_advance_days),
     hold_minutes: String(priv.hold_minutes),
-    bank_hold_hours: String(priv.bank_hold_hours),
     default_meet_url: priv.default_meet_url ?? "",
     phone_instructions: priv.phone_instructions ?? "",
   });
@@ -234,7 +235,6 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
             min_notice_hours: Number(v.min_notice_hours),
             max_advance_days: Number(v.max_advance_days),
             hold_minutes: Number(v.hold_minutes),
-            bank_hold_hours: Number(v.bank_hold_hours),
             default_meet_url: v.default_meet_url || null,
             phone_instructions: v.phone_instructions || null,
           }),
@@ -247,9 +247,8 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
         {num("min_notice_hours", "Earliest booking (hours ahead)", "Stops last-minute bookings")}
         {num("max_advance_days", "Furthest booking (days ahead)", "How far into the future")}
         {num("hold_minutes", "Hold a slot while a patient pays (minutes)", "Card or online payment")}
-        {num("bank_hold_hours", "Hold a slot for bank transfer (hours)", "Time to send the transfer")}
       </div>
-      <Field label="Your Google Meet link" htmlFor="r-meet" hint="Create a Meet room with a permanent link and paste it here. Patients get it after payment. You can override it per consultation.">
+      <Field label="Fallback video link (optional)" htmlFor="r-meet" hint="Only used if Google Calendar cannot create a fresh Meet link. Leave empty once Google is connected.">
         <Input id="r-meet" inputMode="url" value={v.default_meet_url} onChange={(e) => setV({ ...v, default_meet_url: e.target.value })} placeholder="https://meet.google.com/abc-defg-hij" />
       </Field>
       <Field label="Message for phone and WhatsApp calls" htmlFor="r-phone" hint="Shown to the patient, for example which number you will call from.">
@@ -260,11 +259,78 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
   );
 }
 
+/** Google Calendar connection: connect, status, and disconnect. All logic
+ * runs through server actions — this card is UI text plus buttons. */
+export function GoogleCalendarCard() {
+  const { pending, run } = useSave();
+  const [status, setStatus] = useState<{ connected: boolean; email: string | null; calendarId: string | null } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getGoogleStatusAction().then((s) => {
+      if (live) {
+        setStatus(s);
+        setLoaded(true);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <section className="grid max-w-3xl gap-4 rounded-2xl border bg-card p-6">
+      <div>
+        <h3 className="font-display text-xl font-semibold">Google Calendar</h3>
+        <p className="text-sm text-muted-foreground">
+          Every confirmed booking gets a calendar event: video calls get their own Google Meet link, phone and
+          WhatsApp calls carry the call details on the event. Connecting replaces the permanent Meet link above for
+          new bookings. Disconnecting keeps old events and links — only new bookings stop syncing.
+        </p>
+      </div>
+      {!loaded ? (
+        <p className="text-sm text-muted-foreground">Checking connection…</p>
+      ) : status?.connected ? (
+        <div className="grid gap-3">
+          <p className="text-sm">
+            Connected as <strong>{status.email ?? "your Google account"}</strong>
+            {status.calendarId ? ` · calendar “${status.calendarId}”` : ""}.
+          </p>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => run(async () => {
+                const r = await disconnectGoogleAction();
+                if (r.ok) setStatus(await getGoogleStatusAction());
+                return r;
+              })}
+            >
+              {pending ? <Loader2 className="animate-spin" /> : null} Disconnect Google
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          <p className="text-sm text-muted-foreground">
+            Not connected. Save your Google client ID and secret under Google (Calendar + Meet) below, then connect.
+          </p>
+          <div>
+            <Button type="button" asChild>
+              <a href="/api/auth/google">Connect Google Calendar</a>
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SecretField({ k, status, onChanged }: { k: SecretKey; status: { saved: boolean; hint: string | null }; onChanged: () => void }) {
   const meta = SECRET_KEYS[k];
   const [val, setVal] = useState("");
   const { pending, run } = useSave();
-  const secretish = !/email_from|phone_id|template/.test(k);
+  const secretish = !/email_from|phone_id|template|client_id/.test(k);
   return (
     <div className="grid gap-2">
       <div className="flex items-center justify-between gap-3">
@@ -309,6 +375,15 @@ function SecretField({ k, status, onChanged }: { k: SecretKey; status: { saved: 
   );
 }
 
+type PayToggleKey = Exclude<keyof PrivateSettings["payments"], "display_mode">;
+type DisplayMode = PrivateSettings["payments"]["display_mode"];
+
+const DISPLAY_MODES: { id: DisplayMode; label: string; hint: string }[] = [
+  { id: "both", label: "Both gateways", hint: "Patients choose Paystack or Flutterwave." },
+  { id: "paystack_only", label: "Paystack only", hint: "Only Paystack is offered at checkout." },
+  { id: "flutterwave_only", label: "Flutterwave only", hint: "Only Flutterwave is offered at checkout." },
+];
+
 export function PaymentsForm({
   priv,
   secrets,
@@ -321,9 +396,12 @@ export function PaymentsForm({
   refresh: () => void;
 }) {
   const { pending, run } = useSave();
-  const [pay, setPay] = useState(priv.payments);
+  const [pay, setPay] = useState({ ...priv.payments, display_mode: priv.payments.display_mode ?? ("both" as DisplayMode) });
   const [bank, setBank] = useState({ bank_name: "", account_name: "", account_number: "", note: "", ...priv.bank_details });
-  const card = (id: keyof typeof pay, title: string, blurb: string, children?: React.ReactNode) => (
+  // Task 2 removed bank transfer: paid bookings are gateway-only. The bank
+  // account fields below stay so existing details are kept in storage, but
+  // there is no on/off toggle card for transfer anymore.
+  const card = (id: PayToggleKey, title: string, blurb: string, children?: React.ReactNode) => (
     <section className="grid gap-4 rounded-2xl border bg-card p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -344,7 +422,7 @@ export function PaymentsForm({
         <>
           <SecretField k="paystack_secret" status={secrets.paystack_secret} onChanged={refresh} />
           <p className="text-sm text-muted-foreground">
-            In Paystack, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/paystack</code>. Charging in dollars needs USD enabled on your Paystack account.
+            In Paystack, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/paystack</code>. USD must be enabled on your Paystack dashboard for dollar charges — confirm before going live.
           </p>
         </>
       ))}
@@ -353,18 +431,42 @@ export function PaymentsForm({
           <SecretField k="flutterwave_secret" status={secrets.flutterwave_secret} onChanged={refresh} />
           <SecretField k="flutterwave_webhook_hash" status={secrets.flutterwave_webhook_hash} onChanged={refresh} />
           <p className="text-sm text-muted-foreground">
-            In Flutterwave, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/flutterwave</code> and use the same secret hash as above.
+            In Flutterwave, set the webhook URL to <code className="rounded bg-mint-100 px-1.5 py-0.5">{webhookBase}/api/webhooks/flutterwave</code> and use the same secret hash as above. USD must be enabled on your Flutterwave dashboard for dollar charges — confirm before going live.
           </p>
         </>
       ))}
-      {card("bank_transfer", "Bank transfer", "Patients in Nigeria pay by transfer and you confirm it. Shown in naira only.", (
+      <fieldset className="grid gap-3 rounded-2xl border bg-card p-6">
+        <legend className="font-display text-xl font-semibold">Which gateways patients see</legend>
+        <p className="-mt-1 text-sm text-muted-foreground">Only gateways you switch on above are offered, narrowed by this choice.</p>
+        {DISPLAY_MODES.map((m) => (
+          <div key={m.id} className="flex items-start gap-2.5">
+            <input
+              id={`display-${m.id}`}
+              type="radio"
+              name="gateway-display-mode"
+              className="mt-1 size-4 accent-pine-900"
+              checked={pay.display_mode === m.id}
+              onChange={() => setPay({ ...pay, display_mode: m.id })}
+            />
+            <div>
+              <Label htmlFor={`display-${m.id}`}>{m.label}</Label>
+              <p className="text-sm text-muted-foreground">{m.hint}</p>
+            </div>
+          </div>
+        ))}
+      </fieldset>
+      <section className="grid gap-4 rounded-2xl border bg-card p-6">
+        <div>
+          <h3 className="font-display text-xl font-semibold">Bank details on file</h3>
+          <p className="text-sm text-muted-foreground">Kept for your records. Patients can no longer pay by transfer — paid bookings go through a gateway.</p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Bank" htmlFor="b-bank"><Input id="b-bank" value={bank.bank_name} onChange={(e) => setBank({ ...bank, bank_name: e.target.value })} /></Field>
           <Field label="Account name" htmlFor="b-name"><Input id="b-name" value={bank.account_name} onChange={(e) => setBank({ ...bank, account_name: e.target.value })} /></Field>
           <Field label="Account number" htmlFor="b-num"><Input id="b-num" inputMode="numeric" value={bank.account_number} onChange={(e) => setBank({ ...bank, account_number: e.target.value })} /></Field>
           <Field label="Note to patients" htmlFor="b-note"><Input id="b-note" value={bank.note} onChange={(e) => setBank({ ...bank, note: e.target.value })} /></Field>
         </div>
-      ))}
+      </section>
       <div>
         <Button disabled={pending} onClick={() => run(() => savePayments({ payments: pay, bank_details: bank }))}>
           {pending ? <Loader2 className="animate-spin" /> : null} Save payment settings
@@ -386,16 +488,13 @@ export function NotificationsForm({
   const { pending, run } = useSave();
   const [email, setEmail] = useState(priv.notify.email);
   const [wa, setWa] = useState(priv.notify.whatsapp);
-  const [hours, setHours] = useState(priv.notify.reminder_hours.join(", "));
   return (
     <div className="grid max-w-3xl gap-6">
       <section className="grid gap-5 rounded-2xl border bg-card p-6">
         <h3 className="font-display text-xl font-semibold">Reminders</h3>
         <div className="flex items-center gap-3"><Switch id="n-email" checked={email} onCheckedChange={setEmail} /><Label htmlFor="n-email">Send email confirmations and reminders</Label></div>
         <div className="flex items-center gap-3"><Switch id="n-wa" checked={wa} onCheckedChange={setWa} /><Label htmlFor="n-wa">Send WhatsApp confirmations and reminders</Label></div>
-        <Field label="Remind patients this many hours before" htmlFor="n-hours" hint="Separate with commas, for example 24, 1">
-          <Input id="n-hours" value={hours} onChange={(e) => setHours(e.target.value)} />
-        </Field>
+        <p className="text-sm text-muted-foreground">Reminders go out automatically 24 hours, 1 hour, and 2 minutes before each consultation.</p>
         <div>
           <Button
             disabled={pending}
@@ -404,7 +503,6 @@ export function NotificationsForm({
                 saveNotifications({
                   email,
                   whatsapp: wa,
-                  reminder_hours: hours.split(",").map((h) => Number(h.trim())).filter((n) => Number.isFinite(n) && n > 0),
                 }),
               )
             }
@@ -424,6 +522,16 @@ export function NotificationsForm({
         <SecretField k="whatsapp_phone_id" status={secrets.whatsapp_phone_id} onChanged={refresh} />
         <SecretField k="whatsapp_template" status={secrets.whatsapp_template} onChanged={refresh} />
         <p className="text-sm text-muted-foreground">WhatsApp only lets businesses start a conversation with an approved message template. Create one in Meta Business Manager with one text variable, and enter its name above.</p>
+      </section>
+      <section className="grid gap-5 rounded-2xl border bg-card p-6">
+        <h3 className="font-display text-xl font-semibold">Google (Calendar + Meet)</h3>
+        <SecretField k="google_client_id" status={secrets.google_client_id} onChanged={refresh} />
+        <SecretField k="google_client_secret" status={secrets.google_client_secret} onChanged={refresh} />
+        <p className="text-sm text-muted-foreground">
+          Create an OAuth client in Google Cloud Console (web application), add{" "}
+          <code className="rounded bg-mint-100 px-1.5 py-0.5">/api/auth/google/callback</code> as a redirect URI,
+          and paste the client ID and secret here. Only calendar event access is requested — never mail.
+        </p>
       </section>
     </div>
   );

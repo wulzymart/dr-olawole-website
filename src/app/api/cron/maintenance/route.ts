@@ -3,13 +3,17 @@ import { DateTime } from "luxon";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeEqual } from "@/lib/crypto";
 import { loadSettings } from "@/lib/booking/core";
+import { processCalendarRetries } from "@/lib/google/calendar";
 import { notifyPatient } from "@/lib/notify/send";
 import { reminderMessage } from "@/lib/notify/templates";
+import { REMINDER_OFFSETS, dueReminder, markRemindersSent } from "@/lib/notify/reminders";
 import type { Booking } from "@/lib/types";
 
 /**
- * Runs every few minutes (Supabase pg_cron calls this URL). It releases
- * unpaid holds and sends each reminder once, tracked in reminders_sent.
+ * Runs every minute (Supabase pg_cron calls this URL): it releases unpaid
+ * holds, sends each due reminder once (tracked in `reminders_sent` against
+ * the fixed 24h / 1h / 2min schedule), and retries pending Google Calendar
+ * syncs. The 2-minute reminder is why this cannot run on a slower cadence.
  */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET ?? "";
@@ -25,7 +29,7 @@ export async function GET(request: Request) {
   let sent = 0;
   if (priv.notify.email || priv.notify.whatsapp) {
     const now = DateTime.now();
-    const horizon = Math.max(0, ...priv.notify.reminder_hours);
+    const horizon = Math.max(0, ...REMINDER_OFFSETS);
     const { data } = await db
       .from("bookings")
       .select("*")
@@ -35,14 +39,10 @@ export async function GET(request: Request) {
 
     for (const b of (data ?? []) as Booking[]) {
       const hoursLeft = DateTime.fromISO(b.start_at).diff(now, "hours").hours;
-      // The smallest reminder window that has been reached and not yet sent.
-      const due = [...priv.notify.reminder_hours]
-        .sort((a, c) => a - c)
-        .find((h) => hoursLeft <= h && !b.reminders_sent[String(h)]);
+      const due = dueReminder(hoursLeft, b.reminders_sent);
       if (due === undefined) continue;
       // Skip a reminder that would arrive after a tighter one was due (late bookings).
-      const marks = { ...b.reminders_sent };
-      for (const h of priv.notify.reminder_hours) if (h >= due || hoursLeft <= h) marks[String(h)] = marks[String(h)] ?? now.toISO()!;
+      const marks = markRemindersSent(b.reminders_sent, due, hoursLeft, now.toISO()!);
       await db.from("bookings").update({ reminders_sent: marks }).eq("id", b.id);
       await notifyPatient(
         priv,
@@ -52,5 +52,6 @@ export async function GET(request: Request) {
       sent++;
     }
   }
-  return NextResponse.json({ expired: expired ?? 0, remindersSent: sent });
+  const calendarSynced = await processCalendarRetries();
+  return NextResponse.json({ expired: expired ?? 0, remindersSent: sent, calendarSynced });
 }

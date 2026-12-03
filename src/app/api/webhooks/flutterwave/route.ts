@@ -19,7 +19,7 @@ export async function POST(request: Request) {
   if (reference) {
     const v = await flutterwaveVerifyByReference(reference);
     if (v?.paid) {
-      await settlePayment({ reference, provider: "flutterwave", paidAmountMinor: v.amountMinor, paidCurrency: v.currency });
+      await settlePayment({ reference, provider: "flutterwave", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
     }
   }
   return NextResponse.json({ received: true });

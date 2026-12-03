@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { computeSlots, type Exception, type Rule } from "./slots";
 import { validateWindow } from "./grid";
-import type { Booking } from "@/lib/types";
+import { MODE_LABEL, type Booking, type SiteSettings } from "@/lib/types";
 
 export interface DaySummary {
   date: string; // yyyy-MM-dd in the site timezone
@@ -146,4 +146,41 @@ export function buildTimelineRows(day: DaySummary, tz: string): TimelineRow[] {
     if (!rendered.has(b.id)) rows.push({ time: at(b.start_at).toFormat("HH:mm"), booking: b });
   }
   return rows;
+}
+
+/* ------------------------------------------------------------------ */
+/* Patient calendar invite (.ics)                                      */
+/* ------------------------------------------------------------------ */
+
+const icsStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+const icsEsc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+
+/**
+ * Builds the patient's calendar invite from the booking + Meet link. Shared
+ * by the `.ics` download route and the confirmation / reschedule /
+ * cancellation email templates, so the attached file and the download are
+ * always the same event. Google's own invites stay suppressed
+ * (`sendUpdates: "none"` on the mirrored event) — this file is the invite.
+ */
+export function buildIcs(b: Booking, site: SiteSettings): string {
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Dr Olawole//Consultations//EN",
+    "BEGIN:VEVENT",
+    `UID:${b.reference}@consultation`,
+    `DTSTAMP:${icsStamp(new Date().toISOString())}`,
+    `DTSTART:${icsStamp(b.start_at)}`,
+    `DTEND:${icsStamp(b.end_at)}`,
+    `SUMMARY:${icsEsc(`${b.service_name} with ${site.short_name}`)}`,
+    `DESCRIPTION:${icsEsc(`${MODE_LABEL[b.meeting_mode]}${b.meeting_url ? `\n${b.meeting_url}` : ""}\nReference ${b.reference}`)}`,
+    ...(b.meeting_url ? [`URL:${b.meeting_url}`] : []),
+    "BEGIN:VALARM",
+    "TRIGGER:-PT1H",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Consultation in one hour",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
 }

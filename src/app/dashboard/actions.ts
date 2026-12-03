@@ -6,9 +6,10 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { setSecret, SECRET_KEYS, type SecretKey } from "@/lib/secrets";
-import { afterConfirmed, loadSettings } from "@/lib/booking/core";
-import { confirmationMessage, summaryMessage } from "@/lib/notify/templates";
+import { afterConfirmed, cancelBooking, executeRefund, loadSettings, rescheduleBooking as moveBooking } from "@/lib/booking/core";
+import { cancellationMessage, rescheduleMessage, summaryMessage } from "@/lib/notify/templates";
 import { notifyPatient, sendEmail } from "@/lib/notify/send";
+import { REMINDER_OFFSETS } from "@/lib/notify/reminders";
 import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
 import { sanitizeRich } from "@/lib/sanitize";
@@ -103,7 +104,6 @@ const rulesSchema = z.object({
   min_notice_hours: z.number().int().min(0).max(720),
   max_advance_days: z.number().int().min(1).max(365),
   hold_minutes: z.number().int().min(5).max(240),
-  bank_hold_hours: z.number().int().min(1).max(168),
   default_meet_url: z.url("Enter a full link starting with https://").or(z.literal("")).nullable(),
   phone_instructions: z.string().trim().max(500).nullable(),
 });
@@ -121,7 +121,11 @@ export async function saveBookingRules(raw: unknown): Promise<ActionResult> {
 }
 
 const paymentsSchema = z.object({
-  payments: z.object({ paystack: z.boolean(), flutterwave: z.boolean(), bank_transfer: z.boolean() }),
+  payments: z.object({
+    paystack: z.boolean(),
+    flutterwave: z.boolean(),
+    display_mode: z.enum(["both", "paystack_only", "flutterwave_only"]),
+  }),
   bank_details: z.object({
     bank_name: z.string().trim().max(120).optional(),
     account_name: z.string().trim().max(120).optional(),
@@ -134,10 +138,16 @@ export async function savePayments(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = paymentsSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  if (p.data.payments.bank_transfer && !p.data.bank_details.account_number) {
-    return fail("Add your account number before switching on bank transfer.");
-  }
-  const { error } = await supabase.from("private_settings").update(p.data).eq("id", 1);
+  // Paid bookings are gateway-only: the update replaces the whole payments
+  // JSON, so a legacy bank_transfer key stored from before is deleted
+  // rather than carried forward. The object is built key-by-key so the
+  // stale key can never be persisted, even if an old client still sends it.
+  const payments = {
+    paystack: p.data.payments.paystack,
+    flutterwave: p.data.payments.flutterwave,
+    display_mode: p.data.payments.display_mode,
+  };
+  const { error } = await supabase.from("private_settings").update({ ...p.data, payments }).eq("id", 1);
   if (error) return fail("Could not save the payment settings.");
   return ok("Payment settings saved");
 }
@@ -145,14 +155,16 @@ export async function savePayments(raw: unknown): Promise<ActionResult> {
 const notifySchema = z.object({
   email: z.boolean(),
   whatsapp: z.boolean(),
-  reminder_hours: z.array(z.number().int().min(1).max(168)).max(4),
 });
 
 export async function saveNotifications(raw: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const p = notifySchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  const { error } = await supabase.from("private_settings").update({ notify: p.data }).eq("id", 1);
+  // Fixed reminder set: 24h, 1h, 2min. Custom hours are not accepted; the
+  // cron follows REMINDER_OFFSETS, so the stored value matches it.
+  const notify = { email: p.data.email, whatsapp: p.data.whatsapp, reminder_hours: [...REMINDER_OFFSETS] };
+  const { error } = await supabase.from("private_settings").update({ notify }).eq("id", 1);
   if (error) return fail("Could not save the reminder settings.");
   return ok("Reminder settings saved");
 }
@@ -182,6 +194,26 @@ export async function removeSecret(key: SecretKey): Promise<ActionResult> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Google Calendar                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Connection status for the Google Calendar card (no secret material). */
+export async function getGoogleStatusAction(): Promise<{ connected: boolean; email: string | null; calendarId: string | null }> {
+  await requireAdmin();
+  const { getGoogleStatus } = await import("@/lib/google/calendar");
+  return getGoogleStatus();
+}
+
+/** Disconnects Google: secrets deleted, calendar unlinked, old events kept. */
+export async function disconnectGoogleAction(): Promise<ActionResult> {
+  await requireAdmin();
+  const { disconnectGoogle } = await import("@/lib/google/calendar");
+  await disconnectGoogle();
+  revalidatePath("/dashboard/settings");
+  return ok("Google disconnected. Old events and links stay as they are.");
+}
+
+/* ------------------------------------------------------------------ */
 /* Consultation types                                                  */
 /* ------------------------------------------------------------------ */
 const serviceSchema = z.object({
@@ -191,7 +223,7 @@ const serviceSchema = z.object({
   description: z.string().trim().max(1200),
   duration_minutes: z.number().int().min(15, "Minimum 15 minutes").max(480).refine((n) => n % 15 === 0, "Consultation length must be in 15-minute steps."),
   price_ngn: z.string().trim().min(1, "Enter a price in naira (0 for free)"),
-  price_usd: z.string().trim(),
+  price_usd: z.string().trim().min(1, "Enter a price in dollars"),
   modes: z.array(z.enum(["meet", "phone", "whatsapp"])).min(1, "Choose at least one way to meet"),
   is_active: z.boolean(),
   sort_order: z.number().int().min(0).max(999),
@@ -202,8 +234,14 @@ export async function saveService(raw: unknown): Promise<ActionResult> {
   const p = serviceSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
+  if (d.price_usd.trim() === "") return fail("Enter a price in dollars");
+  // majorToMinor strips everything but digits, so a minus sign would be
+  // silently dropped ("-5" → 500): reject negatives on the raw input.
+  if (d.price_ngn.trim().startsWith("-") || d.price_usd.trim().startsWith("-")) {
+    return fail("Prices cannot be negative (0 for free).");
+  }
   const ngn = majorToMinor(d.price_ngn);
-  const usd = d.price_usd === "" ? null : majorToMinor(d.price_usd);
+  const usd = majorToMinor(d.price_usd);
   const row = {
     name: d.name,
     summary: d.summary,
@@ -449,13 +487,16 @@ function refreshBooking(id: string) {
   revalidatePath(`/dashboard/bookings/${id}`);
 }
 
-/** The doctor has seen the transfer arrive: confirm the booking and tell the patient. */
+/** Legacy in-flight transfers only: the doctor has seen the transfer arrive.
+ * New bookings are gateway-only, so this path only ever fires for rows
+ * created before the cutover. Meet link seeds null (link-pending) and the
+ * calendar sync mints the fresh link via afterConfirmed. */
 export async function confirmBankPayment(id: string): Promise<ActionResult> {
   await requireAdmin();
   const b = await getBooking(id);
   if (!b) return fail("Booking not found.");
+  if (b.payment_method !== "bank_transfer") return fail("Only legacy transfer bookings use this path.");
   if (b.payment_status === "paid") return ok("Already confirmed");
-  const { priv } = await loadSettings();
   const { data, error } = await createAdminClient()
     .from("bookings")
     .update({
@@ -464,7 +505,7 @@ export async function confirmBankPayment(id: string): Promise<ActionResult> {
       payment_method: "bank_transfer",
       paid_at: new Date().toISOString(),
       hold_expires_at: null,
-      meeting_url: b.meeting_mode === "meet" ? (b.meeting_url ?? priv.default_meet_url) : b.meeting_url,
+      meeting_url: null,
     })
     .eq("id", id)
     .select("*")
@@ -499,9 +540,120 @@ export async function setBookingStatus(raw: unknown): Promise<ActionResult> {
   return ok(status === "cancelled" ? "Booking cancelled" : "Updated");
 }
 
+const doctorResched = z.object({ id: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(hhmm), notify: z.boolean() });
+
+/** The doctor moves any upcoming live booking, even inside the patient's 5h cutoff.
+ * Runs the same grid + slot checks as a fresh booking, flags the calendar
+ * pending, and syncs the Google event best-effort (the move stands even if
+ * the sync fails). */
+export async function doctorReschedule(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const p = doctorResched.safeParse(raw);
+  if (!p.success) return fail("Choose a date and a time.");
+  if (!isGridHHMM(p.data.time)) return fail("Use quarter-hour times like 16:45.");
+  const b = await getBooking(p.data.id);
+  if (!b) return fail("Booking not found.");
+  const { site, priv } = await loadSettings();
+  const start = DateTime.fromISO(`${p.data.date}T${p.data.time}`, { zone: site.timezone });
+  if (!start.isValid) return fail("That date or time is not valid.");
+  try {
+    const { calendarSyncHooks } = await import("@/lib/google/calendar");
+    const moved = await moveBooking({ bookingId: b.id, actor: "doctor", newStartIso: start.toUTC().toISO()!, sync: calendarSyncHooks });
+    if (p.data.notify && moved.booking.status === "confirmed") {
+      const msg = rescheduleMessage(moved.booking, site, moved.booking.meeting_url ?? "", priv.phone_instructions);
+      await notifyPatient(
+        priv,
+        { email: moved.booking.patient_email, whatsapp: moved.booking.patient_whatsapp, phone: moved.booking.patient_phone },
+        { ...msg, ics: { filename: `${moved.booking.reference}.ics`, content: msg.ics } },
+      );
+    }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "Could not move the booking.");
+  }
+  refreshBooking(b.id);
+  return ok("Booking moved");
+}
+
+const doctorCancelInput = z.object({ id: z.uuid(), reason: z.string().trim().max(300).optional() });
+
+/** The doctor cancels any upcoming live booking with a full refund. The
+ * cancellation stands first; the gateway refund then runs best-effort — a
+ * provider failure flags the booking for a manual refund but never
+ * un-cancels it. The patient gets a cancellation email with the .ics. */
+export async function doctorCancel(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const p = doctorCancelInput.safeParse(raw);
+  if (!p.success) return fail("That booking could not be found.");
+  try {
+    const { calendarSyncHooks } = await import("@/lib/google/calendar");
+    const { refundMinor } = await cancelBooking({ bookingId: p.data.id, actor: "doctor", sync: calendarSyncHooks });
+    if (p.data.reason) {
+      await createAdminClient().from("bookings").update({ cancelled_reason: p.data.reason }).eq("id", p.data.id);
+    }
+    if (refundMinor > 0) {
+      try {
+        const cancelled = await getBooking(p.data.id);
+        if (cancelled) await executeRefund(cancelled, refundMinor);
+      } catch {
+        // Best-effort: the cancellation stands; the doctor refunds manually.
+      }
+    }
+    try {
+      const cancelled = await getBooking(p.data.id);
+      if (cancelled) {
+        const { site, priv } = await loadSettings();
+        const msg = cancellationMessage(cancelled, site, { refundMinor });
+        await notifyPatient(
+          priv,
+          { email: cancelled.patient_email, whatsapp: cancelled.patient_whatsapp, phone: cancelled.patient_phone },
+          { ...msg, ics: { filename: `${cancelled.reference}.ics`, content: msg.ics } },
+        );
+      }
+    } catch {
+      // Best-effort: the cancellation stands even if the mail fails.
+    }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "Could not cancel the booking.");
+  }
+  refreshBooking(p.data.id);
+  return ok("Booking cancelled and refund started");
+}
+
+/** The doctor refunded from the provider dashboard: closes the loop so the
+ * patient-facing state stops asking for a refund. */
+export async function markManualRefundComplete(id: string): Promise<ActionResult> {
+  await requireAdmin();
+  const b = await getBooking(id);
+  if (!b) return fail("Booking not found.");
+  if (b.refund_status !== "manual") return fail("This booking is not waiting on a manual refund.");
+  const { error } = await createAdminClient()
+    .from("bookings")
+    .update({ refund_status: "succeeded", payment_status: "refunded" })
+    .eq("id", id);
+  if (error) return fail("Could not update the payment.");
+  refreshBooking(id);
+  return ok("Refund recorded");
+}
+
 export async function markRefunded(id: string): Promise<ActionResult> {
   await requireAdmin();
-  const { error } = await createAdminClient().from("bookings").update({ payment_status: "refunded" }).eq("id", id);
+  const b = await getBooking(id);
+  if (!b) return fail("Booking not found.");
+  // Reconcile by reference: a refund already recorded through the refund
+  // path (succeeded or awaiting manual completion) is never overwritten —
+  // this only closes the loop for rows the refund path never touched.
+  if (b.refund_status === "succeeded" || b.refund_status === "manual") {
+    return ok(b.refund_status === "manual" ? "Already flagged for a manual refund — complete it above" : "Already refunded");
+  }
+  const owed = b.refund_amount_minor ?? (b.status === "cancelled" ? b.amount_minor : null);
+  const { error } = await createAdminClient()
+    .from("bookings")
+    .update({
+      payment_status: "refunded",
+      refund_status: "succeeded",
+      ...(owed == null ? {} : { refund_amount_minor: owed }),
+    })
+    .eq("id", id);
   if (error) return fail("Could not update the payment.");
   refreshBooking(id);
   return ok("Marked as refunded");
@@ -517,40 +669,9 @@ export async function setMeetingUrl(id: string, url: string): Promise<ActionResu
   return ok("Meeting link saved");
 }
 
-const resched = z.object({ id: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(hhmm), notify: z.boolean() });
-
+/** Back-compat alias: the dashboard form posts the same shape `doctorReschedule` takes. */
 export async function rescheduleBooking(raw: unknown): Promise<ActionResult> {
-  await requireAdmin();
-  const p = resched.safeParse(raw);
-  if (!p.success) return fail("Choose a date and a time.");
-  if (!isGridHHMM(p.data.time)) return fail("Use quarter-hour times like 16:45.");
-  const b = await getBooking(p.data.id);
-  if (!b) return fail("Booking not found.");
-  const { site, priv } = await loadSettings();
-  const start = DateTime.fromISO(`${p.data.date}T${p.data.time}`, { zone: site.timezone });
-  if (!start.isValid) return fail("That date or time is not valid.");
-  const end = start.plus({ minutes: b.duration_minutes });
-
-  const { data, error } = await createAdminClient()
-    .from("bookings")
-    .update({ start_at: start.toUTC().toISO(), end_at: end.toUTC().toISO(), reminders_sent: {} })
-    .eq("id", b.id)
-    .select("*")
-    .single();
-  if (error?.code === "23P01") return fail("Another booking already holds part of that time.");
-  if (error || !data) return fail("Could not move the booking.");
-
-  if (p.data.notify && ["confirmed", "awaiting_verification"].includes(data.status)) {
-    const moved = data as Booking;
-    const msg = confirmationMessage(moved, site, moved.meeting_url ?? "", priv.phone_instructions);
-    await notifyPatient(
-      priv,
-      { email: moved.patient_email, whatsapp: moved.patient_whatsapp, phone: moved.patient_phone },
-      { ...msg, subject: `New time for your consultation (${moved.reference})` },
-    );
-  }
-  refreshBooking(b.id);
-  return ok("Booking moved");
+  return doctorReschedule(raw);
 }
 
 const notesSchema = z.object({

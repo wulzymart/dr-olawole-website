@@ -10,11 +10,12 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { getSlots, submitBooking } from "@/app/actions/booking";
 import { formatMoney, priceFor } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import type { Currency, MeetingMode, PaymentMethod, Service } from "@/lib/types";
+import type { Currency, MeetingMode, PatientGender, PatientProfile, PaymentMethod, Service } from "@/lib/types";
 
 const MODE_META: Record<MeetingMode, { label: string; hint: string; icon: typeof Video }> = {
   meet: { label: "Video call", hint: "Google Meet link by email", icon: Video },
@@ -24,7 +25,8 @@ const MODE_META: Record<MeetingMode, { label: string; hint: string; icon: typeof
 const METHOD_META: Record<PaymentMethod, { label: string; hint: string }> = {
   paystack: { label: "Card, bank or USSD", hint: "Secure checkout by Paystack" },
   flutterwave: { label: "Card or bank account", hint: "Secure checkout by Flutterwave" },
-  bank_transfer: { label: "Bank transfer", hint: "Send to my account, then confirm here" },
+  // Legacy rows only: new bookings are gateway-only, so this never renders.
+  bank_transfer: { label: "Bank transfer", hint: "Legacy option, no longer offered" },
   free: { label: "", hint: "" },
 };
 
@@ -47,9 +49,12 @@ interface Props {
   methods: PaymentMethod[];
   initialSlug?: string;
   doctorName: string;
+  initialProfile?: PatientProfile | null;
 }
 
-export function BookingWizard({ services, currency, methods, initialSlug, doctorName }: Props) {
+const GENDERS: PatientGender[] = ["Female", "Male", "Other", "Prefer not to say"];
+
+export function BookingWizard({ services, currency, methods, initialSlug, doctorName, initialProfile }: Props) {
   const initial = services.find((s) => s.slug === initialSlug) ?? services[0];
   const [serviceId, setServiceId] = useState(initial?.id ?? "");
   const service = services.find((s) => s.id === serviceId);
@@ -61,7 +66,16 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
   const [day, setDay] = useState<string | null>(null);
   const [start, setStart] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod | undefined>(methods[0]);
-  const [form, setForm] = useState({ name: "", email: "", phone: "", whatsapp: "", reason: "" });
+  const [form, setForm] = useState({
+    name: initialProfile?.full_name ?? "",
+    email: initialProfile?.email ?? "",
+    phone: initialProfile?.phone ?? "",
+    whatsapp: "",
+    reason: "",
+    age: initialProfile?.age != null ? String(initialProfile.age) : "",
+    gender: (initialProfile?.gender ?? "") as "" | PatientGender,
+    address: initialProfile?.address ?? "",
+  });
   const [consent, setConsent] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
@@ -122,11 +136,17 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
     if (form.name.trim().length < 2) next.name = "Enter your full name.";
     if (!/^\S+@\S+\.\S+$/.test(form.email)) next.email = "Enter a valid email address.";
     if (form.phone.replace(/\D/g, "").length < 7) next.phone = "Enter a phone number we can reach.";
+    // Client-side mirrors of the server minima; the server zod schema is authoritative.
+    const age = Number(form.age);
+    if (!form.age.trim() || !Number.isInteger(age) || age < 0 || age > 120) next.age = "Enter your age (0–120).";
+    if (!form.gender) next.gender = "Choose an option.";
+    if (form.address.trim().length < 5) next.address = "Enter your address (at least 5 characters).";
     if (!isFree && !method) next.method = "Choose how you would like to pay.";
     if (!consent) next.consent = "Please accept to continue.";
     setErrors(next);
     if (Object.keys(next).length) {
-      const first = Object.keys(next)[0];
+      const order = ["service", "start", "name", "age", "gender", "address", "email", "phone", "method", "consent"];
+      const first = order.find((k) => next[k]) ?? Object.keys(next)[0];
       document.getElementById(first === "service" || first === "start" ? "step-time" : first)?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
@@ -144,6 +164,9 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
         reason: form.reason,
         timezone: tz,
         consent,
+        age: Number(form.age),
+        gender: form.gender as PatientGender,
+        address: form.address,
       });
       if (res.ok) {
         window.location.assign(res.redirect);
@@ -306,6 +329,36 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
                 <Input id="whatsapp" name="whatsapp" type="tel" inputMode="tel" value={form.whatsapp} onChange={(e) => setField("whatsapp", e.target.value)} />
               </Field>
             )}
+            <Field label="Age" htmlFor="age" error={errors.age} hint="In years.">
+              <Input
+                id="age"
+                name="age"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={120}
+                value={form.age}
+                onChange={(e) => setField("age", e.target.value)}
+                aria-invalid={!!errors.age}
+              />
+            </Field>
+            <Field label="Gender" htmlFor="gender" error={errors.gender}>
+              <Select value={form.gender} onValueChange={(v) => setField("gender", v)}>
+                <SelectTrigger id="gender" aria-invalid={!!errors.gender}>
+                  <SelectValue placeholder="Choose an option" />
+                </SelectTrigger>
+                <SelectContent>
+                  {GENDERS.map((g) => (
+                    <SelectItem key={g} value={g}>
+                      {g}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Home address" htmlFor="address" error={errors.address} className="sm:col-span-2" hint="Street, area, and city.">
+              <Textarea id="address" name="address" value={form.address} maxLength={300} onChange={(e) => setField("address", e.target.value)} aria-invalid={!!errors.address} />
+            </Field>
             <Field label="What would you like to talk about? (optional)" htmlFor="reason" className="sm:col-span-2" hint="A few lines help me prepare. Please do not share anything you are not comfortable writing down.">
               <Textarea id="reason" name="reason" value={form.reason} maxLength={1500} onChange={(e) => setField("reason", e.target.value)} />
             </Field>

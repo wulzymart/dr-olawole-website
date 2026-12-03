@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { BookingRulesForm, NotificationsForm, PaymentsForm, ProfileForm } from "./settings-forms";
+import { BookingRulesForm, GoogleCalendarCard, NotificationsForm, PaymentsForm, ProfileForm } from "./settings-forms";
 import type { SecretKey } from "@/lib/secrets-meta";
 import type { PrivateSettings, SiteSettings } from "@/lib/types";
 
@@ -25,7 +25,7 @@ export function SettingsTabs(p: {
         <TabsTrigger value="integrations">Reminders and email</TabsTrigger>
       </TabsList>
       <TabsContent value="profile"><ProfileForm site={p.site} /></TabsContent>
-      <TabsContent value="booking"><BookingRulesForm priv={p.priv} /></TabsContent>
+      <TabsContent value="booking"><BookingRulesForm priv={p.priv} /><GoogleCalendarCard /></TabsContent>
       <TabsContent value="payments"><PaymentsForm priv={p.priv} secrets={p.secrets} webhookBase={p.webhookBase} refresh={refresh} /></TabsContent>
       <TabsContent value="integrations"><NotificationsForm priv={p.priv} secrets={p.secrets} refresh={refresh} /></TabsContent>
     </Tabs>

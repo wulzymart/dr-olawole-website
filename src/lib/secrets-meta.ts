@@ -8,6 +8,10 @@ export const SECRET_KEYS = {
   whatsapp_token: { label: "WhatsApp Cloud API access token", group: "whatsapp", placeholder: "EAAG..." },
   whatsapp_phone_id: { label: "WhatsApp phone number ID", group: "whatsapp", placeholder: "1234567890" },
   whatsapp_template: { label: "WhatsApp message template name", group: "whatsapp", placeholder: "booking_update" },
+  google_client_id: { label: "Google OAuth client ID", group: "google", placeholder: "1234567890-abc.apps.googleusercontent.com" },
+  google_client_secret: { label: "Google OAuth client secret", group: "google", placeholder: "GOCSPX-..." },
+  google_refresh_token: { label: "Google refresh token (set automatically on connect)", group: "google", placeholder: "Stored automatically — never paste here" },
+  google_access_token: { label: "Google access token cache (set automatically)", group: "google", placeholder: "Stored automatically — never paste here" },
 } as const;
 
 export type SecretKey = keyof typeof SECRET_KEYS;

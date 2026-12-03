@@ -11,7 +11,13 @@ export type BookingStatus =
   | "expired";
 
 export type PaymentStatus = "unpaid" | "pending_verification" | "paid" | "failed" | "refunded" | "waived";
-export type PaymentMethod = "paystack" | "flutterwave" | "bank_transfer" | "free";
+export type PaymentMethod = "paystack" | "flutterwave" | "bank_transfer" | "free"; // bank_transfer: legacy rows only; new bookings are gateway-only.
+
+export type GatewayDisplayMode = "both" | "paystack_only" | "flutterwave_only";
+export type RefundStatus = "none" | "pending" | "succeeded" | "failed" | "manual";
+export type CalendarStatus = "none" | "pending" | "synced" | "failed";
+export type PatientGender = "Female" | "Male" | "Other" | "Prefer not to say";
+export type CancelledBy = "patient" | "doctor";
 
 export interface Titled {
   title: string;
@@ -52,8 +58,9 @@ export interface PrivateSettings {
   bank_hold_hours: number;
   default_meet_url: string | null;
   phone_instructions: string | null;
-  payments: { paystack: boolean; flutterwave: boolean; bank_transfer: boolean };
+  payments: { paystack: boolean; flutterwave: boolean; display_mode: GatewayDisplayMode };
   bank_details: { bank_name?: string; account_name?: string; account_number?: string; note?: string };
+  google_calendar: { connected_email: string | null; calendar_id: string | null } | null;
   notify: { email: boolean; whatsapp: boolean; reminder_hours: number[] };
 }
 
@@ -65,7 +72,7 @@ export interface Service {
   description: string;
   duration_minutes: number;
   price_ngn_kobo: number;
-  price_usd_cents: number | null;
+  price_usd_cents: number;
   modes: MeetingMode[];
   is_active: boolean;
   sort_order: number;
@@ -104,9 +111,13 @@ export interface Booking {
   patient_email: string;
   patient_phone: string;
   patient_whatsapp: string | null;
+  patient_age: number | null;
+  patient_gender: PatientGender | null;
+  patient_address: string | null;
   reason: string | null;
   meeting_mode: MeetingMode;
   patient_timezone: string | null;
+  user_id: string | null;
   consent_at: string;
   start_at: string;
   end_at: string;
@@ -116,11 +127,28 @@ export interface Booking {
   payment_reference: string | null;
   paid_at: string | null;
   meeting_url: string | null;
+  google_event_id: string | null;
+  calendar_status: CalendarStatus;
   hold_expires_at: string | null;
   reminders_sent: Record<string, string>;
+  refund_status: RefundStatus;
+  refund_amount_minor: number | null;
+  cancelled_by: CancelledBy | null;
   cancelled_reason: string | null;
   cancelled_at: string | null;
   created_at: string;
+}
+
+export interface PatientProfile {
+  user_id: string;
+  full_name: string | null;
+  age: number | null;
+  gender: PatientGender | null;
+  phone: string | null;
+  address: string | null;
+  email: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export const MODE_LABEL: Record<MeetingMode, string> = {

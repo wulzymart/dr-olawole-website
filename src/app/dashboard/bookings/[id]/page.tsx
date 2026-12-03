@@ -1,17 +1,34 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DateTime } from "luxon";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Video } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { fmtDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { MODE_LABEL, type Booking } from "@/lib/types";
+import { MODE_LABEL, type Booking, type CalendarStatus, type RefundStatus } from "@/lib/types";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BookingStatusBadge, PaymentBadge } from "@/components/dashboard/status";
 import { BookingActions } from "@/components/dashboard/booking-actions";
 import { NotesEditor } from "@/components/dashboard/notes-editor";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+
+const CALENDAR: Record<CalendarStatus, { label: string; variant: "success" | "warning" | "danger" | "muted" } > = {
+  none: { label: "No calendar event", variant: "muted" },
+  pending: { label: "Sync pending", variant: "warning" },
+  synced: { label: "On your calendar", variant: "success" },
+  failed: { label: "Sync failed", variant: "danger" },
+};
+
+const REFUND: Record<RefundStatus, { label: string; variant: "success" | "warning" | "danger" | "muted" | "soft" }> = {
+  none: { label: "No refund", variant: "muted" },
+  pending: { label: "Refund in progress", variant: "warning" },
+  succeeded: { label: "Refunded", variant: "success" },
+  failed: { label: "Refund failed", variant: "danger" },
+  manual: { label: "Refund by hand", variant: "warning" },
+};
 
 export default async function BookingDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -31,6 +48,39 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
     ["Reference", b.reference],
     ["Fee", formatMoney(b.amount_minor, b.currency)],
     ["Paid with", b.payment_method ? b.payment_method.replace("_", " ") : "Not paid yet"],
+    [
+      "Video call",
+      b.meeting_mode === "meet" ? (
+        b.meeting_url ? (
+          <Button key="j" asChild size="sm" variant="coral">
+            <a href={b.meeting_url} target="_blank" rel="noopener noreferrer">
+              <Video /> Join video call
+            </a>
+          </Button>
+        ) : b.calendar_status === "failed" ? (
+          "Link failed — Google could not create the Meet link. Send the patient a link manually."
+        ) : (
+          "Link on its way — the Meet link appears here once Google creates it."
+        )
+      ) : (
+        "Not a video consultation"
+      ),
+    ],
+    [
+      "Google event",
+      <span key="g" className="inline-flex flex-wrap items-center gap-2">
+        <Badge variant={CALENDAR[b.calendar_status].variant}>{CALENDAR[b.calendar_status].label}</Badge>
+        {b.google_event_id && b.meeting_mode !== "meet" && <span className="text-sm text-muted-foreground">Event {b.google_event_id} (no video link needed)</span>}
+        {b.google_event_id && b.meeting_mode === "meet" && <span className="text-sm text-muted-foreground">Event {b.google_event_id}</span>}
+      </span>,
+    ],
+    [
+      "Refund",
+      <span key="r" className="inline-flex flex-wrap items-center gap-2">
+        <Badge variant={REFUND[b.refund_status].variant}>{REFUND[b.refund_status].label}</Badge>
+        {b.refund_amount_minor != null && <span className="text-sm tabular-nums">{formatMoney(b.refund_amount_minor, b.currency)}</span>}
+      </span>,
+    ],
   ];
 
   return (
@@ -75,6 +125,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
                 id={b.id}
                 status={b.status}
                 paymentStatus={b.payment_status}
+                refundStatus={b.refund_status}
                 meetingMode={b.meeting_mode}
                 meetingUrl={b.meeting_url}
                 dateValue={start.toFormat("yyyy-MM-dd")}
