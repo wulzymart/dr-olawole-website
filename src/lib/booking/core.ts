@@ -10,8 +10,10 @@ import { getSecret } from "../secrets";
 import { notifyDoctor, notifyPatient } from "../notify/send";
 import { confirmationMessage } from "../notify/templates";
 import { tryClaimGuestBookingsForEmail } from "../patient-auth";
+import { paystackRefund } from "../payments/paystack";
+import { flutterwaveRefund } from "../payments/flutterwave";
 import { DEFAULT_SITE } from "../data";
-import type { Booking, Currency, PaymentMethod, PrivateSettings, Service, SiteSettings } from "../types";
+import type { Booking, Currency, PaymentMethod, PrivateSettings, RefundStatus, Service, SiteSettings } from "../types";
 
 export const LIVE_STATUSES = ["pending_payment", "awaiting_verification", "confirmed"] as const;
 
@@ -238,6 +240,12 @@ export async function settlePayment(args: {
   if (!data) return { ok: false as const, reason: "unknown reference" };
   const b = data as Booking;
   if (b.payment_status === "paid") return { ok: true as const, booking: b, already: true };
+  // Gateway-only: bank transfers confirm on the dashboard after the doctor
+  // sees the money arrive. Reject gateway settle attempts for them so a
+  // stray verify never flips a transfer booking to paid.
+  if (b.payment_method === "bank_transfer") {
+    return { ok: false as const, reason: "bank_transfer settles on the dashboard" };
+  }
 
   if (args.paidAmountMinor < b.amount_minor || args.paidCurrency.toUpperCase() !== b.currency) {
     await db.from("bookings").update({ payment_status: "failed" }).eq("id", b.id);
@@ -292,6 +300,46 @@ export function refundDueMinor(booking: Booking, actor: "patient" | "doctor"): n
   if (actor === "doctor") return booking.amount_minor;
   const inside24h = DateTime.fromISO(booking.start_at).toMillis() - Date.now() < 24 * 3600 * 1000;
   return inside24h ? Math.round(booking.amount_minor * 0.8) : booking.amount_minor;
+}
+
+/**
+ * Runs a gateway refund for an already-cancelled booking and records the
+ * outcome. Takes the booking's `payment_method` (paystack or flutterwave)
+ * and never throws: a refused API call resolves `manual` with a doctor
+ * alert, while a validation error (wrong method, zero amount, never paid)
+ * records `failed`. Free bookings resolve `succeeded` with no gateway call
+ * — nothing was ever charged.
+ */
+export async function executeRefund(booking: Booking, amountMinor: number): Promise<RefundStatus> {
+  const db = createAdminClient();
+  const record = async (status: RefundStatus, paymentStatus: Booking["payment_status"]) => {
+    await db
+      .from("bookings")
+      .update({ refund_status: status, payment_status: paymentStatus })
+      .eq("id", booking.id);
+    return status;
+  };
+  if (booking.amount_minor === 0) {
+    return record("succeeded", booking.payment_status);
+  }
+  if (amountMinor <= 0 || booking.payment_status !== "paid") {
+    return record("failed", booking.payment_status);
+  }
+  if (booking.payment_method !== "paystack" && booking.payment_method !== "flutterwave") {
+    return record("failed", booking.payment_status);
+  }
+  const refund =
+    booking.payment_method === "paystack"
+      ? await paystackRefund({ reference: booking.payment_reference ?? booking.reference, amountMinor })
+      : await flutterwaveRefund({ reference: booking.payment_reference ?? booking.reference, amountMinor });
+  if (refund.ok) return record("succeeded", "refunded");
+  await notifyDoctor(
+    `Manual refund needed: ${booking.reference}`,
+    `${booking.patient_name} (${booking.patient_email}, ${booking.patient_phone}) is owed ${booking.currency} ${(
+      amountMinor / 100
+    ).toFixed(2)} for cancelled booking ${booking.reference}. The gateway refund did not go through — refund from your provider dashboard, then mark it complete.`,
+  );
+  return record("manual", booking.payment_status);
 }
 
 export type CalendarSyncHooks = {

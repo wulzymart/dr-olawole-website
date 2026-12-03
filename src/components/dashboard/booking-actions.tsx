@@ -10,25 +10,28 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   confirmBankPayment,
+  doctorCancel,
+  markManualRefundComplete,
   markRefunded,
   rescheduleBooking,
   setBookingStatus,
   setMeetingUrl,
   type ActionResult,
 } from "@/app/dashboard/actions";
-import type { BookingStatus, PaymentStatus } from "@/lib/types";
+import type { BookingStatus, PaymentStatus, RefundStatus } from "@/lib/types";
 
 interface Props {
   id: string;
   status: BookingStatus;
   paymentStatus: PaymentStatus;
+  refundStatus: RefundStatus;
   meetingMode: string;
   meetingUrl: string | null;
   dateValue: string;
   timeValue: string;
 }
 
-export function BookingActions({ id, status, paymentStatus, meetingMode, meetingUrl, dateValue, timeValue }: Props) {
+export function BookingActions({ id, status, paymentStatus, refundStatus, meetingMode, meetingUrl, dateValue, timeValue }: Props) {
   const [pending, start] = useTransition();
   const [url, setUrl] = useState(meetingUrl ?? "");
   const [date, setDate] = useState(dateValue);
@@ -117,7 +120,15 @@ export function BookingActions({ id, status, paymentStatus, meetingMode, meeting
         </form>
       )}
 
-      {paymentStatus === "paid" && status === "cancelled" && (
+      {paymentStatus === "paid" && status === "cancelled" && refundStatus === "manual" && (
+        <section className="rounded-2xl border p-5">
+          <h3 className="font-display text-xl font-semibold">Refund</h3>
+          <p className="mt-1 text-sm text-muted-foreground">The automatic refund did not go through. Refund the patient from your Paystack, Flutterwave or bank dashboard first, then record it here.</p>
+          <Button className="mt-4" variant="outline" disabled={pending} onClick={() => run(() => markManualRefundComplete(id))}>I have completed this refund</Button>
+        </section>
+      )}
+
+      {paymentStatus === "paid" && status === "cancelled" && refundStatus !== "manual" && refundStatus !== "succeeded" && (
         <section className="rounded-2xl border p-5">
           <h3 className="font-display text-xl font-semibold">Refund</h3>
           <p className="mt-1 text-sm text-muted-foreground">Refund the patient from your Paystack, Flutterwave or bank account first, then record it here.</p>
@@ -138,7 +149,7 @@ export function BookingActions({ id, status, paymentStatus, meetingMode, meeting
                 <Button
                   variant="destructive"
                   disabled={pending}
-                  onClick={() => run(() => setBookingStatus({ id, status: "cancelled", reason }), () => setConfirmCancel(false))}
+                  onClick={() => run(() => doctorCancel({ id, reason: reason || undefined }), () => setConfirmCancel(false))}
                 >
                   Yes, cancel it
                 </Button>

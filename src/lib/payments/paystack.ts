@@ -46,3 +46,26 @@ export async function paystackVerify(reference: string) {
     reference: json.data.reference as string,
   };
 }
+
+/**
+ * Refunds a settled Paystack transaction. Minor units, same as verify.
+ * Never throws and never logs: a failure (refused, unconfigured, offline)
+ * resolves `{ ok: false }` so the caller can fall back to a manual refund.
+ */
+export async function paystackRefund(args: { reference: string; amountMinor: number }): Promise<{ ok: boolean; providerRef?: string }> {
+  try {
+    const key = await getSecret("paystack_secret");
+    if (!key) return { ok: false };
+    const res = await fetch(`${API}/refund`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ transaction: args.reference, amount: args.amountMinor }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json || !json.status) return { ok: false };
+    const ref = json.data?.id ?? json.data?.reference ?? args.reference;
+    return { ok: true, providerRef: String(ref) };
+  } catch {
+    return { ok: false };
+  }
+}

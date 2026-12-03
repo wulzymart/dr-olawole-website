@@ -75,6 +75,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
                 id={b.id}
                 status={b.status}
                 paymentStatus={b.payment_status}
+                refundStatus={b.refund_status}
                 meetingMode={b.meeting_mode}
                 meetingUrl={b.meeting_url}
                 dateValue={start.toFormat("yyyy-MM-dd")}

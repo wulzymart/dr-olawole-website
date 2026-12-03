@@ -48,3 +48,27 @@ export async function flutterwaveVerifyByReference(reference: string) {
     reference: json.data.tx_ref as string,
   };
 }
+
+/**
+ * Refunds a settled Flutterwave transaction by its tx_ref. Flutterwave takes
+ * the amount in major units. Never throws and never logs: a failure
+ * (refused, unconfigured, offline) resolves `{ ok: false }` so the caller
+ * can fall back to a manual refund.
+ */
+export async function flutterwaveRefund(args: { reference: string; amountMinor: number }): Promise<{ ok: boolean; providerRef?: string }> {
+  try {
+    const key = await getSecret("flutterwave_secret");
+    if (!key) return { ok: false };
+    const res = await fetch(`${API}/refunds`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ tx_ref: args.reference, amount: args.amountMinor / 100 }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json || json.status !== "success") return { ok: false };
+    const ref = json.data?.id ?? json.data?.tx_ref ?? args.reference;
+    return { ok: true, providerRef: String(ref) };
+  } catch {
+    return { ok: false };
+  }
+}

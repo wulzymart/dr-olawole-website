@@ -6,7 +6,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { setSecret, SECRET_KEYS, type SecretKey } from "@/lib/secrets";
-import { afterConfirmed, loadSettings } from "@/lib/booking/core";
+import { afterConfirmed, cancelBooking, executeRefund, loadSettings, rescheduleBooking as moveBooking } from "@/lib/booking/core";
 import { confirmationMessage, summaryMessage } from "@/lib/notify/templates";
 import { notifyPatient, sendEmail } from "@/lib/notify/send";
 import { majorToMinor } from "@/lib/money";
@@ -533,6 +533,89 @@ export async function setBookingStatus(raw: unknown): Promise<ActionResult> {
   return ok(status === "cancelled" ? "Booking cancelled" : "Updated");
 }
 
+const doctorResched = z.object({ id: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(hhmm), notify: z.boolean() });
+
+/** The doctor moves any upcoming live booking, even inside the patient's 5h cutoff.
+ * Runs the same grid + slot checks as a fresh booking, flags the calendar
+ * pending, and syncs the Google event best-effort (the move stands even if
+ * the sync fails). */
+export async function doctorReschedule(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const p = doctorResched.safeParse(raw);
+  if (!p.success) return fail("Choose a date and a time.");
+  if (!isGridHHMM(p.data.time)) return fail("Use quarter-hour times like 16:45.");
+  const b = await getBooking(p.data.id);
+  if (!b) return fail("Booking not found.");
+  const { site, priv } = await loadSettings();
+  const start = DateTime.fromISO(`${p.data.date}T${p.data.time}`, { zone: site.timezone });
+  if (!start.isValid) return fail("That date or time is not valid.");
+  try {
+    const { calendarSyncHooks } = await import("@/lib/google/calendar");
+    const moved = await moveBooking({ bookingId: b.id, actor: "doctor", newStartIso: start.toUTC().toISO()!, sync: calendarSyncHooks });
+    // A new time needs fresh reminders: the old "sent" marks belong to the old slot.
+    await createAdminClient().from("bookings").update({ reminders_sent: {} }).eq("id", b.id);
+    if (p.data.notify && ["confirmed", "awaiting_verification"].includes(moved.booking.status)) {
+      const msg = confirmationMessage(moved.booking, site, moved.booking.meeting_url ?? "", priv.phone_instructions);
+      await notifyPatient(
+        priv,
+        { email: moved.booking.patient_email, whatsapp: moved.booking.patient_whatsapp, phone: moved.booking.patient_phone },
+        { ...msg, subject: `New time for your consultation (${moved.booking.reference})` },
+      );
+    }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "Could not move the booking.");
+  }
+  refreshBooking(b.id);
+  return ok("Booking moved");
+}
+
+const doctorCancelInput = z.object({ id: z.uuid(), reason: z.string().trim().max(300).optional() });
+
+/** The doctor cancels any upcoming live booking with a full refund. The
+ * cancellation stands first; the gateway refund then runs best-effort — a
+ * provider failure flags the booking for a manual refund but never
+ * un-cancels it. */
+export async function doctorCancel(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const p = doctorCancelInput.safeParse(raw);
+  if (!p.success) return fail("That booking could not be found.");
+  try {
+    const { calendarSyncHooks } = await import("@/lib/google/calendar");
+    const { refundMinor } = await cancelBooking({ bookingId: p.data.id, actor: "doctor", sync: calendarSyncHooks });
+    if (p.data.reason) {
+      await createAdminClient().from("bookings").update({ cancelled_reason: p.data.reason }).eq("id", p.data.id);
+    }
+    if (refundMinor > 0) {
+      try {
+        const cancelled = await getBooking(p.data.id);
+        if (cancelled) await executeRefund(cancelled, refundMinor);
+      } catch {
+        // Best-effort: the cancellation stands; the doctor refunds manually.
+      }
+    }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "Could not cancel the booking.");
+  }
+  refreshBooking(p.data.id);
+  return ok("Booking cancelled and refund started");
+}
+
+/** The doctor refunded from the provider dashboard: closes the loop so the
+ * patient-facing state stops asking for a refund. */
+export async function markManualRefundComplete(id: string): Promise<ActionResult> {
+  await requireAdmin();
+  const b = await getBooking(id);
+  if (!b) return fail("Booking not found.");
+  if (b.refund_status !== "manual") return fail("This booking is not waiting on a manual refund.");
+  const { error } = await createAdminClient()
+    .from("bookings")
+    .update({ refund_status: "succeeded", payment_status: "refunded" })
+    .eq("id", id);
+  if (error) return fail("Could not update the payment.");
+  refreshBooking(id);
+  return ok("Refund recorded");
+}
+
 export async function markRefunded(id: string): Promise<ActionResult> {
   await requireAdmin();
   const { error } = await createAdminClient().from("bookings").update({ payment_status: "refunded" }).eq("id", id);
@@ -551,40 +634,9 @@ export async function setMeetingUrl(id: string, url: string): Promise<ActionResu
   return ok("Meeting link saved");
 }
 
-const resched = z.object({ id: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(hhmm), notify: z.boolean() });
-
+/** Back-compat alias: the dashboard form posts the same shape `doctorReschedule` takes. */
 export async function rescheduleBooking(raw: unknown): Promise<ActionResult> {
-  await requireAdmin();
-  const p = resched.safeParse(raw);
-  if (!p.success) return fail("Choose a date and a time.");
-  if (!isGridHHMM(p.data.time)) return fail("Use quarter-hour times like 16:45.");
-  const b = await getBooking(p.data.id);
-  if (!b) return fail("Booking not found.");
-  const { site, priv } = await loadSettings();
-  const start = DateTime.fromISO(`${p.data.date}T${p.data.time}`, { zone: site.timezone });
-  if (!start.isValid) return fail("That date or time is not valid.");
-  const end = start.plus({ minutes: b.duration_minutes });
-
-  const { data, error } = await createAdminClient()
-    .from("bookings")
-    .update({ start_at: start.toUTC().toISO(), end_at: end.toUTC().toISO(), reminders_sent: {} })
-    .eq("id", b.id)
-    .select("*")
-    .single();
-  if (error?.code === "23P01") return fail("Another booking already holds part of that time.");
-  if (error || !data) return fail("Could not move the booking.");
-
-  if (p.data.notify && ["confirmed", "awaiting_verification"].includes(data.status)) {
-    const moved = data as Booking;
-    const msg = confirmationMessage(moved, site, moved.meeting_url ?? "", priv.phone_instructions);
-    await notifyPatient(
-      priv,
-      { email: moved.patient_email, whatsapp: moved.patient_whatsapp, phone: moved.patient_phone },
-      { ...msg, subject: `New time for your consultation (${moved.reference})` },
-    );
-  }
-  refreshBooking(b.id);
-  return ok("Booking moved");
+  return doctorReschedule(raw);
 }
 
 const notesSchema = z.object({

@@ -8,6 +8,7 @@ import {
   cancelBooking,
   createBooking,
   enabledMethods,
+  executeRefund,
   getBookingByToken,
   loadSettings,
   rescheduleBooking,
@@ -19,7 +20,7 @@ import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
 import { bankTransferMessage } from "@/lib/notify/templates";
 import { notifyDoctor, notifyPatient } from "@/lib/notify/send";
 import { siteUrl } from "@/lib/utils";
-import type { PaymentMethod, Service } from "@/lib/types";
+import type { Booking, PaymentMethod, Service } from "@/lib/types";
 
 const range = z.object({
   serviceId: z.uuid(),
@@ -157,14 +158,27 @@ const cancelInput = z.object({ bookingId: z.uuid() });
 
 export type CancelResult = { ok: true; refundMinor: number } | { ok: false; error: string };
 
-/** Patient cancels their own booking. Doctor cancels are Task 6's (`doctorCancel`). */
+/** Patient cancels their own booking. Doctor cancels are `doctorCancel` in the dashboard actions.
+ * After the cancellation stands, the gateway refund runs best-effort: a
+ * provider failure flags the booking for a manual refund but never
+ * un-cancels it. */
 export async function cancelAction(raw: unknown): Promise<CancelResult> {
   const parsed = cancelInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "That booking could not be found." };
   const { user } = await requirePatient("/account");
   try {
     const { calendarSyncHooks } = await import("@/lib/google/calendar");
-    return await cancelBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, sync: calendarSyncHooks });
+    const result = await cancelBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, sync: calendarSyncHooks });
+    if (result.refundMinor > 0) {
+      try {
+        const { data } = await createAdminClient().from("bookings").select("*").eq("id", parsed.data.bookingId).maybeSingle();
+        if (data) await executeRefund(data as Booking, result.refundMinor);
+      } catch {
+        // Best-effort: the cancellation stands; the refund row keeps its
+        // "none" state and the doctor picks it up from the dashboard.
+      }
+    }
+    return result;
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "We could not cancel your booking. Please try again." };
   }
