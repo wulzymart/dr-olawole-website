@@ -192,6 +192,26 @@ export async function removeSecret(key: SecretKey): Promise<ActionResult> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Google Calendar                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Connection status for the Google Calendar card (no secret material). */
+export async function getGoogleStatusAction(): Promise<{ connected: boolean; email: string | null; calendarId: string | null }> {
+  await requireAdmin();
+  const { getGoogleStatus } = await import("@/lib/google/calendar");
+  return getGoogleStatus();
+}
+
+/** Disconnects Google: secrets deleted, calendar unlinked, old events kept. */
+export async function disconnectGoogleAction(): Promise<ActionResult> {
+  await requireAdmin();
+  const { disconnectGoogle } = await import("@/lib/google/calendar");
+  await disconnectGoogle();
+  revalidatePath("/dashboard/settings");
+  return ok("Google disconnected. Old events and links stay as they are.");
+}
+
+/* ------------------------------------------------------------------ */
 /* Consultation types                                                  */
 /* ------------------------------------------------------------------ */
 const serviceSchema = z.object({

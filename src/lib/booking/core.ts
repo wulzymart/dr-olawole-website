@@ -194,7 +194,9 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
 /** Sends confirmations and tells the doctor. Safe to call once per confirmation.
  * Claim runs best-effort first: when the patient verified their email and
  * later books as a guest, this visit links the new booking to their
- * account. It never throws, so confirmation emails always go out. */
+ * account. It never throws, so confirmation emails always go out. Calendar
+ * sync follows best-effort: a Google failure keeps the booking confirmed,
+ * flags `pending`, queues a retry, and alerts the doctor. */
 export async function afterConfirmed(b: Booking) {
   try {
     await tryClaimGuestBookingsForEmail(b.patient_email);
@@ -202,6 +204,14 @@ export async function afterConfirmed(b: Booking) {
     // Best-effort claim: confirmation emails must still go out.
   }
   const { site, priv } = await loadSettings();
+  if (b.meeting_mode === "meet") {
+    try {
+      const { syncAfterConfirmed } = await import("../google/calendar");
+      await syncAfterConfirmed(b);
+    } catch {
+      // Best-effort: the booking stands, the retry queue picks it up.
+    }
+  }
   const msg = confirmationMessage(b, site, b.meeting_url ?? "", priv.phone_instructions);
   await notifyPatient(priv, { email: b.patient_email, whatsapp: b.patient_whatsapp, phone: b.patient_phone }, msg);
   await notifyDoctor(
@@ -209,6 +219,9 @@ export async function afterConfirmed(b: Booking) {
     `${b.service_name} on ${DateTime.fromISO(b.start_at).setZone(site.timezone).toFormat("ccc d LLL, h:mm a")}\nReference ${b.reference}`,
   );
 }
+
+/** Task 4's reschedule/cancel ports, implemented against Google Calendar. */
+export { calendarSyncHooks } from "../google/calendar";
 
 /**
  * Marks a booking paid after the provider has been asked directly (never

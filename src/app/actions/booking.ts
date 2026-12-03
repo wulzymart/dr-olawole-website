@@ -145,7 +145,8 @@ export async function rescheduleAction(raw: unknown): Promise<SubmitResult> {
   if (!parsed.success) return { ok: false, error: "Choose an offered day and time." };
   const { user } = await requirePatient("/account");
   try {
-    await rescheduleBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, newStartIso: parsed.data.newStartIso });
+    const { calendarSyncHooks } = await import("@/lib/google/calendar");
+    await rescheduleBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, newStartIso: parsed.data.newStartIso, sync: calendarSyncHooks });
     return { ok: true, redirect: "/account" };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "We could not move your booking. Please try again." };
@@ -162,7 +163,8 @@ export async function cancelAction(raw: unknown): Promise<CancelResult> {
   if (!parsed.success) return { ok: false, error: "That booking could not be found." };
   const { user } = await requirePatient("/account");
   try {
-    return await cancelBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id });
+    const { calendarSyncHooks } = await import("@/lib/google/calendar");
+    return await cancelBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, sync: calendarSyncHooks });
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "We could not cancel your booking. Please try again." };
   }

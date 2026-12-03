@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Check, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/field";
 import { RichEditor, type EditorValue } from "@/components/editor/rich-editor";
 import {
+  disconnectGoogleAction,
+  getGoogleStatusAction,
   removeSecret,
   saveBookingRules,
   saveNotifications,
@@ -260,11 +262,78 @@ export function BookingRulesForm({ priv }: { priv: PrivateSettings }) {
   );
 }
 
+/** Google Calendar connection: connect, status, and disconnect. All logic
+ * runs through server actions — this card is UI text plus buttons. */
+export function GoogleCalendarCard() {
+  const { pending, run } = useSave();
+  const [status, setStatus] = useState<{ connected: boolean; email: string | null; calendarId: string | null } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getGoogleStatusAction().then((s) => {
+      if (live) {
+        setStatus(s);
+        setLoaded(true);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <section className="grid max-w-3xl gap-4 rounded-2xl border bg-card p-6">
+      <div>
+        <h3 className="font-display text-xl font-semibold">Google Calendar</h3>
+        <p className="text-sm text-muted-foreground">
+          Each confirmed booking gets its own Google Meet link, saved on the booking and mirrored to your Google Calendar.
+          Connecting replaces the permanent Meet link above for new bookings. Disconnecting keeps old events and links —
+          only new bookings stop syncing.
+        </p>
+      </div>
+      {!loaded ? (
+        <p className="text-sm text-muted-foreground">Checking connection…</p>
+      ) : status?.connected ? (
+        <div className="grid gap-3">
+          <p className="text-sm">
+            Connected as <strong>{status.email ?? "your Google account"}</strong>
+            {status.calendarId ? ` · calendar “${status.calendarId}”` : ""}.
+          </p>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => run(async () => {
+                const r = await disconnectGoogleAction();
+                if (r.ok) setStatus(await getGoogleStatusAction());
+                return r;
+              })}
+            >
+              {pending ? <Loader2 className="animate-spin" /> : null} Disconnect Google
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          <p className="text-sm text-muted-foreground">
+            Not connected. Save your Google client ID and secret under Reminders and email → Google keys, then connect.
+          </p>
+          <div>
+            <Button type="button" asChild>
+              <a href="/api/auth/google">Connect Google Calendar</a>
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SecretField({ k, status, onChanged }: { k: SecretKey; status: { saved: boolean; hint: string | null }; onChanged: () => void }) {
   const meta = SECRET_KEYS[k];
   const [val, setVal] = useState("");
   const { pending, run } = useSave();
-  const secretish = !/email_from|phone_id|template/.test(k);
+  const secretish = !/email_from|phone_id|template|client_id/.test(k);
   return (
     <div className="grid gap-2">
       <div className="flex items-center justify-between gap-3">
@@ -432,6 +501,16 @@ export function NotificationsForm({
         <SecretField k="whatsapp_phone_id" status={secrets.whatsapp_phone_id} onChanged={refresh} />
         <SecretField k="whatsapp_template" status={secrets.whatsapp_template} onChanged={refresh} />
         <p className="text-sm text-muted-foreground">WhatsApp only lets businesses start a conversation with an approved message template. Create one in Meta Business Manager with one text variable, and enter its name above.</p>
+      </section>
+      <section className="grid gap-5 rounded-2xl border bg-card p-6">
+        <h3 className="font-display text-xl font-semibold">Google (Calendar + Meet)</h3>
+        <SecretField k="google_client_id" status={secrets.google_client_id} onChanged={refresh} />
+        <SecretField k="google_client_secret" status={secrets.google_client_secret} onChanged={refresh} />
+        <p className="text-sm text-muted-foreground">
+          Create an OAuth client in Google Cloud Console (web application), add{" "}
+          <code className="rounded bg-mint-100 px-1.5 py-0.5">/api/auth/google/callback</code> as a redirect URI,
+          and paste the client ID and secret here. Only calendar event access is requested — never mail.
+        </p>
       </section>
     </div>
   );
