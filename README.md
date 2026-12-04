@@ -27,7 +27,7 @@ cp .env.example .env.local
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_SITE_URL` | Canonical public origin used in recovery links. Use the production URL in production, with no path. |
-| `DATABASE_URL` | Server-only PostgreSQL connection string for the database used by this installation. The application role needs to own the tables and run the migrations. |
+| `DATABASE_URL` | Server-only PostgreSQL connection string. Use a direct connection or a session-mode pool. The application role needs to own the tables and run the migrations. |
 | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` | Compose database identity and credentials. Match these in `DATABASE_URL` and percent-encode any reserved characters there. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | Server-side S3 API URL, region and private media bucket. The region defaults to `us-east-1`. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Server-only credentials for the media bucket. Compose also uses them to configure RustFS. |
@@ -62,6 +62,8 @@ npm run db:initialize
 ```
 
 Compose pins PostgreSQL 18.7 and RustFS 1.0.7. Named volumes retain the database and media objects when containers are recreated. PostgreSQL 18 writes under the mounted `/var/lib/postgresql` parent directory. For a separately hosted application, use its reachable private database and S3 addresses in the application environment and configure the host bindings as needed.
+
+Initialization holds a session-level PostgreSQL advisory lock for the entire startup sequence. A direct connection or a session-mode pool keeps the same PostgreSQL session across transactions.
 
 The initialization command locks the database across replicas, applies the checked-in Drizzle migrations, installs the starter profile, services and weekly hours once, and ensures the media bucket exists. Changes and deletions made through the dashboard persist after initialization reruns. Use `npm run db:generate -- --name <description>` after changing the Drizzle schema. The deployment package must include `drizzle/` and `scripts/initialize.ts`.
 

@@ -11,9 +11,11 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { Client } from "pg";
+import { Client, Pool } from "pg";
+import { getDatabaseUrl, getDb } from "../src/lib/db";
 
 const run = promisify(execFile);
 const storageCredentials = { accessKeyId: "integration-access", secretAccessKey: "integration-secret-for-rustfs" };
@@ -84,6 +86,29 @@ async function interruptSeed(databaseUrl: string, env: NodeJS.ProcessEnv) {
   }
 }
 
+async function verifyIdlePoolRecovery() {
+  const db = getDb();
+  const pool = db.$client;
+  assert.ok(pool instanceof Pool);
+  const observer = new Client({ connectionString: getDatabaseUrl() });
+  await observer.connect();
+  try {
+    const first = await db.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
+    assert.equal(pool.idleCount, 1);
+    const removed = new Promise<void>((resolve) => pool.once("remove", () => resolve()));
+
+    const result = await observer.query("SELECT pg_terminate_backend($1, 5000) AS terminated", [first.rows[0].pid]);
+    assert.equal(result.rows[0].terminated, true);
+    await removed;
+
+    const second = await db.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
+    assert.notEqual(second.rows[0].pid, first.rows[0].pid);
+  } finally {
+    await pool.end();
+    await observer.end();
+  }
+}
+
 async function main() {
   const temp = await mkdtemp(join(tmpdir(), "olawole-integration-"));
   const envFile = join(temp, "compose.env");
@@ -127,6 +152,11 @@ async function main() {
       PASSWORD: "disposable-integration-password",
     };
     await Promise.all([initialize(env), initialize(env)]);
+    const { stderr } = await run(process.execPath, [
+      "--conditions=react-server", "--import", "tsx", "scripts/initialize.integration.ts", "--verify-idle-pool",
+    ], { env, timeout: 15_000 });
+    assert.match(stderr, /idle connection.*57P01/);
+    assert.doesNotMatch(stderr, /integration-password|terminating connection/);
 
     const client = new Client({ connectionString: databaseUrl });
     await client.connect();
@@ -193,7 +223,7 @@ async function main() {
       await restartedDb.end();
       restartedStorage.destroy();
     }
-    console.log("Deployment integration passed (concurrent startup, seed edits, interrupted startup, storage and database persistence).");
+    console.log("Deployment integration passed (concurrent startup, seed edits, interrupted startup, idle connection recovery, storage and database persistence).");
   } finally {
     try {
       await compose("down", "--volumes");
@@ -203,7 +233,8 @@ async function main() {
   }
 }
 
-void main().catch((error: unknown) => {
+const check = process.argv.includes("--verify-idle-pool") ? verifyIdlePoolRecovery : main;
+void check().catch((error: unknown) => {
   console.error(error);
   process.exitCode = 1;
 });

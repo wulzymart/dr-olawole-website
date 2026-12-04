@@ -16,9 +16,18 @@ export function createDb(client: Client | Pool) {
 let database: ReturnType<typeof createDb> | undefined;
 
 export function getDb() {
-  database ??= createDb(new Pool({
+  if (database) return database;
+
+  const pool = new Pool({
     connectionString: getDatabaseUrl(),
     connectionTimeoutMillis: 10_000,
-  }));
+  });
+  pool.on("error", (error: Error & { code?: string }) => {
+    const code = typeof error.code === "string" && /^[A-Z0-9_]{1,32}$/.test(error.code)
+      ? error.code
+      : "unknown";
+    console.error(`PostgreSQL discarded an idle connection (${code}).`);
+  });
+  database = createDb(pool);
   return database;
 }
