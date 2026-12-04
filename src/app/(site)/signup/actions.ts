@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { ensureDefaultAdmin } from "@/lib/auth-bootstrap";
 import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
-import { ensurePatientProfile, safeNextPath, validatePatientSignup } from "@/lib/patient-auth";
+import { ensurePatientProfile, linkGuestBookingsToUser, safeNextPath, validatePatientSignup } from "@/lib/patient-auth";
 import { createClient } from "@/lib/supabase/server";
 import { siteUrl } from "@/lib/utils";
 
@@ -84,5 +84,8 @@ export async function signInPatient(_: PatientAuthState, formData: FormData): Pr
   }
 
   await ensurePatientProfile(data.user);
+  if (data.user.email && data.user.email_confirmed_at) {
+    await linkGuestBookingsToUser({ email: data.user.email, userId: data.user.id });
+  }
   redirect(next);
 }

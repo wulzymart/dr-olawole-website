@@ -143,11 +143,3 @@ export function reminderMessage(b: Booking, site: SiteSettings, meetUrl: string,
     text: `Reminder: your consultation is ${lead}.\n\n${d.text}`,
   };
 }
-
-export function summaryMessage(b: Booking, site: SiteSettings, summaryHtml: string, summaryText: string) {
-  return {
-    subject: `Your consultation summary, ${b.service_name}`,
-    html: shell(site, "Your consultation summary", summaryHtml),
-    text: `Your consultation summary\n\n${summaryText}`,
-  };
-}

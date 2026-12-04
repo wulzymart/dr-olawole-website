@@ -122,7 +122,7 @@ export function buildTimelineRows(day: DaySummary, tz: string): TimelineRow[] {
   const ceilGrid = (t: DateTime) => t.set({ second: 0, millisecond: 0 }).plus({ minutes: (15 - (t.minute % 15)) % 15 });
 
   day.windows.forEach((w, wi) => {
-    let t = DateTime.fromISO(`${day.date}T${w.start_time}`, { zone: tz });
+    let t: DateTime = DateTime.fromISO(`${day.date}T${w.start_time}`, { zone: tz });
     const end = DateTime.fromISO(`${day.date}T${w.end_time}`, { zone: tz });
     let guard = 0;
     while (t < end && guard++ < 96) {

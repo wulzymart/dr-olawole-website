@@ -7,8 +7,8 @@ import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { setSecret, SECRET_KEYS, type SecretKey } from "@/lib/secrets";
 import { afterConfirmed, cancelBooking, executeRefund, loadSettings, rescheduleBooking as moveBooking } from "@/lib/booking/core";
-import { cancellationMessage, rescheduleMessage, summaryMessage } from "@/lib/notify/templates";
-import { notifyPatient, sendEmail } from "@/lib/notify/send";
+import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
+import { notifyPatient } from "@/lib/notify/send";
 import { REMINDER_OFFSETS } from "@/lib/notify/reminders";
 import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
@@ -672,50 +672,4 @@ export async function setMeetingUrl(id: string, url: string): Promise<ActionResu
 /** Back-compat alias: the dashboard form posts the same shape `doctorReschedule` takes. */
 export async function rescheduleBooking(raw: unknown): Promise<ActionResult> {
   return doctorReschedule(raw);
-}
-
-const notesSchema = z.object({
-  booking_id: z.uuid(),
-  clinical_html: z.string().max(300_000),
-  clinical_json: z.unknown(),
-  summary_html: z.string().max(300_000),
-  summary_json: z.unknown(),
-  follow_up_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-});
-
-export async function saveNotes(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
-  const p = notesSchema.safeParse(raw);
-  if (!p.success) return fail(firstIssue(p.error));
-  const d = p.data;
-  const { error } = await supabase.from("consultation_notes").upsert({
-    booking_id: d.booking_id,
-    clinical_html: sanitizeRich(d.clinical_html),
-    clinical_json: d.clinical_json ?? null,
-    summary_html: sanitizeRich(d.summary_html),
-    summary_json: d.summary_json ?? null,
-    follow_up_on: d.follow_up_on,
-  });
-  if (error) return fail("Could not save the notes.");
-  return ok("Notes saved");
-}
-
-/** Sends the patient-facing summary only. Clinical notes are never sent anywhere. */
-export async function sendSummary(bookingId: string): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
-  const b = await getBooking(bookingId);
-  if (!b) return fail("Booking not found.");
-  const { data: note } = await supabase.from("consultation_notes").select("summary_html").eq("booking_id", bookingId).maybeSingle();
-  const html = sanitizeRich(note?.summary_html ?? "");
-  const text = html.replace(/<\/(p|h2|h3|li)>/g, "\n").replace(/<[^>]*>/g, "").replace(/\n{3,}/g, "\n\n").trim();
-  if (!text) return fail("Write and save the patient summary first.");
-
-  const { site } = await loadSettings();
-  const msg = summaryMessage(b, site, html, text);
-  // Email only: a summary can be long, and WhatsApp template messages are short.
-  const sent = await sendEmail(b.patient_email, msg.subject, msg.html, msg.text);
-  if (!sent.ok) return fail(`${sent.reason} Check the email key and sender under Settings, Integrations.`);
-  await supabase.from("consultation_notes").update({ summary_sent_at: new Date().toISOString() }).eq("booking_id", bookingId);
-  refreshBooking(bookingId);
-  return ok("Summary emailed to the patient");
 }

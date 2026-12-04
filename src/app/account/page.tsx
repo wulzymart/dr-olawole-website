@@ -2,10 +2,10 @@ import Link from "next/link";
 import {
   getPatientBookings,
   getPatientProfile,
+  linkGuestBookingsToUser,
   partitionBookings,
   requirePatient,
   safeNextPath,
-  tryClaimGuestBookingsForEmail,
 } from "@/lib/patient-auth";
 import { getSite } from "@/lib/data";
 import { BookingList } from "@/components/account/account-client";
@@ -17,13 +17,9 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   const next = safeNextPath(params.next, "/account");
   const claimed = params.next !== undefined;
   const { supabase, user } = await requirePatient(next);
-  // Best-effort claim on every account visit: a newly verified patient may
-  // have guest bookings from before their account existed, and no later
-  // `afterConfirmed` may ever run for them. Never blocks rendering.
-  try {
-    if (user.email) await tryClaimGuestBookingsForEmail(user.email);
-  } catch {
-    // Best-effort only: the account page must render regardless.
+  // A signed-in patient may have booked as a guest before registering.
+  if (user.email && user.email_confirmed_at) {
+    await linkGuestBookingsToUser({ email: user.email, userId: user.id });
   }
   const [bookings, profile] = await Promise.all([getPatientBookings(supabase, user.id), getPatientProfile(user.id)]);
   const { upcoming, past } = partitionBookings(bookings);

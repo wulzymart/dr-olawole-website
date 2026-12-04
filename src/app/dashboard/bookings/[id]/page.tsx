@@ -4,13 +4,14 @@ import { DateTime } from "luxon";
 import { ArrowLeft, Video } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
+import { readConsultationWorkspace } from "@/lib/consultations/service";
 import { fmtDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { MODE_LABEL, type Booking, type CalendarStatus, type RefundStatus } from "@/lib/types";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BookingStatusBadge, PaymentBadge } from "@/components/dashboard/status";
 import { BookingActions } from "@/components/dashboard/booking-actions";
-import { NotesEditor } from "@/components/dashboard/notes-editor";
+import { ConsultationWorkspace } from "@/components/dashboard/consultation-workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -37,7 +38,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
   const { data } = await supabase.from("bookings").select("*").eq("id", id).maybeSingle();
   if (!data) notFound();
   const b = data as Booking;
-  const { data: note } = await supabase.from("consultation_notes").select("*").eq("booking_id", id).maybeSingle();
+  const consultation = await readConsultationWorkspace(b.id);
   const start = DateTime.fromISO(b.start_at).setZone(site.timezone);
 
   const rows: [string, React.ReactNode][] = [
@@ -93,63 +94,52 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
         <PaymentBadge status={b.payment_status} />
       </PageHeader>
 
-      <div className="grid gap-8 lg:grid-cols-[1fr_1.4fr]">
-        <div className="grid content-start gap-6">
-          <Card>
-            <CardContent className="p-6">
-              <dl className="grid gap-3">
-                {rows.map(([k, v]) => (
-                  <div key={k} className="grid grid-cols-[7rem_1fr] gap-3">
-                    <dt className="text-sm font-semibold text-muted-foreground">{k}</dt>
-                    <dd className="break-words">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-              {b.reason && (
-                <div className="mt-5 border-t pt-5">
-                  <p className="text-sm font-semibold text-muted-foreground">Reason for the visit</p>
-                  <p className="mt-1 whitespace-pre-wrap">{b.reason}</p>
-                </div>
-              )}
-              {b.cancelled_reason && (
-                <div className="mt-5 border-t pt-5">
-                  <p className="text-sm font-semibold text-muted-foreground">Cancelled</p>
-                  <p className="mt-1">{b.cancelled_reason}</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-6">
-              <BookingActions
-                id={b.id}
-                status={b.status}
-                paymentStatus={b.payment_status}
-                refundStatus={b.refund_status}
-                meetingMode={b.meeting_mode}
-                meetingUrl={b.meeting_url}
-                dateValue={start.toFormat("yyyy-MM-dd")}
-                timeValue={start.toFormat("HH:mm")}
-              />
-            </CardContent>
-          </Card>
-        </div>
+      {consultation.status === "ok" && (
+        <ConsultationWorkspace key={b.id} bookingId={b.id} timezone={site.timezone} initial={consultation} />
+      )}
+      {consultation.status === "unavailable" && (
+        <p role="status" className="mb-6 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+          Consultation documentation is currently unavailable.
+        </p>
+      )}
 
-        <Card className="content-start">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <Card>
           <CardContent className="p-6">
-            {b.payment_status === "paid" || b.status === "completed" || b.status === "confirmed" ? (
-              <NotesEditor
-                bookingId={b.id}
-                clinicalHtml={note?.clinical_html ?? ""}
-                clinicalJson={note?.clinical_json ?? null}
-                summaryHtml={note?.summary_html ?? ""}
-                summaryJson={note?.summary_json ?? null}
-                followUpOn={note?.follow_up_on ?? null}
-                summarySentAt={note?.summary_sent_at ?? null}
-              />
-            ) : (
-              <p className="py-10 text-center text-muted-foreground">Notes open once the consultation is confirmed.</p>
+            <dl className="grid gap-3">
+              {rows.map(([k, v]) => (
+                <div key={k} className="grid grid-cols-[7rem_1fr] gap-3">
+                  <dt className="text-sm font-semibold text-muted-foreground">{k}</dt>
+                  <dd className="break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {b.reason && (
+              <div className="mt-5 border-t pt-5">
+                <p className="text-sm font-semibold text-muted-foreground">Reason for the visit</p>
+                <p className="mt-1 whitespace-pre-wrap">{b.reason}</p>
+              </div>
             )}
+            {b.cancelled_reason && (
+              <div className="mt-5 border-t pt-5">
+                <p className="text-sm font-semibold text-muted-foreground">Cancelled</p>
+                <p className="mt-1">{b.cancelled_reason}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-6">
+            <BookingActions
+              id={b.id}
+              status={b.status}
+              paymentStatus={b.payment_status}
+              refundStatus={b.refund_status}
+              meetingMode={b.meeting_mode}
+              meetingUrl={b.meeting_url}
+              dateValue={start.toFormat("yyyy-MM-dd")}
+              timeValue={start.toFormat("HH:mm")}
+            />
           </CardContent>
         </Card>
       </div>

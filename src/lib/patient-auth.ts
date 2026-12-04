@@ -76,13 +76,16 @@ export async function linkGuestBookingsToUser(args: { email: string; userId: str
   try {
     const db = createAdminClient();
 
-    const { data } = await db.auth.admin.getUserById(args.userId);
-    if (!data.user || !data.user.email_confirmed_at) return 0;
+    const { data, error } = await db.auth.admin.getUserById(args.userId);
+    const email = normaliseEmail(args.email);
+    if (error || !data.user?.email_confirmed_at || !data.user.email || normaliseEmail(data.user.email) !== email) {
+      return 0;
+    }
 
     const { data: updated } = await db
       .from("bookings")
       .update({ user_id: args.userId })
-      .ilike("patient_email", escapeIlikeLiteral(normaliseEmail(args.email)))
+      .ilike("patient_email", escapeIlikeLiteral(email))
       .is("user_id", null)
       .select("id");
     return Array.isArray(updated) ? updated.length : 0;
@@ -138,6 +141,17 @@ export async function getPatientBookings(supabase: SupabaseClient, userId: strin
     .order("start_at", { ascending: true });
   if (error || !Array.isArray(data)) return [];
   return data as Booking[];
+}
+
+/** Reads one appointment through the patient session and verifies its owner. */
+export async function getPatientBooking(supabase: SupabaseClient, userId: string, bookingId: string): Promise<Booking | null> {
+  const { data, error } = await supabase
+    .from("bookings")
+    .select("*")
+    .eq("id", bookingId)
+    .eq("user_id", userId)
+    .maybeSingle<Booking>();
+  return error ? null : data;
 }
 
 const INACTIVE_STATUSES: Booking["status"][] = ["cancelled", "expired", "completed", "no_show"];

@@ -42,7 +42,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <Link href="/" target="_blank" className="mb-1 flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[0.95rem] font-semibold text-mint-200/85 hover:bg-white/10 hover:text-cream">
             <ExternalLink className="size-[1.15rem]" aria-hidden /> View website
           </Link>
-          <form action={signOut}>
+          <form action={signOut} data-dashboard-sign-out>
             <button className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[0.95rem] font-semibold text-mint-200/85 hover:bg-white/10 hover:text-cream">
               <LogOut className="size-[1.15rem]" aria-hidden /> Sign out
             </button>
@@ -52,7 +52,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       </aside>
       <div className="min-w-0">
         <div className="flex justify-end px-4 pt-3 lg:hidden">
-          <form action={signOut}>
+          <form action={signOut} data-dashboard-sign-out>
             <button className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-semibold text-pine-900 hover:bg-mint-100">
               <LogOut className="size-4" aria-hidden /> Sign out
             </button>

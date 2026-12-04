@@ -57,13 +57,15 @@ describe("saveDateHours atomicity", () => {
     // client, never the RLS-bound user client from requireAdmin().
     expect(adminRpc).toHaveBeenCalledWith(
       "set_date_hours",
-      expect.objectContaining({ p_on_date: "2099-12-02", p_is_closed: false }),
+      expect.objectContaining({
+        p_on_date: "2099-12-02",
+        p_is_closed: false,
+        p_windows: [
+          { start_time: "10:00", end_time: "12:30" },
+          { start_time: "16:15", end_time: "20:00" },
+        ],
+      }),
     );
-    const sent = adminRpc.mock.calls[0][1] as { p_windows: unknown };
-    expect(sent.p_windows).toEqual([
-      { start_time: "10:00", end_time: "12:30" },
-      { start_time: "16:15", end_time: "20:00" },
-    ]);
     expect(rpc).not.toHaveBeenCalled();
     expect(delChain.eq).not.toHaveBeenCalled();
     expect(ins).not.toHaveBeenCalled();

@@ -30,6 +30,9 @@ cp .env.example .env.local
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key used by browser and RLS-bound server clients. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for bootstrap, recovery grants and trusted server operations. Never expose it to the browser. |
 | `SETTINGS_ENCRYPTION_KEY` | 32-byte base64 key used to encrypt dashboard-managed integration secrets. Generate with `openssl rand -base64 32`. |
+| `CONSULTATION_CLINICIAN_USER_ID` | Supabase Auth user UUID of the sole clinician. The account must also be a dashboard administrator. |
+| `CONSULTATION_ENCRYPTION_KEYS` | Server-only JSON object mapping key IDs to base64-encoded 32-byte keys dedicated to consultation records. |
+| `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` | Case-sensitive key ID used for new consultation writes. Use up to 64 letters, digits, underscores or hyphens. |
 | `USEREMAIL` | Email address for the single dashboard administrator. |
 | `PASSWORD` | First-run password for that account. It is used only during initial bootstrap. |
 | `RESEND_API_KEY` | Server-only Resend API key used for password-reset email. |
@@ -51,8 +54,22 @@ Apply the migrations in this order, using the Supabase SQL editor or Supabase CL
 5. `supabase/migrations/20261201000001_quarter_hour_grid.sql`
 6. `supabase/migrations/20261202000001_set_date_hours.sql`
 7. `supabase/migrations/20261203000001_drop_slot_interval.sql`
+8. `supabase/migrations/20261204000001_booking_consultation_full.sql`
+9. `supabase/migrations/20261205000001_booking_fix_wave.sql`
+10. `supabase/migrations/20261206000001_consultation_records.sql`
+11. `supabase/migrations/20261207000001_remove_legacy_consultation_notes.sql`
 
 Migrations 3 and 4 are required for password reset. Migrations 5 to 7 lock scheduling to a 15-minute grid: times must fall on :00, :15, :30 or :45, consultation lengths must be multiples of 15 minutes, and date hours save atomically. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
+
+## Consultation records
+
+Generate a key using `openssl rand -base64 32`. Store it in the deployment's server-side secret store as the value for a key ID in `CONSULTATION_ENCRYPTION_KEYS` and set `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` to that ID. Configure the clinician's Auth UUID and apply the consultation records migration before deploying the new app. The migration disables the old editor's database access, so schedule both steps together.
+
+To rotate the write key, add the new key under a new ID to the keyring before changing the active ID. Keep earlier keys available for existing records and retained backups. Store a recovery copy of the keys separately from database backups. Verify recovery by restoring a test backup and its keyring in isolation and opening a fictional consultation and its published summary. The active key encrypts new writes.
+
+The removal migration deletes the old notes table and any consultations imported from it, including edits to those imported records. Bookings and consultations created directly in the encrypted editor are preserved. Apply both consultation migrations before deploying this app version.
+
+With the target Supabase URL and service role key configured locally, run `bun scripts/purge-legacy-note-uploads.ts --delete` to permanently delete the old editor's uploads under `notes/` in the `media` bucket. The database migration and storage command remove active copies. Older backups and previously sent emails are outside their scope.
 
 ## Scheduling
 
@@ -112,7 +129,7 @@ npm start
 
 ## Deployment
 
-1. Create the Supabase project and apply the seven migrations.
+1. Create the Supabase project and apply the migrations listed above.
 2. Verify the sending domain in Resend.
 3. Set all required environment variables, including the production `NEXT_PUBLIC_SITE_URL`.
 4. Deploy and start the Next.js server with Node.js so startup bootstrap can run.

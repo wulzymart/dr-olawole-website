@@ -207,9 +207,9 @@ describe("linkGuestBookingsToUser", () => {
     vi.clearAllMocks();
   });
 
-  function mockAdmin(confirmed: boolean, updated: { id: string }[]) {
+  function mockAdmin(confirmed: boolean, updated: { id: string }[], email = "Patient@Example.com") {
     const getUserById = vi.fn().mockResolvedValue({
-      data: { user: confirmed ? { id: USER_ID, email_confirmed_at: "2026-11-01T10:00:00.000Z" } : { id: USER_ID, email_confirmed_at: null } },
+      data: { user: { id: USER_ID, email, email_confirmed_at: confirmed ? "2026-11-01T10:00:00.000Z" : null } },
       error: null,
     });
     const builder = chain({ data: updated, error: null });
@@ -242,15 +242,21 @@ describe("linkGuestBookingsToUser", () => {
   });
 
   it("escapes LIKE wildcards in the claim email", async () => {
-    const { builder } = mockAdmin(true, [{ id: "b1" }]);
+    const { builder } = mockAdmin(true, [{ id: "b1" }], "john_doe%*@example.com");
 
     await expect(linkGuestBookingsToUser({ email: "john_doe%*@example.com", userId: USER_ID })).resolves.toBe(1);
     expect(builder.ilike).toHaveBeenCalledWith("patient_email", "john\\_doe\\%\\*@example.com");
   });
 
+  it("does not claim an address different from the account's verified email", async () => {
+    const { builder } = mockAdmin(true, [{ id: "b1" }]);
+    await expect(linkGuestBookingsToUser({ email: "other@example.com", userId: USER_ID })).resolves.toBe(0);
+    expect(builder.update).not.toHaveBeenCalled();
+  });
+
   it("never throws: an update failure resolves to 0", async () => {
     const getUserById = vi.fn().mockResolvedValue({
-      data: { user: { id: USER_ID, email_confirmed_at: "2026-11-01T10:00:00.000Z" } },
+      data: { user: { id: USER_ID, email: "patient@example.com", email_confirmed_at: "2026-11-01T10:00:00.000Z" } },
       error: null,
     });
     const builder = chain({ data: null, error: { message: "boom" } });
@@ -282,7 +288,7 @@ describe("tryClaimGuestBookingsForEmail", () => {
   it("resolves the account via the admin user list and links after verification", async () => {
     const linkQuery = chain({ data: [{ id: "b1" }], error: null });
     const getUserById = vi.fn().mockResolvedValue({
-      data: { user: { id: USER_ID, email_confirmed_at: "2026-11-01T10:00:00.000Z" } },
+      data: { user: { id: USER_ID, email: "patient@example.com", email_confirmed_at: "2026-11-01T10:00:00.000Z" } },
       error: null,
     });
     const listUsers = vi.fn().mockResolvedValue({
