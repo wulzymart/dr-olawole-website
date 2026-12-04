@@ -5,14 +5,15 @@ Personal website and private dashboard for Dr Olawole Olawale Martins. The publi
 ## Requirements
 
 - Node.js 22 or later
-- npm
-- A Supabase project
+- Bun to install from the checked-in lockfile
+- PostgreSQL 18 and RustFS or another S3-compatible object store
+- Docker Compose if you are running the supplied PostgreSQL and RustFS services
 - A Resend account and a verified sending domain for password-reset email
 
 ## Install
 
 ```bash
-npm install
+bun install --frozen-lockfile
 ```
 
 ## Environment
@@ -26,6 +27,13 @@ cp .env.example .env.local
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_SITE_URL` | Canonical public origin used in recovery links. Use the production URL in production, with no path. |
+| `DATABASE_URL` | Server-only PostgreSQL connection string for the database used by this installation. The application role needs to own the tables and run the migrations. |
+| `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` | Compose database identity and credentials. Match these in `DATABASE_URL` and percent-encode any reserved characters there. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | Server-side S3 API URL, region and private media bucket. The region defaults to `us-east-1`. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Server-only credentials for the media bucket. Compose also uses them to configure RustFS. |
+| `S3_FORCE_PATH_STYLE` | Defaults to `true` for the supplied RustFS service. Set it to `false` for a service configured for virtual-hosted bucket addressing. |
+| `POSTGRES_BIND_HOST`, `POSTGRES_PORT`, `S3_BIND_HOST`, `S3_PORT` | Optional Compose host bindings. The services default to loopback on ports 5432 and 9000. |
+| `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` | Public authentication origin and server-only signing secret. Use the production site origin and generate the secret with `openssl rand -base64 32`. |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key used by browser and RLS-bound server clients. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for bootstrap, recovery grants and trusted server operations. Never expose it to the browser. |
@@ -45,21 +53,19 @@ cp .env.example .env.local
 
 ## Database setup
 
-Apply the migrations in this order, using the Supabase SQL editor or Supabase CLI:
+For a local Compose deployment, set `POSTGRES_PASSWORD`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `.env.local`. Use a `DATABASE_URL` such as `postgresql://olawole:<encoded-password>@127.0.0.1:5432/olawole`. Then start the infrastructure:
 
-1. `supabase/migrations/20261018000001_init.sql`
-2. `supabase/migrations/20261018000002_harden.sql`
-3. `supabase/migrations/20261130000001_password_reset_grants.sql`
-4. `supabase/migrations/20261130000002_password_reset_rate_limit.sql`
-5. `supabase/migrations/20261201000001_quarter_hour_grid.sql`
-6. `supabase/migrations/20261202000001_set_date_hours.sql`
-7. `supabase/migrations/20261203000001_drop_slot_interval.sql`
-8. `supabase/migrations/20261204000001_booking_consultation_full.sql`
-9. `supabase/migrations/20261205000001_booking_fix_wave.sql`
-10. `supabase/migrations/20261206000001_consultation_records.sql`
-11. `supabase/migrations/20261207000001_remove_legacy_consultation_notes.sql`
+```bash
+docker compose --env-file .env.local config --quiet
+docker compose --env-file .env.local up -d --wait
+npm run db:initialize
+```
 
-Migrations 3 and 4 are required for password reset. Migrations 5 to 7 lock scheduling to a 15-minute grid: times must fall on :00, :15, :30 or :45, consultation lengths must be multiples of 15 minutes, and date hours save atomically. Then apply `supabase/seed.sql` if you want the starter profile, consultation types and availability. Seed data does not create the administrator.
+Compose pins PostgreSQL 18.7 and RustFS 1.0.7. Named volumes retain the database and media objects when containers are recreated. PostgreSQL 18 writes under the mounted `/var/lib/postgresql` parent directory. For a separately hosted application, use its reachable private database and S3 addresses in the application environment and configure the host bindings as needed.
+
+The initialization command locks the database across replicas, applies the checked-in Drizzle migrations, installs the starter profile, services and weekly hours once, and ensures the media bucket exists. Changes and deletions made through the dashboard persist after initialization reruns. Use `npm run db:generate -- --name <description>` after changing the Drizzle schema. The deployment package must include `drizzle/` and `scripts/initialize.ts`.
+
+This deployment starts with a fresh database. The files under `supabase/` record the previous platform's schema and seed data.
 
 ## Consultation records
 
@@ -124,16 +130,17 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run test:deployment
 npm start
 ```
 
 ## Deployment
 
-1. Create the Supabase project and apply the migrations listed above.
+1. Start the PostgreSQL and RustFS services or provision reachable managed equivalents. The object credentials need access to the configured bucket and permission to create it on first startup.
 2. Verify the sending domain in Resend.
-3. Set all required environment variables, including the production `NEXT_PUBLIC_SITE_URL`.
-4. Deploy and start the Next.js server with Node.js so startup bootstrap can run.
+3. Set the production secrets and site URLs, including `DATABASE_URL`, the S3 settings, `BETTER_AUTH_URL` and `NEXT_PUBLIC_SITE_URL`.
+4. Install from the lockfile, run `npm run build` and start the Node.js application with `npm start`. Startup exits with an initialization error before serving requests if a required step fails.
 5. Sign in with the configured email and initial password.
 6. Exercise one password reset, then remove `PASSWORD` if you no longer need the first-run value.
 
-The account is created only when the server runs with a reachable Supabase database and valid first-run configuration. Check deployment logs for the sanitized bootstrap failure reason if sign-in is unavailable.
+`npm run test:deployment` uses a disposable Docker Compose project to exercise a fresh deployment, interrupted initialization and persistent volumes.

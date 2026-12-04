@@ -1,0 +1,371 @@
+import { relations, sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  customType,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  smallint,
+  text,
+  time,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import type { Booking, PatientGender, Post, PrivateSettings, Service, SiteSettings } from "../types";
+
+// PostgreSQL emits timestamps with a space separator. The application row
+// types use ISO timestamps for scheduling, calendar and notification logic.
+const isoTimestamp = customType<{ data: string; driverData: string }>({
+  dataType: () => "timestamp with time zone",
+  fromDriver: (value) => new Date(value).toISOString(),
+});
+const createdAt = () => isoTimestamp("created_at").notNull().default(sql`now()`);
+const updatedAt = () => isoTimestamp("updated_at").notNull().default(sql`now()`);
+const authTimestamp = (name: string) => timestamp(name, { withTimezone: true });
+
+export const user = pgTable("user", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  email: text().notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  image: text(),
+  createdAt: authTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: authTimestamp("updated_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("user_email_lower_idx").on(sql`lower(${t.email})`)]);
+
+export const session = pgTable("session", {
+  id: uuid().primaryKey().defaultRandom(),
+  token: text().notNull().unique(),
+  expiresAt: authTimestamp("expires_at").notNull(),
+  createdAt: authTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: authTimestamp("updated_at").notNull().defaultNow(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+}, (t) => [index("session_user_id_idx").on(t.userId)]);
+
+export const account = pgTable("account", {
+  id: uuid().primaryKey().defaultRandom(),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: authTimestamp("access_token_expires_at"),
+  refreshTokenExpiresAt: authTimestamp("refresh_token_expires_at"),
+  scope: text(),
+  password: text(),
+  createdAt: authTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: authTimestamp("updated_at").notNull().defaultNow(),
+}, (t) => [
+  index("account_user_id_idx").on(t.userId),
+  unique("account_provider_id_account_id_key").on(t.providerId, t.accountId),
+]);
+
+export const verification = pgTable("verification", {
+  id: uuid().primaryKey().defaultRandom(),
+  identifier: text().notNull(),
+  value: text().notNull(),
+  expiresAt: authTimestamp("expires_at").notNull(),
+  createdAt: authTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: authTimestamp("updated_at").notNull().defaultNow(),
+}, (t) => [index("verification_identifier_idx").on(t.identifier)]);
+
+export const userRelations = relations(user, ({ many }) => ({
+  sessions: many(session),
+  accounts: many(account),
+}));
+export const sessionRelations = relations(session, ({ one }) => ({
+  user: one(user, { fields: [session.userId], references: [user.id] }),
+}));
+export const accountRelations = relations(account, ({ one }) => ({
+  user: one(user, { fields: [account.userId], references: [user.id] }),
+}));
+
+export const appConfig = pgTable("app_config", {
+  key: text().primaryKey(),
+  value: text().notNull(),
+});
+
+export const admins = pgTable("admins", {
+  user_id: uuid().primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  created_at: createdAt(),
+});
+
+export const siteSettings = pgTable("site_settings", {
+  id: smallint().primaryKey().default(1),
+  doctor_name: text().notNull().default("Dr Olawole Olawale Martins"),
+  short_name: text().notNull().default("Dr Olawole"),
+  post_nominals: text().notNull().default("MBBS"),
+  specialty: text().notNull().default("Resident Doctor in Family Medicine"),
+  headline: text().notNull().default("Know the facts. Live healthier."),
+  tagline: text().notNull().default("Clear, evidence-based guidance on prevention, chronic conditions and everyday health, in plain language."),
+  short_bio: text().notNull().default(""),
+  about_html: text().notNull().default(""),
+  credentials: jsonb().$type<SiteSettings["credentials"]>().notNull().default([]),
+  experience: jsonb().$type<SiteSettings["experience"]>().notNull().default([]),
+  education: jsonb().$type<SiteSettings["education"]>().notNull().default([]),
+  interests: jsonb().$type<SiteSettings["interests"]>().notNull().default([]),
+  approach: jsonb().$type<SiteSettings["approach"]>().notNull().default([]),
+  engagements: jsonb().$type<SiteSettings["engagements"]>().notNull().default([]),
+  mdcn_number: text(),
+  photo_url: text(),
+  contact_email: text(),
+  phone: text(),
+  whatsapp_number: text(),
+  location: text(),
+  socials: jsonb().$type<SiteSettings["socials"]>().notNull().default({}),
+  seo_description: text(),
+  timezone: text().notNull().default("Africa/Lagos"),
+  updated_at: updatedAt(),
+}, (t) => [check("site_settings_id_check", sql`${t.id} = 1`)]);
+
+export const privateSettings = pgTable("private_settings", {
+  id: smallint().primaryKey().default(1),
+  buffer_minutes: integer().notNull().default(10),
+  min_notice_hours: integer().notNull().default(6),
+  max_advance_days: integer().notNull().default(60),
+  hold_minutes: integer().notNull().default(20),
+  bank_hold_hours: integer().notNull().default(24),
+  default_meet_url: text(),
+  phone_instructions: text(),
+  payments: jsonb().$type<PrivateSettings["payments"]>().notNull().default({
+    paystack: false, flutterwave: false, display_mode: "both",
+  }),
+  bank_details: jsonb().$type<PrivateSettings["bank_details"]>().notNull().default({}),
+  google_calendar: jsonb().$type<NonNullable<PrivateSettings["google_calendar"]>>(),
+  notify: jsonb().$type<PrivateSettings["notify"]>().notNull().default({
+    email: true, whatsapp: false, reminder_hours: [24, 1],
+  }),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("private_settings_id_check", sql`${t.id} = 1`),
+  check("private_settings_buffer_minutes_check", sql`${t.buffer_minutes} between 0 and 120`),
+  check("private_settings_min_notice_hours_check", sql`${t.min_notice_hours} between 0 and 720`),
+  check("private_settings_max_advance_days_check", sql`${t.max_advance_days} between 1 and 365`),
+  check("private_settings_hold_minutes_check", sql`${t.hold_minutes} between 5 and 240`),
+  check("private_settings_bank_hold_hours_check", sql`${t.bank_hold_hours} between 1 and 168`),
+]);
+
+export const integrationSecrets = pgTable("integration_secrets", {
+  key: text().primaryKey(),
+  ciphertext: text().notNull(),
+  hint: text(),
+  updated_at: updatedAt(),
+});
+
+export const services = pgTable("services", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  slug: text().notNull().unique(),
+  summary: text().notNull().default(""),
+  description: text().notNull().default(""),
+  duration_minutes: integer().notNull(),
+  price_ngn_kobo: integer().notNull(),
+  price_usd_cents: integer().notNull(),
+  modes: text().array().$type<Service["modes"]>().notNull().default(sql`array['meet', 'whatsapp']`),
+  is_active: boolean().notNull().default(true),
+  sort_order: integer().notNull().default(0),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("services_duration_quarter_hour", sql`${t.duration_minutes} between 15 and 480 and ${t.duration_minutes} % 15 = 0`),
+  check("services_price_ngn_kobo_check", sql`${t.price_ngn_kobo} >= 0`),
+  check("services_price_usd_cents_check", sql`${t.price_usd_cents} >= 0`),
+  check("services_modes_check", sql`cardinality(${t.modes}) >= 1 and ${t.modes} <@ array['meet', 'phone', 'whatsapp']`),
+]);
+
+export const availabilityRules = pgTable("availability_rules", {
+  id: uuid().primaryKey().defaultRandom(),
+  weekday: smallint().notNull(),
+  start_time: time().notNull(),
+  end_time: time().notNull(),
+}, (t) => [
+  check("availability_rules_weekday_check", sql`${t.weekday} between 1 and 7`),
+  check("availability_rules_order", sql`${t.end_time} > ${t.start_time}`),
+  check("availability_rules_quarter_hour", sql`
+    extract(minute from ${t.start_time}) in (0, 15, 30, 45)
+    and extract(minute from ${t.end_time}) in (0, 15, 30, 45)
+    and extract(second from ${t.start_time}) = 0
+    and extract(second from ${t.end_time}) = 0
+  `),
+]);
+
+export const availabilityExceptions = pgTable("availability_exceptions", {
+  id: uuid().primaryKey().defaultRandom(),
+  on_date: date().notNull(),
+  is_closed: boolean().notNull().default(true),
+  start_time: time(),
+  end_time: time(),
+  note: text(),
+}, (t) => [
+  index("availability_exceptions_date_idx").on(t.on_date),
+  check("availability_exceptions_order", sql`${t.is_closed} or (
+    ${t.start_time} is not null and ${t.end_time} is not null and ${t.end_time} > ${t.start_time}
+  )`),
+  check("availability_exceptions_quarter_hour", sql`${t.start_time} is null or (
+    extract(minute from ${t.start_time}) in (0, 15, 30, 45)
+    and extract(minute from ${t.end_time}) in (0, 15, 30, 45)
+  )`),
+]);
+
+// The no_double_booking GiST exclusion constraint is maintained in SQL.
+// Drizzle Kit generates the remaining table constraints and indexes here.
+export const bookings = pgTable("bookings", {
+  id: uuid().primaryKey().defaultRandom(),
+  reference: text().notNull().unique(),
+  access_token: text().notNull(),
+  service_id: uuid().references(() => services.id, { onDelete: "set null" }),
+  service_name: text().notNull(),
+  duration_minutes: integer().notNull(),
+  amount_minor: integer().notNull(),
+  currency: text().$type<Booking["currency"]>().notNull().default("NGN"),
+  patient_name: text().notNull(),
+  patient_email: text().notNull(),
+  patient_phone: text().notNull(),
+  patient_whatsapp: text(),
+  patient_age: integer(),
+  patient_gender: text().$type<PatientGender>(),
+  patient_address: text(),
+  reason: text(),
+  meeting_mode: text().$type<Booking["meeting_mode"]>().notNull(),
+  patient_timezone: text(),
+  patient_country: text(),
+  user_id: uuid().references(() => user.id, { onDelete: "set null" }),
+  consent_at: isoTimestamp().notNull(),
+  start_at: isoTimestamp().notNull(),
+  end_at: isoTimestamp().notNull(),
+  status: text().$type<Booking["status"]>().notNull().default("pending_payment"),
+  payment_status: text().$type<Booking["payment_status"]>().notNull().default("unpaid"),
+  payment_method: text().$type<NonNullable<Booking["payment_method"]>>(),
+  payment_reference: text(),
+  paid_at: isoTimestamp(),
+  meeting_url: text(),
+  google_event_id: text(),
+  calendar_status: text().$type<Booking["calendar_status"]>().notNull().default("none"),
+  hold_expires_at: isoTimestamp(),
+  reminders_sent: jsonb().$type<Booking["reminders_sent"]>().notNull().default({}),
+  cancelled_reason: text(),
+  cancelled_at: isoTimestamp(),
+  cancelled_by: text().$type<NonNullable<Booking["cancelled_by"]>>(),
+  refund_status: text().$type<Booking["refund_status"]>().notNull().default("none"),
+  refund_amount_minor: integer(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  index("bookings_start_idx").on(t.start_at),
+  index("bookings_status_idx").on(t.status),
+  index("bookings_email_idx").on(sql`lower(${t.patient_email})`),
+  index("bookings_user_idx").on(t.user_id),
+  check("bookings_time_order", sql`${t.end_at} > ${t.start_at}`),
+  check("bookings_amount_minor_check", sql`${t.amount_minor} >= 0`),
+  check("bookings_currency_check", sql`${t.currency} in ('NGN', 'USD')`),
+  check("bookings_patient_age_check", sql`${t.patient_age} between 0 and 130`),
+  check("bookings_patient_gender_check", sql`${t.patient_gender} in ('Female', 'Male', 'Other', 'Prefer not to say')`),
+  check("bookings_meeting_mode_check", sql`${t.meeting_mode} in ('meet', 'phone', 'whatsapp')`),
+  check("bookings_status_check", sql`${t.status} in ('pending_payment', 'awaiting_verification', 'confirmed', 'completed', 'cancelled', 'no_show', 'expired')`),
+  check("bookings_payment_status_check", sql`${t.payment_status} in ('unpaid', 'pending_verification', 'paid', 'failed', 'refunded', 'waived')`),
+  check("bookings_payment_method_check", sql`${t.payment_method} in ('paystack', 'flutterwave', 'bank_transfer', 'free')`),
+  check("bookings_calendar_status_check", sql`${t.calendar_status} in ('none', 'pending', 'synced', 'failed')`),
+  check("bookings_refund_status_check", sql`${t.refund_status} in ('none', 'pending', 'succeeded', 'failed', 'manual')`),
+  check("bookings_refund_amount_minor_check", sql`${t.refund_amount_minor} >= 0`),
+  check("bookings_cancelled_by_check", sql`${t.cancelled_by} in ('patient', 'doctor')`),
+]);
+
+export const posts = pgTable("posts", {
+  id: uuid().primaryKey().defaultRandom(),
+  slug: text().notNull().unique(),
+  title: text().notNull(),
+  excerpt: text().notNull().default(""),
+  cover_url: text(),
+  cover_alt: text(),
+  content_html: text().notNull().default(""),
+  content_json: jsonb(),
+  status: text().$type<Post["status"]>().notNull().default("draft"),
+  published_at: isoTimestamp(),
+  category: text(),
+  tags: text().array().notNull().default(sql`'{}'`),
+  seo_title: text(),
+  seo_description: text(),
+  reading_minutes: integer().notNull().default(1),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  index("posts_published_idx").on(t.published_at.desc()).where(sql`${t.status} = 'published'`),
+  check("posts_status_check", sql`${t.status} in ('draft', 'published')`),
+]);
+
+export const paymentEvents = pgTable("payment_events", {
+  id: uuid().primaryKey().defaultRandom(),
+  provider: text().notNull(),
+  event_type: text(),
+  reference: text(),
+  payload: jsonb().notNull(),
+  created_at: createdAt(),
+}, (t) => [index("payment_events_reference_idx").on(t.reference)]);
+
+export const patientProfiles = pgTable("patient_profiles", {
+  user_id: uuid().primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  full_name: text(),
+  age: integer(),
+  gender: text().$type<PatientGender>(),
+  phone: text(),
+  address: text(),
+  email: text(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("patient_profiles_age_check", sql`${t.age} between 0 and 130`),
+  check("patient_profiles_gender_check", sql`${t.gender} in ('Female', 'Male', 'Other', 'Prefer not to say')`),
+]);
+
+export const googleOauthStates = pgTable("google_oauth_states", {
+  state: text().primaryKey(),
+  admin_user_id: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
+  expires_at: isoTimestamp().notNull(),
+  created_at: createdAt(),
+});
+
+export const passwordResetGrants = pgTable("password_reset_grants", {
+  id: uuid().primaryKey().defaultRandom(),
+  user_id: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
+  token_hash: text().notNull().unique(),
+  expires_at: isoTimestamp().notNull(),
+  used_at: isoTimestamp(),
+  created_at: createdAt(),
+}, (t) => [
+  index("password_reset_grants_active_user_idx").on(t.user_id).where(sql`${t.used_at} is null`),
+]);
+
+export const passwordResetRequests = pgTable("password_reset_requests", {
+  id: uuid().primaryKey().defaultRandom(),
+  user_id: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
+  requested_minute: isoTimestamp().notNull(),
+  requested_at: isoTimestamp().notNull().default(sql`now()`),
+}, (t) => [
+  unique("password_reset_requests_user_id_requested_minute_key").on(t.user_id, t.requested_minute),
+  index("password_reset_requests_user_time_idx").on(t.user_id, t.requested_at.desc()),
+]);
+
+export const consultationRecords = pgTable("consultation_records", {
+  booking_id: uuid().primaryKey().references(() => bookings.id, { onDelete: "restrict" }),
+  note_ciphertext: text().notNull(),
+  draft_ciphertext: text().notNull(),
+  published_ciphertext: text(),
+  revision: integer().notNull().default(1),
+  published_at: isoTimestamp(),
+}, (t) => [
+  check("consultation_records_revision_check", sql`${t.revision} > 0`),
+  check("consultation_records_published_check", sql`(${t.published_ciphertext} is null) = (${t.published_at} is null)`),
+]);
+
+export const seedVersions = pgTable("seed_versions", {
+  version: integer().primaryKey(),
+  applied_at: isoTimestamp().notNull().default(sql`now()`),
+});
