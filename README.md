@@ -73,6 +73,14 @@ Administrators can upload and search images and videos in Dashboard → Media. T
 
 The bucket stays private. Completed files are served through stable public website URLs, including files uploaded for drafts. Keep clinical files out of this library. Images can be up to 50 MB and videos up to 50 MiB. Configure the application's ingress to accept 50 MiB upload requests.
 
+## Keyword research
+
+Set `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` in the application’s server environment using the credentials from the DataForSEO API Access page. Dashboard → Settings → Publishing shows whether both are configured.
+
+Open **Research keywords** in the article editor and choose a country and language. **Check saved results** reads PostgreSQL. **Fetch live results (paid)** requests fresh DataForSEO Labs results and replaces the cached report for that phrase and market when it succeeds. The editor flags reports older than 14 days. Selecting a keyword sets the target for the current editor session.
+
+DataForSEO Labs supplies related keywords and organic difficulty alongside Google Ads search volume and advertiser competition. The editor displays the original country, source and data dates where available. [Related Keywords API](https://docs.dataforseo.com/v3/dataforseo_labs/google/related_keywords/live/) · [Supported countries and languages](https://docs.dataforseo.com/v3/dataforseo_labs/locations_and_languages/)
+
 ## Consultation records
 
 Generate a key using `openssl rand -base64 32`. Store it in the deployment's server-side secret store as the value for a key ID in `CONSULTATION_ENCRYPTION_KEYS` and set `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` to that ID. The startup migrations install the record tables. Leave the optional clinician UUID pin empty on first deployment.

@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
+import { isKeywordResearchConfigured } from "@/lib/seo/dataforseo";
 import { secretStatus } from "@/lib/secrets";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { SettingsTabs } from "@/components/dashboard/settings-tabs";
@@ -15,8 +16,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const webhookBase = `${h.get("x-forwarded-proto") ?? "https"}://${host}`;
   return (
     <>
-      <PageHeader title="Settings" description="Your profile, booking rules, payments and reminders." />
-      <SettingsTabs initialTab={tab ?? "profile"} site={site} priv={priv} secrets={secrets} webhookBase={webhookBase} />
+      <PageHeader title="Settings" description="Your profile, booking rules, payments, reminders and publishing." />
+      <SettingsTabs initialTab={tab ?? "profile"} site={site} priv={priv} secrets={secrets} webhookBase={webhookBase} publishing={{ keywordResearchConfigured: isKeywordResearchConfigured() }} />
     </>
   );
 }

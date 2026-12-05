@@ -36,6 +36,13 @@
       "when": 1796473350426,
       "tag": "0004_article_media_and_social_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796495644146,
+      "tag": "0005_keyword_research_cache",
+      "breakpoints": true
     }
   ]
 }

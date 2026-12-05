@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/ui/field";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { KeywordResearch } from "@/components/dashboard/keyword-research";
+import type { TargetKeyword } from "@/lib/seo/keyword-types";
 import { MediaPicker } from "@/components/dashboard/media-library";
 import { RichEditor, type EditorValue } from "@/components/editor/rich-editor";
 import { deletePost, savePost } from "@/app/dashboard/actions";
@@ -31,6 +33,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const [coverAlt, setCoverAlt] = useState(post?.cover_alt ?? "");
   const [category, setCategory] = useState(post?.category ?? "");
   const [tags, setTags] = useState((post?.tags ?? []).join(", "));
+  const [targetKeyword, setTargetKeyword] = useState<TargetKeyword | null>(null);
   const [seoTitle, setSeoTitle] = useState(post?.seo_title ?? "");
   const [seoDesc, setSeoDesc] = useState(post?.seo_description ?? "");
   const [ogTitle, setOgTitle] = useState(post?.og_title ?? "");
@@ -210,6 +213,8 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
             <Input id="tags" value={tags} onChange={(e) => setTags(e.target.value)} />
           </Field>
         </div>
+
+        <KeywordResearch selected={targetKeyword} onSelect={setTargetKeyword} />
 
         <details className="rounded-2xl border bg-card p-5">
           <summary className="cursor-pointer font-semibold">Search and sharing</summary>

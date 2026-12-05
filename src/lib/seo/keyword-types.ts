@@ -1,0 +1,42 @@
+export const MAX_KEYWORD_LENGTH = 80;
+export const KEYWORD_PROVIDER = "DataForSEO" as const;
+
+export type KeywordLanguage = { code: string; name: string };
+
+export type KeywordCountry = {
+  name: string;
+  code: number;
+  iso: string;
+  languages: KeywordLanguage[];
+};
+
+export type KeywordMarket = {
+  country: string;
+  countryCode: number;
+  language: string;
+  languageCode: string;
+};
+
+export type TargetKeyword = KeywordMarket & { keyword: string };
+
+export type KeywordMetrics = {
+  keyword: string;
+  monthlySearches: number | null;
+  organicDifficulty: number | null;
+  advertiserCompetition: number | null;
+  competitionLevel: "LOW" | "MEDIUM" | "HIGH" | null;
+  adsUpdatedAt: string | null;
+  reportingPeriod: { from: string; to: string } | null;
+};
+
+export type KeywordReport = {
+  target: KeywordMarket;
+  keywords: KeywordMetrics[];
+  provider: typeof KEYWORD_PROVIDER;
+  fetchedAt: string;
+  stale: boolean;
+};
+
+export function normalizeKeyword(value: string) {
+  return value.normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
+}

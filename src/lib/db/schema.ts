@@ -8,6 +8,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   smallint,
   text,
   time,
@@ -17,6 +18,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { Booking, PatientGender, Post, PrivateSettings, Service, SiteSettings } from "../types";
+import type { KeywordMarket, KeywordMetrics } from "../seo/keyword-types";
 import { MAX_MEDIA_SIZE, MEDIA_TYPES, type MediaType } from "../media/types";
 
 // PostgreSQL emits timestamps with a space separator. The application row
@@ -399,3 +401,12 @@ export const authAttemptLimits = pgTable("auth_attempt_limits", {
   attempts: integer().notNull(),
   expires_at: isoTimestamp().notNull(),
 }, (t) => [index("auth_attempt_limits_expiry_idx").on(t.expires_at)]);
+
+export const keywordResearchCache = pgTable("keyword_research_cache", {
+  countryCode: integer("country_code").notNull(),
+  languageCode: text("language_code").notNull(),
+  query: text().notNull(),
+  target: jsonb().$type<KeywordMarket>().notNull(),
+  keywords: jsonb().$type<KeywordMetrics[]>().notNull(),
+  fetchedAt: isoTimestamp("fetched_at").notNull().default(sql`now()`),
+}, (table) => [primaryKey({ columns: [table.countryCode, table.languageCode, table.query] })]);

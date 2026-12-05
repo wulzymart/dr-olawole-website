@@ -16,6 +16,7 @@ import { signIn } from "@/app/login/actions";
 import { signInPatient, signUpPatient } from "@/app/(site)/signup/actions";
 import { POST as paystackWebhook } from "@/app/api/webhooks/paystack/route";
 import { GET as checkoutCallback } from "@/app/booking/callback/route";
+import { GET as getKeywordResearch, POST as refreshKeywordResearch } from "@/app/api/seo/keywords/route";
 import { GET as maintenance } from "@/app/api/cron/maintenance/route";
 import { cancelAction } from "@/app/actions/booking";
 import { markRefunded, saveDateHours, savePost, saveWeeklyHours } from "@/app/dashboard/actions";
@@ -821,4 +822,81 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
       expect(response.status).toBe(404);
     }
   });
+  it("protects paid keyword refresh and isolates cached metrics for the same phrase by country", async () => {
+    vi.stubEnv("DATAFORSEO_LOGIN", "fixture-keyword-login");
+    vi.stubEnv("DATAFORSEO_PASSWORD", "fixture-keyword-password");
+    const keywordUrl = `${origin}/api/seo/keywords`;
+    const refresh = (countryCode: number, requestOrigin = origin, languageCode = "en") => refreshKeywordResearch(new Request(keywordUrl, {
+      method: "POST",
+      headers: { origin: requestOrigin, "content-type": "application/json" },
+      body: JSON.stringify({ query: "  Sleep   Health  ", countryCode, languageCode }),
+    }));
+    const cached = (countryCode: number) => getKeywordResearch(new Request(
+      `${keywordUrl}?query=SLEEP+health&countryCode=${countryCode}&languageCode=en`,
+    ));
+    const providerReply = (result: unknown, status = 20000) => Response.json({
+      status_code: 20000, tasks: [{ status_code: status, result }],
+    });
+    const country = (location_code: number, location_name: string, country_iso_code: string) => ({
+      location_code, location_name, country_iso_code, location_type: "Country",
+      available_languages: [{ available_sources: ["google"], language_code: "en", language_name: "English" }],
+    });
+    let paidRequests = 0;
+    let providerStatus = 20000;
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/locations_and_languages")) {
+        return providerReply([country(2840, "United States", "US"), country(2566, "Nigeria", "NG")]);
+      }
+      paidRequests += 1;
+      if (paidRequests === 1) {
+        started.resolve();
+        await finish.promise;
+      }
+      const [{ location_code, keyword, language_code }] = JSON.parse(String(init.body));
+      return providerReply([{
+        location_code, language_code, seed_keyword: keyword, items: [],
+        seed_keyword_data: { location_code, language_code, keyword,
+          keyword_info: { search_volume: location_code === 2566 ? 0 : 700 } },
+      }], providerStatus);
+    }));
+
+    try {
+      expect((await refresh(2566)).status).toBe(401);
+      await initializeAdmin(getDb());
+      requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+
+      expect((await refresh(2566, "https://outside.example")).status).toBe(403);
+      expect((await refresh(2566, origin, "fr")).status).toBe(400);
+      expect(await (await cached(2566)).json()).toBeNull();
+      expect(paidRequests).toBe(0);
+
+      const first = refresh(2566);
+      await Promise.race([started.promise, first.then(() => { throw new Error("Provider was not called"); })]);
+      const duplicate = await refresh(2566);
+      finish.resolve();
+      expect(duplicate.status).toBe(409);
+      expect(await (await first).json()).toMatchObject({
+        provider: "DataForSEO", target: { country: "Nigeria", language: "English" },
+        keywords: [{ keyword: "sleep health", monthlySearches: 0, organicDifficulty: null }],
+      });
+      expect(await (await refresh(2840)).json()).toMatchObject({
+        target: { country: "United States", language: "English" },
+        keywords: [{ keyword: "sleep health", monthlySearches: 700 }],
+      });
+      expect(await (await cached(2566)).json()).toMatchObject({ keywords: [{ monthlySearches: 0 }] });
+      expect(await (await cached(2840)).json()).toMatchObject({ keywords: [{ monthlySearches: 700 }] });
+      expect(paidRequests).toBe(2);
+
+      providerStatus = 40203;
+      expect((await refresh(2566)).status).toBe(429);
+      expect(await (await cached(2566)).json()).toMatchObject({ keywords: [{ monthlySearches: 0 }] });
+      expect(paidRequests).toBe(3);
+    } finally {
+      finish.resolve();
+      vi.unstubAllGlobals();
+    }
+  });
+
 });
