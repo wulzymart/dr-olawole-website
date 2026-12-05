@@ -1,19 +1,47 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { authAttemptLimits as limits } from "./db/schema";
 import { normaliseEmail } from "./auth-validation";
 
-const rules = {
-  login: { minutes: 10, address: 5, site: 300 },
-  signup: { minutes: 60, address: 3, site: 100 },
-  verification: { minutes: 1, address: 1, site: 20 },
-};
+type Counter = readonly [key: string, maximum: number];
 const exhausted = new Error("Authentication request limit reached.");
 
-/** Per-address and site budgets work across replicas, including requests without trusted IP information. */
-export async function claimAuthAttempt(action: keyof typeof rules, email: string) {
+function digest(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function trustedSource(requestHeaders: Headers) {
+  const name = process.env.AUTH_TRUSTED_IP_HEADER?.trim();
+  if (!name || !/^[a-z0-9-]+$/i.test(name)) return null;
+  const ip = requestHeaders.get(name)?.trim();
+  if (!ip || ip.includes("%")) return null;
+  const family = isIP(ip);
+  if (family === 4) return digest(ip);
+  if (family === 6) return digest(new URL(`http://[${ip}]`).hostname);
+  return null;
+}
+
+export function claimAdminSignIn(requestHeaders: Headers) {
+  const source = trustedSource(requestHeaders) ?? "unknown";
+  return claimCounters(10, [[`admin-login:source:${source}`, 5]]);
+}
+
+export function claimPatientAuth(action: "login" | "signup", email: string, requestHeaders: Headers) {
+  const signup = action === "signup";
+  const counters: Counter[] = [[`${action}:${digest(normaliseEmail(email))}`, signup ? 3 : 5]];
+  const source = trustedSource(requestHeaders);
+  if (source) counters.push([`${action}:source:${source}`, signup ? 10 : 30]);
+  return claimCounters(signup ? 60 : 10, counters);
+}
+
+export function claimVerificationEmail(email: string) {
+  return claimCounters(1, [[`verification:${digest(normaliseEmail(email))}`, 1], ["verification:site", 20]]);
+}
+
+async function claimCounters(minutes: number, counters: Counter[]) {
   try {
     const db = getDb();
     // Keep storage bounded, without waiting behind counters used by other requests.
@@ -21,13 +49,11 @@ export async function claimAuthAttempt(action: keyof typeof rules, email: string
       SELECT key FROM ${limits} WHERE expires_at < now() - interval '1 day'
       ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
     )`);
-    const rule = rules[action];
-    const digest = createHash("sha256").update(normaliseEmail(email)).digest("hex");
     await db.transaction(async (tx) => {
-      for (const [scope, maximum] of [[digest, rule.address], ["site", rule.site]] as const) {
-        const expiry = sql`now() + ${rule.minutes} * interval '1 minute'`;
+      for (const [key, maximum] of counters) {
+        const expiry = sql`now() + ${minutes} * interval '1 minute'`;
         const reset = sql`${limits.expires_at} <= now()`;
-        const claimed = await tx.insert(limits).values({ key: `${action}:${scope}`, attempts: 1, expires_at: expiry })
+        const claimed = await tx.insert(limits).values({ key, attempts: 1, expires_at: expiry })
           .onConflictDoUpdate({
             target: limits.key,
             set: {

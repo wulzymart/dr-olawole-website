@@ -34,6 +34,7 @@ cp .env.example .env.local
 | `S3_FORCE_PATH_STYLE` | Defaults to `true` for the supplied RustFS service. Set it to `false` for a service configured for virtual-hosted bucket addressing. |
 | `POSTGRES_BIND_HOST`, `POSTGRES_PORT`, `S3_BIND_HOST`, `S3_PORT` | Optional Compose host bindings. The services default to loopback on ports 5432 and 9000. |
 | `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` | Public authentication origin and server-only signing secret. Use the production site origin and generate the secret with `openssl rand -base64 32`. |
+| `AUTH_TRUSTED_IP_HEADER` | Optional name of a single-IP header overwritten by the trusted ingress proxy. See password sign-in below. |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key used by browser and RLS-bound server clients. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for legacy application data operations. Never expose it to the browser. |
@@ -107,7 +108,9 @@ Administrator passwords require at least 12 characters and at most 72 UTF-8 byte
 
 The administrator signs in at `/login`. Patients register and sign in at `/signup`. A verification link confirms ownership of the patient email before login or claiming matching guest appointments. Google authorization connects the administrator's calendar.
 
-The two login forms share a PostgreSQL limit of five attempts per address per ten minutes. Signup allows three attempts per address per hour. Verification mail is limited to one message per address per minute. Site-wide limits also bound requests across addresses. Email verification returns patients to the account page and carries their requested destination through sign-in.
+PostgreSQL limits administrator sign-in to five credential attempts per source IP per ten minutes. A separate administrator-only bucket allows five attempts per ten minutes when the IP is unavailable. Patient sign-in allows five attempts per email per ten minutes, and signup allows three per email per hour. When trusted client IPs are available, each source can make thirty patient login attempts per ten minutes and ten signups per hour. Verification dispatch allows one message per email address and twenty across the site per minute. Email verification carries the requested destination through sign-in.
+
+To identify source IPs, limit access to the Next.js origin to your ingress proxy and configure the proxy to overwrite a dedicated header with the verified client IP for every request. For example, an Nginx ingress that directly receives client connections can use `proxy_set_header X-Auth-Client-IP $remote_addr;` and the application can set `AUTH_TRUSTED_IP_HEADER=x-auth-client-ip`. With multiple ingress layers, configure the trusted proxy chain to resolve the client IP first. Leave the setting empty for direct deployments. Missing headers, lists of addresses and invalid addresses use the administrator fallback. Database counters use a hash of the IP for the source key.
 
 1. The administrator requests a reset at `/forgot-password`. Valid email addresses receive the same response. Only the bootstrapped administrator receives a link.
 2. PostgreSQL limits matching requests to one per 60 seconds and five per rolling 24 hours across instances.

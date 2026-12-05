@@ -13,7 +13,7 @@ import { signInPatient, signUpPatient } from "@/app/(site)/signup/actions";
 import { GET as verifyEmail } from "@/app/api/auth/verify-email/route";
 import { requireAdmin } from "./auth";
 import { initializeAdmin, getBootstrapAdmin } from "./auth-bootstrap";
-import { claimAuthAttempt } from "./auth-attempt-limit";
+import { claimAdminSignIn, claimPatientAuth, claimVerificationEmail } from "./auth-attempt-limit";
 import { getAuth, signInAdminWithPassword } from "./better-auth";
 import { getDb } from "./db";
 import { account, admins, appConfig, authAttemptLimits, bookings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
@@ -68,7 +68,8 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     vi.clearAllMocks();
     vi.stubEnv("USEREMAIL", adminEmail);
     vi.stubEnv("PASSWORD", adminPassword);
-    requestHeaders.delete("cookie");
+    for (const name of Array.from(requestHeaders.keys())) requestHeaders.delete(name);
+    vi.stubEnv("AUTH_TRUSTED_IP_HEADER", "");
     await getDb().execute(sql`TRUNCATE TABLE "user", app_config, bookings, auth_attempt_limits CASCADE`);
   });
 
@@ -217,7 +218,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     }
   }, 15_000);
 
-  it("shares login quotas across both forms, bounds signup mail, and restores expired budgets", async () => {
+  it("limits patient signup, login and mail, and restores expired budgets", async () => {
     await initializeAdmin(getDb());
     const form = new FormData();
     form.set("email", patientEmail);
@@ -235,19 +236,61 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     await signUpPatient(initial, form);
     expect(await signUpPatient(initial, form)).toMatchObject({ ok: false, message: expect.stringContaining("Too many") });
     form.set("email", patientEmail.toUpperCase());
-    await Promise.all(Array.from({ length: 4 }, () => signIn(initial, form)));
+    await Promise.all(Array.from({ length: 4 }, () => signInPatient(initial, form)));
     expect(await signInPatient(initial, form)).toMatchObject({ ok: false, message: expect.stringContaining("Too many") });
-    const allowed = await Promise.all(Array.from({ length: 8 }, () => claimAuthAttempt("login", adminEmail)));
+    const allowed = await Promise.all(Array.from({ length: 8 }, () => claimPatientAuth("login", adminEmail, new Headers())));
     expect(allowed.filter(Boolean)).toHaveLength(5);
-    await getDb().update(authAttemptLimits).set({ attempts: 100 }).where(eq(authAttemptLimits.key, "signup:site"));
-    expect(await claimAuthAttempt("signup", "different@example.test")).toBe(false);
+    await getDb().update(authAttemptLimits).set({ attempts: 20 }).where(eq(authAttemptLimits.key, "verification:site"));
+    expect(await claimVerificationEmail("different@example.test")).toBe(false);
     await getDb().update(authAttemptLimits).set({ expires_at: sql`now() - interval '1 minute'` });
-    expect(await claimAuthAttempt("signup", "different@example.test")).toBe(true);
-    expect(await claimAuthAttempt("login", adminEmail)).toBe(true);
+    expect(await claimVerificationEmail("different@example.test")).toBe(true);
+    expect(await claimPatientAuth("login", adminEmail, new Headers())).toBe(true);
 
     form.set("email", "mail-failure@example.test");
     vi.mocked(sendAuthEmail).mockResolvedValueOnce({ ok: false, reason: "Email provider unavailable." });
     expect(await signUpPatient(initial, form)).toEqual(signup);
+  });
+
+  it("isolates administrator attempts from patient, wrong-role and other-source requests", async () => {
+    await initializeAdmin(getDb());
+    vi.stubEnv("AUTH_TRUSTED_IP_HEADER", "x-ingress-client-ip");
+    requestHeaders.set("x-ingress-client-ip", "192.0.2.1");
+    const initial = { ok: false as const, message: "" };
+    const form = new FormData();
+    form.set("email", patientEmail);
+    form.set("password", "wrong password");
+    for (let i = 0; i < 6; i++) {
+      expect(await signIn(initial, form)).toMatchObject({ ok: false, message: "Email or password is incorrect." });
+      await signInPatient(initial, form);
+    }
+    expect(await signInPatient(initial, form)).toMatchObject({ ok: false, message: expect.stringContaining("Too many") });
+    form.set("email", adminEmail);
+    for (let i = 0; i < 6; i++) {
+      await expect(signInPatient(initial, form)).rejects.toThrow("redirect /login");
+      expect(await signUpPatient(initial, form)).toMatchObject({ ok: false });
+    }
+    form.set("password", adminPassword);
+    await expect(signIn(initial, form)).rejects.toThrow("redirect /dashboard");
+    const rest = await Promise.all(Array.from({ length: 8 }, () => claimAdminSignIn(requestHeaders)));
+    expect(rest.filter(Boolean)).toHaveLength(4);
+    expect(await signIn(initial, form)).toMatchObject({ ok: false, message: "Email or password is incorrect." });
+    requestHeaders.set("x-ingress-client-ip", "192.0.2.2");
+    await expect(signIn(initial, form)).rejects.toThrow("redirect /dashboard");
+  });
+
+  it("ignores untrusted source headers and limits missing or malformed IPs together", async () => {
+    const forwarded = new Headers({ "x-forwarded-for": "203.0.113.10", "x-real-ip": "192.0.2.1" });
+    expect(await claimAdminSignIn(forwarded)).toBe(true);
+    vi.stubEnv("AUTH_TRUSTED_IP_HEADER", "x-ingress-client-ip");
+    for (const bad of ["192.0.2.1, 192.0.2.2", "unknown", "192.0.2.1:443", "fe80::1%eth0"]) {
+      forwarded.set("x-ingress-client-ip", bad);
+      expect(await claimAdminSignIn(forwarded)).toBe(true);
+    }
+    expect(await claimAdminSignIn(new Headers())).toBe(false);
+    forwarded.set("x-ingress-client-ip", "2001:db8::1");
+    for (let i = 0; i < 5; i++) expect(await claimAdminSignIn(forwarded)).toBe(true);
+    forwarded.set("x-ingress-client-ip", "2001:db8:0:0:0:0:0:1");
+    expect(await claimAdminSignIn(forwarded)).toBe(false);
   });
 
   it("exposes no public password or account mutation through the verification handler", async () => {

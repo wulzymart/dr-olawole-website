@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import { claimAuthAttempt } from "./auth-attempt-limit";
+import { claimVerificationEmail } from "./auth-attempt-limit";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { nextCookies } from "better-auth/next-js";
@@ -28,7 +28,7 @@ function createAuth(db: Database | Transaction = getDb()) {
       sendOnSignIn: true,
       autoSignInAfterVerification: false,
       async sendVerificationEmail({ user, url }) {
-        if (!await claimAuthAttempt("verification", user.email)) return;
+        if (!await claimVerificationEmail(user.email)) return;
         const href = url.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
         const result = await sendAuthEmail(user.email, "Confirm your patient account",
           `<p><a href="${href}">Verify your email address</a> to manage your appointments.</p>`,

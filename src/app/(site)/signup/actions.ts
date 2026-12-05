@@ -3,7 +3,7 @@
 import { APIError } from "better-auth/api";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { claimAuthAttempt } from "@/lib/auth-attempt-limit";
+import { claimPatientAuth } from "@/lib/auth-attempt-limit";
 import { getBootstrapAdmin } from "@/lib/auth-bootstrap";
 import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { getAuth } from "@/lib/better-auth";
@@ -21,13 +21,14 @@ export async function signUpPatient(_: PatientAuthState, formData: FormData): Pr
   const name = String(formData.get("name") ?? "").trim().slice(0, 120);
   const checked = validatePatientSignup(String(formData.get("email") ?? ""), String(formData.get("password") ?? ""));
   if (!checked.ok) return { ok: false, message: checked.message };
-  if (!await claimAuthAttempt("signup", checked.email)) return { ok: false, message: "Too many sign-up attempts. Please try again later." };
 
   const admin = await getBootstrapAdmin();
   if (!admin) return { ok: false, message: "Sign-up is temporarily unavailable. Please try again shortly." };
   if (checked.email === normaliseEmail(admin.email)) return { ok: false, message: "That email is already registered. Please sign in instead." };
+  const requestHeaders = await headers();
+  if (!await claimPatientAuth("signup", checked.email, requestHeaders)) return { ok: false, message: "Too many sign-up attempts. Please try again later." };
   try {
-    await getAuth().api.signUpEmail({ headers: await headers(), body: {
+    await getAuth().api.signUpEmail({ headers: requestHeaders, body: {
       name, email: checked.email, password: checked.password, callbackURL: `/account?next=${encodeURIComponent(next)}`,
     } });
   } catch {
@@ -42,14 +43,15 @@ export async function signInPatient(_: PatientAuthState, formData: FormData): Pr
   const password = String(formData.get("password") ?? "");
   if (!isValidEmail(email)) return { ok: false, message: "Enter a valid email address." };
   if (!password) return { ok: false, message: "Enter your password." };
-  if (!await claimAuthAttempt("login", email)) return { ok: false, message: "Too many sign-in attempts. Please try again later." };
 
   const admin = await getBootstrapAdmin();
   if (!admin) return { ok: false, message: "Sign-in is temporarily unavailable. Please try again shortly." };
   if (email === normaliseEmail(admin.email)) redirect("/login");
+  const requestHeaders = await headers();
+  if (!await claimPatientAuth("login", email, requestHeaders)) return { ok: false, message: "Too many sign-in attempts. Please try again later." };
   let result;
   try {
-    result = await getAuth().api.signInEmail({ headers: await headers(), body: {
+    result = await getAuth().api.signInEmail({ headers: requestHeaders, body: {
       email, password, callbackURL: `/account?next=${encodeURIComponent(next)}`,
     } });
   } catch (error) {

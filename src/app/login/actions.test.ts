@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("@/lib/auth-attempt-limit", () => ({ claimAuthAttempt: async () => true }));
+vi.mock("@/lib/auth-attempt-limit", () => ({ claimAdminSignIn: async () => true }));
 vi.mock("@/lib/better-auth", () => ({ signInAdminWithPassword: (...args: unknown[]) => signInWithPassword(...args) }));
 vi.mock("@/lib/auth-bootstrap", () => ({ getBootstrapAdmin: vi.fn() }));
 

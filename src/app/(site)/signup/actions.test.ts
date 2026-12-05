@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({
   redirect: vi.fn((path: string) => { throw new Error(path); }),
 }));
 vi.mock("@/lib/auth-bootstrap", () => ({ getBootstrapAdmin: async () => ({ userId: "admin", email: "admin@example.com" }) }));
-vi.mock("@/lib/auth-attempt-limit", () => ({ claimAuthAttempt: async () => true }));
+vi.mock("@/lib/auth-attempt-limit", () => ({ claimPatientAuth: async () => true }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 const signInEmail = vi.fn();
 vi.mock("@/lib/better-auth", () => ({ getAuth: () => ({ api: { signInEmail } }) }));
