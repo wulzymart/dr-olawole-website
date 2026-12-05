@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, FileText, LayoutDashboard, Settings, Stethoscope, Tag } from "lucide-react";
+import { CalendarDays, FileText, Images, LayoutDashboard, Settings, Stethoscope, Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ITEMS = [
@@ -11,6 +11,7 @@ const ITEMS = [
   { href: "/dashboard/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/dashboard/services", label: "Prices and durations", icon: Tag },
   { href: "/dashboard/articles", label: "Articles", icon: FileText },
+  { href: "/dashboard/media", label: "Media", icon: Images },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
 ];
 

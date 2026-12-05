@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
   PutObjectCommand,
@@ -109,6 +110,53 @@ async function verifyIdlePoolRecovery() {
   }
 }
 
+async function verifyEditorialMedia() {
+  const { getBootstrapAdmin } = await import("../src/lib/auth-bootstrap");
+  const { completeUpload, deliverEditorialMedia, initiateUpload, listEditorialMedia, receiveUpload } = await import("../src/lib/media/storage");
+  const { createObjectStorage } = await import("../src/lib/storage/s3");
+  const { bucket, client } = createObjectStorage();
+  const pool = getDb().$client;
+
+  try {
+    const admin = await getBootstrapAdmin();
+    assert.ok(admin);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMwWfQfK2IYWhIAnat1QZZT5pcAAAAASUVORK5CYII=", "base64");
+    const id = await initiateUpload(admin.userId, { name: "clinic.png", alt: "Blue clinic logo", size: png.length, type: "image/png" });
+    const url = `http://localhost/media/${id}`;
+    const body = (bytes: Buffer) => new Request(url, { method: "PUT", headers: { "Content-Type": "image/png" }, body: new Uint8Array(bytes) });
+    const search = () => listEditorialMedia("clinic", "image", 1);
+    const read = (init?: RequestInit) => deliverEditorialMedia(id, new Request(url, init));
+
+    await client.send(new PutObjectCommand({ Bucket: bucket, Key: `private/${id}`, Body: png, ContentType: "image/png" }));
+    await assert.rejects(completeUpload(id, admin.userId), { status: 409 });
+    await assert.rejects(receiveUpload(id, crypto.randomUUID(), body(png)), { status: 404 });
+    await assert.rejects(receiveUpload(id, admin.userId, body(png.subarray(0, 8))), { status: 422 });
+    await assert.rejects(receiveUpload(id, admin.userId, body(Buffer.alloc(png.length))), { status: 422 });
+    assert.deepEqual((await search()).items, []);
+    assert.equal((await read()).status, 404);
+
+    await receiveUpload(id, admin.userId, body(png));
+    await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: `editorial/${id}` }));
+    await assert.rejects(completeUpload(id, admin.userId), { status: 409 });
+    await receiveUpload(id, admin.userId, body(png));
+    const completed = await Promise.all([completeUpload(id, admin.userId), completeUpload(id, admin.userId)]);
+    assert.deepEqual(completed[0], completed[1]);
+    assert.equal(completed[0].url, `/media/${id}`);
+    assert.equal((await search()).items.length, 1);
+    assert.equal((await listEditorialMedia("clinic", "video", 1)).items.length, 0);
+    await assert.rejects(receiveUpload(id, admin.userId, body(png)), { status: 409 });
+
+    const response = await read({ headers: { Range: "bytes=4-19" } });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Range"), `bytes 4-19/${png.length}`);
+    assert.equal(response.headers.get("Content-Type"), "image/png");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png.subarray(4, 20));
+  } finally {
+    client.destroy();
+    await pool.end();
+  }
+}
+
 async function main() {
   const temp = await mkdtemp(join(tmpdir(), "olawole-integration-"));
   const envFile = join(temp, "compose.env");
@@ -157,6 +205,9 @@ async function main() {
     ], { env, timeout: 15_000 });
     assert.match(stderr, /idle connection.*57P01/);
     assert.doesNotMatch(stderr, /integration-password|terminating connection/);
+    await run(process.execPath, [
+      "--conditions=react-server", "--import", "tsx", "scripts/initialize.integration.ts", "--verify-editorial-media",
+    ], { env, timeout: 15_000 });
 
     const client = new Client({ connectionString: databaseUrl });
     await client.connect();
@@ -223,7 +274,7 @@ async function main() {
       await restartedDb.end();
       restartedStorage.destroy();
     }
-    console.log("Deployment integration passed (concurrent startup, seed edits, interrupted startup, idle connection recovery, storage and database persistence).");
+    console.log("Deployment integration passed (concurrent startup, seed edits, interrupted startup, idle connection recovery, editorial media, storage and database persistence).");
   } finally {
     try {
       await compose("down", "--volumes");
@@ -233,7 +284,11 @@ async function main() {
   }
 }
 
-const check = process.argv.includes("--verify-idle-pool") ? verifyIdlePoolRecovery : main;
+const checks = {
+  "--verify-idle-pool": verifyIdlePoolRecovery,
+  "--verify-editorial-media": verifyEditorialMedia,
+};
+const check = checks[process.argv[2] as keyof typeof checks] ?? main;
 void check().catch((error: unknown) => {
   console.error(error);
   process.exitCode = 1;

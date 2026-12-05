@@ -13,7 +13,8 @@ const nextConfig: NextConfig = {
     },
   },
   images: {
-    remotePatterns: [{ protocol: "https", hostname: "*.supabase.co" }],
+    // Preserve display of saved public image links from the previous platform.
+    remotePatterns: [{ protocol: "https", hostname: "*.supabase.co", pathname: "/storage/v1/object/public/media/**" }],
   },
   poweredByHeader: false,
 };

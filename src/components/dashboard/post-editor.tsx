@@ -5,14 +5,17 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { toast } from "sonner";
-import { ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { ImagePlus, Images, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/ui/field";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { MediaPicker } from "@/components/dashboard/media-library";
 import { RichEditor, type EditorValue } from "@/components/editor/rich-editor";
 import { deletePost, savePost } from "@/app/dashboard/actions";
-import { uploadMedia } from "@/lib/upload";
+import { IMAGE_TYPES, type MediaItem } from "@/lib/media/types";
+import { uploadEditorialMedia } from "@/lib/upload";
 import type { Post } from "@/lib/types";
 
 export function PostEditor({ post, categories }: { post?: Post; categories: string[] }) {
@@ -29,6 +32,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const [seoTitle, setSeoTitle] = useState(post?.seo_title ?? "");
   const [seoDesc, setSeoDesc] = useState(post?.seo_description ?? "");
   const [uploading, setUploading] = useState(false);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const body = useRef<EditorValue>({ html: post?.content_html ?? "", json: post?.content_json ?? null });
   const status = post?.status ?? "draft";
 
@@ -60,11 +64,16 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
     });
   }
 
+  function setCoverFromMedia(item: MediaItem) {
+    setCover(item.url);
+    setCoverAlt(item.alt);
+  }
+
   async function onCover(file: File | undefined) {
     if (!file) return;
     setUploading(true);
     try {
-      setCover(await uploadMedia(file, "covers"));
+      setCoverFromMedia(await uploadEditorialMedia(file, { alt: coverAlt, kind: "image" }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -136,8 +145,27 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           <label className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full border px-4 text-sm font-semibold hover:bg-mint-50">
             {uploading ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
             {cover ? "Replace image" : "Upload image"}
-            <input type="file" accept="image/*" className="sr-only" onChange={(e) => onCover(e.target.files?.[0])} />
+            <input type="file" accept={IMAGE_TYPES.join(",")} className="sr-only" disabled={uploading} onChange={(e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = "";
+              void onCover(file);
+            }} />
           </label>
+          <Dialog open={coverPickerOpen} onOpenChange={setCoverPickerOpen}>
+            <DialogTrigger asChild>
+              <Button type="button" variant="outline" disabled={uploading}><Images /> Choose from media library</Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-3xl">
+              <DialogHeader>
+                <DialogTitle>Choose a cover image</DialogTitle>
+                <DialogDescription>Search your media library and select an image for this article.</DialogDescription>
+              </DialogHeader>
+              <MediaPicker onSelect={(item) => {
+                setCoverFromMedia(item);
+                setCoverPickerOpen(false);
+              }} />
+            </DialogContent>
+          </Dialog>
           <Field label="Or paste an image link" htmlFor="cover-url">
             <Input id="cover-url" value={cover} onChange={(e) => setCover(e.target.value)} placeholder="https://" inputMode="url" />
           </Field>

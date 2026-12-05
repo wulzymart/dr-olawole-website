@@ -17,6 +17,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { Booking, PatientGender, Post, PrivateSettings, Service, SiteSettings } from "../types";
+import { MAX_MEDIA_SIZE, MEDIA_TYPES, type MediaType } from "../media/types";
 
 // PostgreSQL emits timestamps with a space separator. The application row
 // types use ISO timestamps for scheduling, calendar and notification logic.
@@ -97,6 +98,25 @@ export const admins = pgTable("admins", {
   user_id: uuid().primaryKey().references(() => user.id, { onDelete: "cascade" }),
   created_at: createdAt(),
 });
+
+export const media = pgTable("media", {
+  id: uuid().primaryKey(),
+  object_key: text().notNull().unique(),
+  uploaded_by: uuid().notNull().references(() => user.id, { onDelete: "restrict" }),
+  name: text().notNull(),
+  content_type: text().$type<MediaType>().notNull(),
+  size: integer().notNull(),
+  alt: text().notNull().default(""),
+  object_etag: text(),
+  created_at: createdAt(),
+  completed_at: isoTimestamp("completed_at"),
+}, (t) => [
+  check("media_editorial_key_check", sql`${t.object_key} = 'editorial/' || ${t.id}::text`),
+  check("media_type_check", sql`${t.content_type} in (${sql.join(MEDIA_TYPES.map((type) => sql.raw(`'${type}'`)), sql`, `)})`),
+  check("media_size_check", sql`${t.size} between 1 and ${sql.raw(String(MAX_MEDIA_SIZE))}`),
+  check("media_completion_check", sql`${t.completed_at} is null or ${t.object_etag} is not null`),
+  index("media_completed_order_idx").on(t.created_at.desc(), t.id.desc()).where(sql`${t.completed_at} is not null`),
+]);
 
 export const siteSettings = pgTable("site_settings", {
   id: smallint().primaryKey().default(1),

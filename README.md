@@ -1,6 +1,6 @@
 # Dr Olawole website
 
-Personal website and private dashboard for Dr Olawole Olawale Martins. The public site includes profile, articles and consultation booking. The dashboard manages content, availability, bookings, payments, notifications and consultation notes.
+Personal website and private dashboard for Dr Olawole Olawale Martins. The public site includes profile, articles and consultation booking. The dashboard manages content, editorial media, availability, bookings, payments, notifications and consultation notes.
 
 ## Requirements
 
@@ -35,9 +35,6 @@ cp .env.example .env.local
 | `POSTGRES_BIND_HOST`, `POSTGRES_PORT`, `S3_BIND_HOST`, `S3_PORT` | Optional Compose host bindings. The services default to loopback on ports 5432 and 9000. |
 | `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` | Public authentication origin and server-only signing secret. Use the production site origin and generate the secret with `openssl rand -base64 32`. |
 | `AUTH_TRUSTED_IP_HEADER` | Optional name of a single-IP header overwritten by the trusted ingress proxy. See password sign-in below. |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key used by browser and RLS-bound server clients. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for legacy application data operations. Never expose it to the browser. |
 | `SETTINGS_ENCRYPTION_KEY` | 32-byte base64 key used to encrypt dashboard-managed integration secrets. Generate with `openssl rand -base64 32`. |
 | `CONSULTATION_CLINICIAN_USER_ID` | Optional Better Auth UUID pin for the clinician. By default the bootstrapped administrator is the clinician. |
 | `CONSULTATION_ENCRYPTION_KEYS` | Server-only JSON object mapping key IDs to base64-encoded 32-byte keys dedicated to consultation records. |
@@ -70,15 +67,19 @@ The initialization command locks the database across replicas, applies the check
 
 This deployment starts with a fresh database. The files under `supabase/` record the previous platform's schema and seed data.
 
+## Editorial media
+
+Administrators can upload and search images and videos in Dashboard → Media. The article cover and editor can reuse images from the library. The editor also accepts video files and supported video links.
+
+The bucket stays private. Completed files are served through stable public website URLs, including files uploaded for drafts. Keep clinical files out of this library. Configure the application's ingress to accept upload requests up to 50 MiB.
+
 ## Consultation records
 
 Generate a key using `openssl rand -base64 32`. Store it in the deployment's server-side secret store as the value for a key ID in `CONSULTATION_ENCRYPTION_KEYS` and set `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` to that ID. The startup migrations install the record tables. Leave the optional clinician UUID pin empty on first deployment.
 
 To rotate the write key, add the new key under a new ID to the keyring before changing the active ID. Keep earlier keys available for existing records and retained backups. Store a recovery copy of the keys separately from database backups. Verify recovery by restoring a test backup and its keyring in isolation and opening a fictional consultation and its published summary. The active key encrypts new writes.
 
-The removal migration deletes the old notes table and any consultations imported from it, including edits to those imported records. Bookings and consultations created directly in the encrypted editor are preserved. Apply both consultation migrations before deploying this app version.
-
-With the target Supabase URL and service role key configured locally, run `bun scripts/purge-legacy-note-uploads.ts --delete` to permanently delete the old editor's uploads under `notes/` in the `media` bucket. The database migration and storage command remove active copies. Older backups and previously sent emails are outside their scope.
+The legacy migration files record how the old platform removed its notes table and imported consultation copies. New deployments create the encrypted record tables during PostgreSQL initialization.
 
 ## Scheduling
 

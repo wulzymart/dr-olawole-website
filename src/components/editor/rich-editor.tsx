@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -13,13 +13,15 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { MediaPicker } from "@/components/dashboard/media-library";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VideoEmbed } from "./video-embed";
 import { toEmbedUrl } from "@/lib/embed";
-import { uploadMedia } from "@/lib/upload";
+import { IMAGE_TYPES, VIDEO_TYPES } from "@/lib/media/types";
+import { uploadEditorialMedia } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 
 export interface EditorValue {
@@ -41,8 +43,7 @@ type Panel = null | "image" | "video" | "link";
 
 export function RichEditor({ initialHtml = "", initialJson, onChange, placeholder = "Start writing…", className, minHeight = "22rem", folder = "articles" }: Props) {
   const [panel, setPanel] = useState<Panel>(null);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  const imageTrigger = useRef<HTMLButtonElement>(null);
 
   const editor = useEditor({
     immediatelyRender: false, // avoids a server/client mismatch in Next.js
@@ -76,47 +77,37 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
         return false;
       },
     },
-    onUpdate: ({ editor }) => onChangeRef.current({ html: editor.getHTML(), json: editor.getJSON() }),
+    onUpdate: ({ editor }) => onChange({ html: editor.getHTML(), json: editor.getJSON() }),
   });
 
   const insertUpload = useCallback(
     async (file: File, alt = "") => {
-      if (!editor) return;
+      if (!editor) return false;
       const id = toast.loading(`Uploading ${file.name}…`);
       try {
-        const url = await uploadMedia(file, folder);
-        if (file.type.startsWith("video/")) editor.chain().focus().setVideoEmbed({ src: url, kind: "video" }).run();
-        else editor.chain().focus().setImage({ src: url, alt }).run();
-        toast.success("Added to your article", { id });
+        const kind = folder === "profile" || folder === "covers" ? "image" : undefined;
+        const item = await uploadEditorialMedia(file, { alt, kind });
+        if (item.type.startsWith("video/")) editor.chain().focus().setVideoEmbed({ src: item.url, kind: "video" }).run();
+        else editor.chain().focus().setImage({ src: item.url, alt: item.alt }).run();
+        toast.success("Media inserted", { id });
+        return true;
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Upload failed", { id });
+        return false;
       }
     },
     [editor, folder],
   );
 
-  const state = useEditorState({
+  const transactionState = useEditorState({
     editor,
-    selector: ({ editor: e }) =>
-      e
-        ? {
-            bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"),
-            h2: e.isActive("heading", { level: 2 }), h3: e.isActive("heading", { level: 3 }),
-            ul: e.isActive("bulletList"), ol: e.isActive("orderedList"), quote: e.isActive("blockquote"),
-            link: e.isActive("link"), left: e.isActive({ textAlign: "left" }), center: e.isActive({ textAlign: "center" }), right: e.isActive({ textAlign: "right" }),
-            canUndo: e.can().undo(), canRedo: e.can().redo(),
-            words: e.storage.characterCount?.words?.() ?? 0,
-          }
-        : null,
+    selector: ({ editor }) => editor ? toolbarState(editor) : null,
   });
-
-  useEffect(() => {
-    // Warn before closing the tab with unsaved changes is handled by the page; nothing to do here.
-  }, []);
-
-  if (!editor || !state) {
+  if (!editor) {
     return <div className={cn("rounded-2xl border border-border bg-white p-6 text-muted-foreground", className)} style={{ minHeight }}>Loading editor…</div>;
   }
+  // The editor can mount before Tiptap publishes its first transaction snapshot.
+  const state = transactionState ?? toolbarState(editor);
 
   return (
     <div className={cn("overflow-hidden rounded-2xl border border-input bg-white focus-within:ring-4 focus-within:ring-coral-400/20", className)}>
@@ -138,7 +129,7 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
         <Tool label="Align centre" on={state.center} onClick={() => editor.chain().focus().setTextAlign("center").run()}><AlignCenter /></Tool>
         <Tool label="Align right" on={state.right} onClick={() => editor.chain().focus().setTextAlign("right").run()}><AlignRight /></Tool>
         <Sep />
-        <Tool label="Insert image" onClick={() => setPanel("image")}><ImagePlus /></Tool>
+        <Tool buttonRef={imageTrigger} label="Insert image" onClick={() => setPanel("image")}><ImagePlus /></Tool>
         <Tool label="Insert video" onClick={() => setPanel("video")}><Video /></Tool>
         <Sep />
         <Tool label="Undo" disabled={!state.canUndo} onClick={() => editor.chain().focus().undo().run()}><Undo2 /></Tool>
@@ -149,16 +140,36 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
         <EditorContent editor={editor} />
       </div>
 
-      <ImageDialog open={panel === "image"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} />
+      <ImageDialog open={panel === "image"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} trigger={imageTrigger} />
       <VideoDialog open={panel === "video"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} />
       <LinkDialog open={panel === "link"} onClose={() => setPanel(null)} editor={editor} />
     </div>
   );
 }
 
-function Tool({ label, on, disabled, onClick, children }: { label: string; on?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+function toolbarState(editor: Editor) {
+  return {
+    bold: editor.isActive("bold"), italic: editor.isActive("italic"), underline: editor.isActive("underline"),
+    h2: editor.isActive("heading", { level: 2 }), h3: editor.isActive("heading", { level: 3 }),
+    ul: editor.isActive("bulletList"), ol: editor.isActive("orderedList"), quote: editor.isActive("blockquote"),
+    link: editor.isActive("link"), left: editor.isActive({ textAlign: "left" }),
+    center: editor.isActive({ textAlign: "center" }), right: editor.isActive({ textAlign: "right" }),
+    canUndo: editor.can().undo(), canRedo: editor.can().redo(),
+    words: editor.storage.characterCount?.words?.() ?? 0,
+  };
+}
+
+function Tool({ label, on, disabled, onClick, buttonRef, children }: {
+  label: string;
+  on?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+  children: React.ReactNode;
+}) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       title={label}
       aria-label={label}
@@ -189,29 +200,62 @@ function UploadButton({ accept, onFile, busy, children }: { accept: string; onFi
   );
 }
 
-function ImageDialog({ open, onClose, editor, onUpload }: { open: boolean; onClose: () => void; editor: Editor; onUpload: (f: File, alt: string) => Promise<void> }) {
+function ImageDialog({ open, onClose, editor, onUpload, trigger }: {
+  open: boolean;
+  onClose: () => void;
+  editor: Editor;
+  onUpload: (file: File, alt: string) => Promise<boolean>;
+  trigger: React.RefObject<HTMLButtonElement | null>;
+}) {
   const [url, setUrl] = useState("");
   const [alt, setAlt] = useState("");
   const [busy, setBusy] = useState(false);
-  const reset = () => { setUrl(""); setAlt(""); };
+  const inserted = useRef(false);
+  function close() {
+    setUrl("");
+    setAlt("");
+    onClose();
+  }
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) { onClose(); reset(); } }}>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
+      <DialogContent className="max-w-3xl" onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (inserted.current) editor.commands.focus();
+        else trigger.current?.focus();
+        inserted.current = false;
+      }}>
         <DialogHeader>
           <DialogTitle>Add an image</DialogTitle>
-          <DialogDescription>Upload a file or paste a link. Describe the image for readers who cannot see it.</DialogDescription>
+          <DialogDescription>Upload a file, reuse a saved image or paste a link.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">
           <Label htmlFor="img-alt">Description (alt text)</Label>
-          <Input id="img-alt" value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="A person checking their blood pressure at home" />
+          <Input id="img-alt" maxLength={200} value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="A person checking their blood pressure at home" />
         </div>
         <Tabs defaultValue="upload">
-          <TabsList><TabsTrigger value="upload">Upload</TabsTrigger><TabsTrigger value="link">From a link</TabsTrigger></TabsList>
+          <TabsList>
+            <TabsTrigger value="upload">Upload</TabsTrigger>
+            <TabsTrigger value="library">Media library</TabsTrigger>
+            <TabsTrigger value="link">From a link</TabsTrigger>
+          </TabsList>
           <TabsContent value="upload">
-            <UploadButton accept="image/jpeg,image/png,image/webp,image/gif,image/avif" busy={busy} onFile={async (f) => { setBusy(true); await onUpload(f, alt); setBusy(false); onClose(); reset(); }}>
-              Choose an image
-            </UploadButton>
-            <p className="mt-3 text-sm text-muted-foreground">JPG, PNG, WebP or GIF. Large photos are resized automatically.</p>
+            <UploadButton accept={IMAGE_TYPES.join(",")} busy={busy} onFile={async (file) => {
+              setBusy(true);
+              const success = await onUpload(file, alt);
+              setBusy(false);
+              if (success) {
+                inserted.current = true;
+                close();
+              }
+            }}>Choose an image</UploadButton>
+            <p className="mt-3 text-sm text-muted-foreground">JPG, PNG, WebP, GIF or AVIF. Large photos are resized automatically.</p>
+          </TabsContent>
+          <TabsContent value="library">
+            <MediaPicker onSelect={(item) => {
+              editor.chain().focus().setImage({ src: item.url, alt: alt.trim() || item.alt }).run();
+              inserted.current = true;
+              close();
+            }} />
           </TabsContent>
           <TabsContent value="link">
             <form
@@ -220,7 +264,8 @@ function ImageDialog({ open, onClose, editor, onUpload }: { open: boolean; onClo
                 e.preventDefault();
                 if (!/^https:\/\//i.test(url.trim())) return toast.error("Paste a link that starts with https://");
                 editor.chain().focus().setImage({ src: url.trim(), alt }).run();
-                onClose(); reset();
+                inserted.current = true;
+                close();
               }}
             >
               <Input aria-label="Image link" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" inputMode="url" />
@@ -233,7 +278,7 @@ function ImageDialog({ open, onClose, editor, onUpload }: { open: boolean; onClo
   );
 }
 
-function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClose: () => void; editor: Editor; onUpload: (f: File, alt: string) => Promise<void> }) {
+function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClose: () => void; editor: Editor; onUpload: (f: File, alt: string) => Promise<boolean> }) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   return (
@@ -258,7 +303,12 @@ function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClo
           <DialogFooter><Button type="submit">Insert video</Button></DialogFooter>
         </form>
         <div className="flex items-center gap-4 border-t border-border pt-4">
-          <UploadButton accept="video/mp4,video/webm" busy={busy} onFile={async (f) => { setBusy(true); await onUpload(f, ""); setBusy(false); onClose(); }}>
+          <UploadButton accept={VIDEO_TYPES.join(",")} busy={busy} onFile={async (file) => {
+            setBusy(true);
+            const success = await onUpload(file, "");
+            setBusy(false);
+            if (success) onClose();
+          }}>
             Upload a video file
           </UploadButton>
           <p className="text-sm text-muted-foreground">Up to 50 MB.</p>
@@ -269,8 +319,6 @@ function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClo
 }
 
 function LinkDialog({ open, onClose, editor }: { open: boolean; onClose: () => void; editor: Editor }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => { if (open) setUrl(editor.getAttributes("link").href ?? ""); }, [open, editor]);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
@@ -279,13 +327,13 @@ function LinkDialog({ open, onClose, editor }: { open: boolean; onClose: () => v
           className="grid gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            const href = url.trim();
+            const href = String(new FormData(e.currentTarget).get("href") ?? "").trim();
             if (!href) editor.chain().focus().extendMarkRange("link").unsetLink().run();
             else editor.chain().focus().extendMarkRange("link").setLink({ href: /^(https?:|mailto:|tel:)/i.test(href) ? href : `https://${href}` }).run();
             onClose();
           }}
         >
-          <Input aria-label="Link address" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" inputMode="url" autoFocus />
+          <Input name="href" aria-label="Link address" defaultValue={editor.getAttributes("link").href ?? ""} placeholder="https://…" inputMode="url" autoFocus />
           <DialogFooter>
             {editor.isActive("link") && <Button type="button" variant="outline" onClick={() => { editor.chain().focus().extendMarkRange("link").unsetLink().run(); onClose(); }}>Remove link</Button>}
             <Button type="submit">Save link</Button>
