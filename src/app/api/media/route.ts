@@ -25,7 +25,9 @@ export async function POST(request: Request) {
     }
     const parsed = uploadMetadata.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
-      throw new MediaError(400, "Choose a supported image or video up to 50 MB and enter a description of 200 characters or fewer.");
+      const sizeError = parsed.error.issues.find((issue) => issue.code === "custom" && issue.path[0] === "size");
+      if (sizeError) throw new MediaError(413, sizeError.message);
+      throw new MediaError(400, "Choose a supported image or video and enter a description of 200 characters or fewer.");
     }
     return Response.json({ id: await initiateUpload(owner, parsed.data) }, { status: 201 });
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VideoEmbed } from "./video-embed";
 import { toEmbedUrl } from "@/lib/embed";
-import { IMAGE_TYPES, VIDEO_TYPES } from "@/lib/media/types";
+import { IMAGE_TYPES, VIDEO_TYPES, type MediaItem } from "@/lib/media/types";
 import { uploadEditorialMedia } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +40,15 @@ interface Props {
 }
 
 type Panel = null | "image" | "video" | "link";
+type InsertMedia = (item: MediaItem) => boolean;
+type EditorUpload = (file: File, alt: string, insert: InsertMedia) => Promise<void>;
+
+function insertMedia(editor: Editor, item: MediaItem): boolean {
+  if (item.type.startsWith("video/")) {
+    return editor.chain().focus().setVideoEmbed({ src: item.url, kind: "video" }).run();
+  }
+  return editor.chain().focus().setImage({ src: item.url, alt: item.alt }).run();
+}
 
 export function RichEditor({ initialHtml = "", initialJson, onChange, placeholder = "Start writing…", className, minHeight = "22rem", folder = "articles" }: Props) {
   const [panel, setPanel] = useState<Panel>(null);
@@ -81,19 +90,16 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
   });
 
   const insertUpload = useCallback(
-    async (file: File, alt = "") => {
-      if (!editor) return false;
+    async (file: File, alt = "", insert?: InsertMedia) => {
+      if (!editor) return;
       const id = toast.loading(`Uploading ${file.name}…`);
       try {
         const kind = folder === "profile" || folder === "covers" ? "image" : undefined;
         const item = await uploadEditorialMedia(file, { alt, kind });
-        if (item.type.startsWith("video/")) editor.chain().focus().setVideoEmbed({ src: item.url, kind: "video" }).run();
-        else editor.chain().focus().setImage({ src: item.url, alt: item.alt }).run();
-        toast.success("Media inserted", { id });
-        return true;
+        const inserted = !editor.isDestroyed && (insert ? insert(item) : insertMedia(editor, item));
+        toast.success(inserted ? "Media inserted" : "Saved to the media library", { id });
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Upload failed", { id });
-        return false;
       }
     },
     [editor, folder],
@@ -192,7 +198,8 @@ function UploadButton({ accept, onFile, busy, children }: { accept: string; onFi
   const ref = useRef<HTMLInputElement>(null);
   return (
     <>
-      <input ref={ref} type="file" accept={accept} className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
+      <input ref={ref} type="file" accept={accept} className="sr-only" tabIndex={-1} aria-hidden disabled={busy}
+        onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) onFile(file); }} />
       <Button type="button" variant="outline" disabled={busy} onClick={() => ref.current?.click()}>
         {busy ? <Loader2 className="animate-spin" /> : <Upload />}{children}
       </Button>
@@ -200,21 +207,55 @@ function UploadButton({ accept, onFile, busy, children }: { accept: string; onFi
   );
 }
 
+function useDialogUpload(onUpload: EditorUpload) {
+  const current = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => () => current.current?.abort(), []);
+
+  function stopInsertion() {
+    current.current?.abort();
+    current.current = null;
+    setBusy(false);
+  }
+
+  async function start(file: File, alt: string, insert: InsertMedia) {
+    current.current?.abort();
+    const intent = new AbortController();
+    current.current = intent;
+    setBusy(true);
+    try {
+      await onUpload(file, alt, (item) => !intent.signal.aborted && insert(item));
+    } finally {
+      if (current.current === intent) stopInsertion();
+    }
+  }
+
+  return { busy, start, stopInsertion };
+}
+
 function ImageDialog({ open, onClose, editor, onUpload, trigger }: {
   open: boolean;
   onClose: () => void;
   editor: Editor;
-  onUpload: (file: File, alt: string) => Promise<boolean>;
+  onUpload: EditorUpload;
   trigger: React.RefObject<HTMLButtonElement | null>;
 }) {
   const [url, setUrl] = useState("");
-  const [alt, setAlt] = useState("");
-  const [busy, setBusy] = useState(false);
+  const alt = useRef<HTMLInputElement>(null);
+  const { busy, start, stopInsertion } = useDialogUpload(onUpload);
   const inserted = useRef(false);
   function close() {
+    stopInsertion();
     setUrl("");
-    setAlt("");
     onClose();
+  }
+
+  function insertImage(item: MediaItem) {
+    if (!insertMedia(editor, item)) return false;
+    inserted.current = true;
+    close();
+    return true;
   }
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
@@ -230,32 +271,24 @@ function ImageDialog({ open, onClose, editor, onUpload, trigger }: {
         </DialogHeader>
         <div className="grid gap-2">
           <Label htmlFor="img-alt">Description (alt text)</Label>
-          <Input id="img-alt" maxLength={200} value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="A person checking their blood pressure at home" />
+          <Input id="img-alt" ref={alt} maxLength={200} placeholder="A person checking their blood pressure at home" />
         </div>
-        <Tabs defaultValue="upload">
+        <Tabs defaultValue="upload" onValueChange={(value) => {
+          if (value !== "upload") stopInsertion();
+        }}>
           <TabsList>
             <TabsTrigger value="upload">Upload</TabsTrigger>
             <TabsTrigger value="library">Media library</TabsTrigger>
             <TabsTrigger value="link">From a link</TabsTrigger>
           </TabsList>
           <TabsContent value="upload">
-            <UploadButton accept={IMAGE_TYPES.join(",")} busy={busy} onFile={async (file) => {
-              setBusy(true);
-              const success = await onUpload(file, alt);
-              setBusy(false);
-              if (success) {
-                inserted.current = true;
-                close();
-              }
+            <UploadButton accept={IMAGE_TYPES.join(",")} busy={busy} onFile={(file) => {
+              void start(file, alt.current?.value ?? "", (item) => insertImage({ ...item, alt: alt.current?.value.trim() ?? "" }));
             }}>Choose an image</UploadButton>
             <p className="mt-3 text-sm text-muted-foreground">JPG, PNG, WebP, GIF or AVIF. Large photos are resized automatically.</p>
           </TabsContent>
           <TabsContent value="library">
-            <MediaPicker onSelect={(item) => {
-              editor.chain().focus().setImage({ src: item.url, alt: alt.trim() || item.alt }).run();
-              inserted.current = true;
-              close();
-            }} />
+            <MediaPicker onSelect={(item) => insertImage({ ...item, alt: alt.current?.value.trim() || item.alt })} />
           </TabsContent>
           <TabsContent value="link">
             <form
@@ -263,7 +296,7 @@ function ImageDialog({ open, onClose, editor, onUpload, trigger }: {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!/^https:\/\//i.test(url.trim())) return toast.error("Paste a link that starts with https://");
-                editor.chain().focus().setImage({ src: url.trim(), alt }).run();
+                editor.chain().focus().setImage({ src: url.trim(), alt: alt.current?.value.trim() ?? "" }).run();
                 inserted.current = true;
                 close();
               }}
@@ -278,11 +311,16 @@ function ImageDialog({ open, onClose, editor, onUpload, trigger }: {
   );
 }
 
-function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClose: () => void; editor: Editor; onUpload: (f: File, alt: string) => Promise<boolean> }) {
+function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClose: () => void; editor: Editor; onUpload: EditorUpload }) {
   const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, start, stopInsertion } = useDialogUpload(onUpload);
+  function close() {
+    stopInsertion();
+    setUrl("");
+    onClose();
+  }
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) { onClose(); setUrl(""); } }}>
+    <Dialog open={open} onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Add a video</DialogTitle>
@@ -295,23 +333,24 @@ function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClo
             const embed = toEmbedUrl(url);
             if (!embed) return toast.error("That link is not supported. Use YouTube, Vimeo or a direct .mp4 link.");
             editor.chain().focus().setVideoEmbed(embed).run();
-            onClose(); setUrl("");
+            close();
           }}
         >
           <Label htmlFor="vid-url">Video link</Label>
-          <Input id="vid-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=…" inputMode="url" />
+          <Input id="vid-url" value={url} onChange={(e) => { stopInsertion(); setUrl(e.target.value); }} placeholder="https://www.youtube.com/watch?v=…" inputMode="url" />
           <DialogFooter><Button type="submit">Insert video</Button></DialogFooter>
         </form>
         <div className="flex items-center gap-4 border-t border-border pt-4">
-          <UploadButton accept={VIDEO_TYPES.join(",")} busy={busy} onFile={async (file) => {
-            setBusy(true);
-            const success = await onUpload(file, "");
-            setBusy(false);
-            if (success) onClose();
+          <UploadButton accept={VIDEO_TYPES.join(",")} busy={busy} onFile={(file) => {
+            void start(file, "", (item) => {
+              if (!insertMedia(editor, item)) return false;
+              close();
+              return true;
+            });
           }}>
             Upload a video file
           </UploadButton>
-          <p className="text-sm text-muted-foreground">Up to 50 MB.</p>
+          <p className="text-sm text-muted-foreground">Up to 50 MiB.</p>
         </div>
       </DialogContent>
     </Dialog>

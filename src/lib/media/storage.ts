@@ -6,15 +6,19 @@ import { getDb } from "@/lib/db";
 import { media } from "@/lib/db/schema";
 import { createObjectStorage } from "@/lib/storage/s3";
 import { MediaError } from "./errors";
-import { detectMediaType, readUpload } from "./file";
-import { isMediaType, MAX_MEDIA_SIZE, MEDIA_TYPES, mediaUrl, type MediaItem, type MediaKind, type MediaPage } from "./types";
+import { readUpload, validateMediaFile } from "./file";
+import { isMediaType, MEDIA_TYPES, mediaSizeLimit, mediaSizeMessage, mediaUrl, type MediaItem, type MediaKind, type MediaPage } from "./types";
 
 const idSchema = z.uuid();
 export const uploadMetadata = z.object({
   name: z.string().trim().min(1).max(255).refine((value) => !value.includes("\0")),
   type: z.enum(MEDIA_TYPES),
-  size: z.number().int().positive().max(MAX_MEDIA_SIZE),
+  size: z.number().int().positive(),
   alt: z.string().trim().max(200).refine((value) => !value.includes("\0")).default(""),
+}).superRefine(({ size, type }, context) => {
+  if (size > mediaSizeLimit(type)) {
+    context.addIssue({ code: "custom", path: ["size"], message: mediaSizeMessage(type) });
+  }
 });
 
 type MediaRow = typeof media.$inferSelect;
@@ -88,11 +92,12 @@ export async function receiveUpload(id: string, owner: string, request: Request)
   const [pending] = await db.select().from(media).where(where);
   if (!pending) throw missingUpload();
   if (pending.completed_at) throw new MediaError(409, "This upload is already complete.");
+  if (pending.size > mediaSizeLimit(pending.content_type)) throw new MediaError(413, mediaSizeMessage(pending.content_type));
   if (request.headers.get("content-type") !== pending.content_type) {
     throw new MediaError(422, "The upload type did not match the expected file.");
   }
   const file = await readUpload(request, pending.size);
-  if (detectMediaType(file) !== pending.content_type) {
+  if (!await validateMediaFile(file, pending.content_type)) {
     throw new MediaError(422, "The contents do not match a supported image or video of that type.");
   }
 

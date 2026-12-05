@@ -173,7 +173,7 @@ export function MediaLibrary() {
               event.currentTarget.value = "";
               if (file) void upload(file);
             }} />
-          <p id="media-file-hint" className="text-xs text-muted-foreground">Images and videos up to 50 MB. Upload only files intended for the public website.</p>
+          <p id="media-file-hint" className="text-xs text-muted-foreground">Images up to 50 MB and videos up to 50 MiB. Upload only files intended for the public website.</p>
         </div>
         {(uploading || status) && <p role="status" className="text-sm sm:col-span-2">{uploading ? "Uploading…" : status}</p>}
         {error && <p role="alert" className="text-sm text-destructive sm:col-span-2">{error}</p>}

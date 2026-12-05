@@ -112,7 +112,7 @@ async function verifyIdlePoolRecovery() {
 
 async function verifyEditorialMedia() {
   const { getBootstrapAdmin } = await import("../src/lib/auth-bootstrap");
-  const { completeUpload, deliverEditorialMedia, initiateUpload, listEditorialMedia, receiveUpload } = await import("../src/lib/media/storage");
+  const { completeUpload, deliverEditorialMedia, initiateUpload, listEditorialMedia, receiveUpload, uploadMetadata } = await import("../src/lib/media/storage");
   const { createObjectStorage } = await import("../src/lib/storage/s3");
   const { bucket, client } = createObjectStorage();
   const pool = getDb().$client;
@@ -134,6 +134,30 @@ async function verifyEditorialMedia() {
     await assert.rejects(receiveUpload(id, admin.userId, body(Buffer.alloc(png.length))), { status: 422 });
     assert.deepEqual((await search()).items, []);
     assert.equal((await read()).status, 404);
+
+    for (const [name, type, bytes] of [
+      ["fake-jpeg", "image/jpeg", Buffer.from("ffd8ffe00000000b3c683e00ffd9", "hex")],
+      ["truncated-png", "image/png", png.subarray(0, 33)],
+      ["fake-gif", "image/gif", Buffer.from("47494638396101000100000000003b", "hex")],
+      ["fake-webp", "image/webp", Buffer.from("524946460c000000574542505650382000000000", "hex")],
+      ["fake-avif", "image/avif", Buffer.from("0000001c667479706176696600000000617669666d6966316d696166", "hex")],
+      ["fake-mp4", "video/mp4", Buffer.from("000000186674797069736f6d0000020069736f6d69736f32", "hex")],
+      ["fake-mp4-boxes", "video/mp4", Buffer.from("000000186674797069736f6d0000020069736f6d69736f32000000096d6f6f7600000000096d64617400", "hex")],
+      ["fake-webm", "video/webm", Buffer.from("1a45dfa3874282847765626d", "hex")],
+      ["fake-webm-segment", "video/webm", Buffer.from("1a45dfa3874282847765626d185380678a1654ae6b801f43b67580", "hex")],
+    ] as const) {
+      const invalidId = await initiateUpload(admin.userId, { name, type, size: bytes.length, alt: "" });
+      const request = new Request(url, { method: "PUT", headers: { "Content-Type": type }, body: new Uint8Array(bytes) });
+      await assert.rejects(receiveUpload(invalidId, admin.userId, request), { status: 422 }, name);
+      await assert.rejects(completeUpload(invalidId, admin.userId), { status: 409 }, name);
+      assert.deepEqual((await listEditorialMedia(name, undefined, 1)).items, [], name);
+    }
+
+    const metadata = (type: string, size: number) => uploadMetadata.safeParse({ type, size, name: "upload" }).success;
+    assert.equal(metadata("image/jpeg", 50_000_000), true);
+    assert.equal(metadata("image/jpeg", 50_000_001), false);
+    assert.equal(metadata("video/mp4", 52_428_800), true);
+    assert.equal(metadata("video/mp4", 52_428_801), false);
 
     await receiveUpload(id, admin.userId, body(png));
     await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: `editorial/${id}` }));

@@ -71,7 +71,7 @@ This deployment starts with a fresh database. The files under `supabase/` record
 
 Administrators can upload and search images and videos in Dashboard → Media. The article cover and editor can reuse images from the library. The editor also accepts video files and supported video links.
 
-The bucket stays private. Completed files are served through stable public website URLs, including files uploaded for drafts. Keep clinical files out of this library. Configure the application's ingress to accept upload requests up to 50 MiB.
+The bucket stays private. Completed files are served through stable public website URLs, including files uploaded for drafts. Keep clinical files out of this library. Images can be up to 50 MB and videos up to 50 MiB. Configure the application's ingress to accept 50 MiB upload requests.
 
 ## Consultation records
 

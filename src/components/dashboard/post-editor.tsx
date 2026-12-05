@@ -32,6 +32,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const [seoTitle, setSeoTitle] = useState(post?.seo_title ?? "");
   const [seoDesc, setSeoDesc] = useState(post?.seo_description ?? "");
   const [uploading, setUploading] = useState(false);
+  const coverUpload = useRef<{ superseded: boolean }>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const body = useRef<EditorValue>({ html: post?.content_html ?? "", json: post?.content_json ?? null });
   const status = post?.status ?? "draft";
@@ -64,19 +65,24 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
     });
   }
 
-  function setCoverFromMedia(item: MediaItem) {
+  function setCoverFromMedia(item: MediaItem, useLibraryAlt = true) {
     setCover(item.url);
-    setCoverAlt(item.alt);
+    if (useLibraryAlt) setCoverAlt(item.alt);
   }
 
   async function onCover(file: File | undefined) {
-    if (!file) return;
+    if (!file || coverUpload.current) return;
+    const intent = { superseded: false };
+    coverUpload.current = intent;
     setUploading(true);
     try {
-      setCoverFromMedia(await uploadEditorialMedia(file, { alt: coverAlt, kind: "image" }));
+      const item = await uploadEditorialMedia(file, { alt: coverAlt, kind: "image" });
+      if (intent.superseded) toast.success("Saved to the media library");
+      else setCoverFromMedia(item, false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
+      coverUpload.current = null;
       setUploading(false);
     }
   }
@@ -167,7 +173,10 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
             </DialogContent>
           </Dialog>
           <Field label="Or paste an image link" htmlFor="cover-url">
-            <Input id="cover-url" value={cover} onChange={(e) => setCover(e.target.value)} placeholder="https://" inputMode="url" />
+            <Input id="cover-url" value={cover} onChange={(e) => {
+              if (coverUpload.current) coverUpload.current.superseded = true;
+              setCover(e.target.value);
+            }} placeholder="https://" inputMode="url" />
           </Field>
           <Field label="Describe the image" htmlFor="cover-alt" hint="For screen readers and search.">
             <Input id="cover-alt" value={coverAlt} onChange={(e) => setCoverAlt(e.target.value)} maxLength={200} />

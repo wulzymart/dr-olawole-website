@@ -36,6 +36,7 @@
     "drizzle-orm": "0.45.4",
     "lucide-react": "^1.59.0",
     "luxon": "^3.7.2",
+    "mediabunny": "1.66.5",
     "next": "16.4.6",
     "pg": "8.23.1",
     "radix-ui": "^1.8.1",
@@ -44,6 +45,7 @@
     "react-dom": "19.3.0",
     "sanitize-html": "^2.18.1",
     "server-only": "^0.0.1",
+    "sharp": "0.35.6",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
     "tsx": "4.23.15",
@@ -64,5 +66,8 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^5.0.5"
+  },
+  "overrides": {
+    "sharp": "0.35.6"
   }
 }

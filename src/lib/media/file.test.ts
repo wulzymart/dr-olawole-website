@@ -1,19 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { detectMediaType, readUpload } from "./file";
+import { readUpload, validateMediaFile } from "./file";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMwWfQfK2IYWhIAnat1QZZT5pcAAAAASUVORK5CYII=", "base64");
 
 describe("editorial file validation", () => {
-  it("recognizes image content independent of the declared upload type", () => {
-    expect(detectMediaType(png)).toBe("image/png");
-    expect(detectMediaType(Buffer.from("<svg><script>alert(1)</script></svg>"))).toBeNull();
-    expect(detectMediaType(png.subarray(0, 8))).toBeNull();
-  });
-
-  it("distinguishes WebM from other EBML formats", () => {
-    const header = Buffer.from("1a45dfa3874282847765626d", "hex");
-    expect(detectMediaType(header)).toBe("video/webm");
-    expect(detectMediaType(Buffer.from("1a45dfa38b4282886d6174726f736b61", "hex"))).toBeNull();
+  it("requires the declared image format and decodable pixel data", async () => {
+    await expect(validateMediaFile(png, "image/png")).resolves.toBe(true);
+    await expect(validateMediaFile(png, "image/jpeg")).resolves.toBe(false);
+    await expect(validateMediaFile(Buffer.from("<svg><script>alert(1)</script></svg>"), "image/png")).resolves.toBe(false);
+    const corrupt = Buffer.from(png);
+    corrupt.fill(0, 55, corrupt.length - 12);
+    await expect(validateMediaFile(corrupt, "image/png")).resolves.toBe(false);
   });
 
   it("rejects a short or overlong transfer without trusting Content-Length", async () => {

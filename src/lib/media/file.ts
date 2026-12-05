@@ -1,62 +1,64 @@
+import sharp from "sharp";
 import { MediaError } from "./errors";
 import type { MediaType } from "./types";
+import { isValidVideo, isoBoxes } from "./video";
 
 const PNG_SIGNATURE = Buffer.from("89504e470d0a1a0a", "hex");
+const PNG_END = Buffer.from("0000000049454e44ae426082", "hex");
 const JPEG_END = Buffer.from("ffd9", "hex");
-const MP4_BRAND = /^(isom|iso[2-9]|mp4[12]|avc1|av01|dash|M4V |MSNV|cmfc|cmfs|hvc1|hev1)$/;
+const MAX_DECODED_PIXELS = 64_000_000;
+const IMAGE_FORMAT = {
+  "image/jpeg": "jpeg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "heif",
+} as const;
 
-function isoMediaType(file: Buffer): MediaType | null {
-  const size = file.readUInt32BE(0);
-  if (size < 16 || size > file.length || size % 4 !== 0) return null;
-  const brands = [file.toString("ascii", 8, 12)];
-  for (let offset = 16; offset < size; offset += 4) {
-    brands.push(file.toString("ascii", offset, offset + 4));
+function hasImageEnvelope(file: Buffer, type: keyof typeof IMAGE_FORMAT): boolean {
+  switch (type) {
+    case "image/jpeg":
+      return file.length >= 12 && file[0] === 0xff && file[1] === 0xd8 && file[2] === 0xff
+        && file.subarray(-2).equals(JPEG_END);
+    case "image/png":
+      return file.length >= 45 && file.subarray(0, 8).equals(PNG_SIGNATURE) && file.subarray(-12).equals(PNG_END);
+    case "image/gif":
+      return /^GIF8[79]a$/.test(file.toString("latin1", 0, 6)) && file.at(-1) === 0x3b;
+    case "image/webp":
+      return file.length >= 20 && file.toString("latin1", 0, 4) === "RIFF" && file.toString("latin1", 8, 12) === "WEBP"
+        && file.readUInt32LE(4) + 8 === file.length;
+    case "image/avif": {
+      if (file.toString("latin1", 4, 8) !== "ftyp") return false;
+      let avif = false;
+      for (const box of isoBoxes(file)) {
+        if (box.type !== "ftyp") continue;
+        if (box.end - box.start < 8 || (box.end - box.start) % 4 !== 0) return false;
+        for (let offset = box.start; offset < box.end; offset += 4) {
+          if (offset === box.start + 4) continue;
+          const brand = file.toString("latin1", offset, offset + 4);
+          avif ||= brand === "avif" || brand === "avis";
+        }
+      }
+      return avif;
+    }
   }
-  if (brands.includes("avif") || brands.includes("avis")) return "image/avif";
-  if (brands.some((brand) => MP4_BRAND.test(brand))) return "video/mp4";
-  return null;
 }
 
-// EBML integers encode their own width in the first set bit.
-function ebmlSize(file: Buffer, offset: number, end: number) {
-  const first = file[offset];
-  if (!first || offset >= end) return null;
-  const width = Math.clz32(first) - 23;
-  if (width > 4 || offset + width > end) return null;
-  let size = first & (0xff >>> width);
-  for (let index = 1; index < width; index++) size = size * 256 + file[offset + index];
-  return { size, next: offset + width };
-}
+export async function validateMediaFile(file: Buffer, type: MediaType): Promise<boolean> {
+  try {
+    if (type === "video/mp4" || type === "video/webm") return await isValidVideo(file, type);
+    if (!hasImageEnvelope(file, type)) return false;
 
-function isWebm(file: Buffer): boolean {
-  const header = ebmlSize(file, 4, file.length);
-  if (!header) return false;
-  const end = header.next + header.size;
-  if (end > file.length || header.size > 4096) return false;
-  // EBML header fields have two-byte IDs. DocType distinguishes WebM from Matroska.
-  for (let offset = header.next; offset + 2 < end;) {
-    const id = file.readUInt16BE(offset);
-    const field = ebmlSize(file, offset + 2, end);
-    if (!field || field.next + field.size > end) return false;
-    if (id === 0x4282) return field.size === 4 && file.toString("ascii", field.next, field.next + 4) === "webm";
-    offset = field.next + field.size;
+    const image = sharp(file, { animated: true, failOn: "warning", limitInputPixels: MAX_DECODED_PIXELS });
+    const metadata = await image.metadata();
+    if (metadata.format !== IMAGE_FORMAT[type] || (type === "image/avif" && metadata.compression !== "av1")) return false;
+    if (metadata.width * (metadata.pageHeight ?? metadata.height) * (metadata.pages ?? 1) > MAX_DECODED_PIXELS) return false;
+    // Force pixel decoding. Header or metadata reads alone accept truncated or corrupt image data.
+    await image.stats();
+    return true;
+  } catch {
+    return false;
   }
-  return false;
-}
-
-export function detectMediaType(file: Buffer): MediaType | null {
-  if (file.length >= 12 && file[0] === 0xff && file[1] === 0xd8 && file[2] === 0xff && file.includes(JPEG_END, 3)) {
-    return "image/jpeg";
-  }
-  if (file.length >= 33 && file.subarray(0, 8).equals(PNG_SIGNATURE) && file.toString("ascii", 12, 16) === "IHDR") {
-    return "image/png";
-  }
-  if (file.length >= 14 && /^GIF8[79]a$/.test(file.toString("ascii", 0, 6))) return "image/gif";
-  if (file.length >= 20 && file.toString("ascii", 0, 4) === "RIFF" && file.toString("ascii", 8, 12) === "WEBP"
-    && file.readUInt32LE(4) + 8 === file.length) return "image/webp";
-  if (file.length >= 16 && file.toString("ascii", 4, 8) === "ftyp") return isoMediaType(file);
-  if (file.length >= 5 && file.readUInt32BE(0) === 0x1a45dfa3 && isWebm(file)) return "video/webm";
-  return null;
 }
 
 export async function readUpload(request: Request, size: number): Promise<Buffer> {

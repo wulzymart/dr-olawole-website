@@ -1,6 +1,6 @@
 "use client";
 
-import { isMediaType, MAX_MEDIA_SIZE, type MediaItem, type MediaKind } from "@/lib/media/types";
+import { isMediaType, mediaSizeLimit, mediaSizeMessage, type MediaItem, type MediaKind } from "@/lib/media/types";
 
 /** Downscales large photos before upload so pages stay fast. */
 async function shrinkImage(file: File, maxEdge = 2000): Promise<File> {
@@ -44,9 +44,8 @@ export async function uploadEditorialMedia(
     throw new Error(kind === "image" ? "Choose a JPG, PNG, WebP, GIF or AVIF image." : "Choose a supported image or video.");
   }
   const prepared = await shrinkImage(file);
-  if (!prepared.size || prepared.size > MAX_MEDIA_SIZE) {
-    throw new Error("Choose a file up to 50 MB.");
-  }
+  if (!prepared.size) throw new Error("Choose a file that contains an image or video.");
+  if (prepared.size > mediaSizeLimit(prepared.type)) throw new Error(mediaSizeMessage(prepared.type));
 
   const initiated = await uploadRequest("/api/media", {
     method: "POST",
