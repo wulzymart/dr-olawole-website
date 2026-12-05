@@ -56,11 +56,14 @@ async function requestLabs(path: string, task?: object) {
   const parsed = envelope.safeParse(await response.json().catch(() => null));
   if (!response.ok) throw providerFailure(response.status);
   if (!parsed.success) throw providerFailure();
+  if (task && parsed.data.status_code === 40102 && !parsed.data.tasks?.length) {
+    return { status_code: 40102, result: null };
+  }
   if (parsed.data.status_code !== 20000) throw providerFailure(parsed.data.status_code);
 
-  const result = parsed.data.tasks?.[0];
-  if (!result || ![20000, 40106].includes(result.status_code)) throw providerFailure(result?.status_code);
-  return result.result ?? [];
+  const [result, unexpectedTask] = parsed.data.tasks ?? [];
+  if (!result || unexpectedTask) throw providerFailure();
+  return result;
 }
 
 const countrySchema = z.object({
@@ -78,8 +81,9 @@ const languageSchema = z.object({
 });
 
 export async function fetchKeywordCountries(): Promise<KeywordCountry[]> {
-  const rows = await requestLabs("locations_and_languages");
-  return rows.flatMap((row) => {
+  const { status_code, result } = await requestLabs("locations_and_languages");
+  if (status_code !== 20000 || !result?.length) throw providerFailure(status_code);
+  return result.flatMap((row) => {
     const country = countrySchema.safeParse(row);
     if (!country.success) return [];
     const languages = country.data.available_languages.flatMap((languageRow) => {
@@ -121,9 +125,13 @@ const relatedResult = z.object({
   seed_keyword: z.string(),
   location_code: z.number().int(),
   language_code: z.string(),
-  items: z.array(z.object({ keyword_data: z.unknown() }).catch({ keyword_data: null })).nullish(),
+  total_count: z.number().int().nonnegative().optional(),
+  items_count: z.number().int().nonnegative().optional(),
+  items: z.array(z.unknown()).nullish(),
   seed_keyword_data: z.unknown(),
 });
+
+const relatedItem = z.object({ keyword_data: z.unknown() });
 
 function reportingPeriod(months: unknown[]) {
   const dates = months.flatMap((row) => {
@@ -141,7 +149,7 @@ function updatedAt(value: string | null | undefined) {
 }
 
 export async function fetchRelatedKeywords(query: string, target: KeywordMarket): Promise<KeywordMetrics[]> {
-  const rows = await requestLabs("google/related_keywords/live", {
+  const { status_code, result } = await requestLabs("google/related_keywords/live", {
     keyword: query,
     location_code: target.countryCode,
     language_code: target.languageCode,
@@ -150,37 +158,40 @@ export async function fetchRelatedKeywords(query: string, target: KeywordMarket)
     limit: 8,
   });
 
-  const results = rows.flatMap((row) => {
-    const parsed = relatedResult.safeParse(row);
-    if (!parsed.success) return [];
-    const result = parsed.data;
-    return result.location_code === target.countryCode && result.language_code === target.languageCode
-      && normalizeKeyword(result.seed_keyword) === query ? [result] : [];
-  });
-  if (rows.length && !results.length) throw providerFailure();
+  if (status_code === 40102 && !result?.length) return [];
+  if (![20000, 40106].includes(status_code) || result?.length !== 1) throw providerFailure(status_code);
 
+  const match = relatedResult.safeParse(result[0]);
+  if (!match.success || match.data.location_code !== target.countryCode || match.data.language_code !== target.languageCode
+    || normalizeKeyword(match.data.seed_keyword) !== query) throw providerFailure();
+
+  const data = match.data;
+  const seed = Array.isArray(data.seed_keyword_data) ? data.seed_keyword_data : [data.seed_keyword_data];
   const keywords = new Map<string, KeywordMetrics>();
-  for (const result of results) {
-    const seed = Array.isArray(result.seed_keyword_data) ? result.seed_keyword_data : [result.seed_keyword_data];
-    for (const item of [...seed, ...(result.items ?? []).map((item) => item.keyword_data)]) {
-      const parsedKeyword = keywordData.safeParse(item);
-      if (!parsedKeyword.success) continue;
-      const data = parsedKeyword.data;
-      if (data.location_code !== target.countryCode || data.language_code !== target.languageCode) continue;
+  for (const item of [...seed, ...(data.items ?? []).map((item) => relatedItem.safeParse(item).data?.keyword_data)]) {
+    const parsedKeyword = keywordData.safeParse(item);
+    if (!parsedKeyword.success) continue;
+    const keyword = parsedKeyword.data;
+    if (keyword.location_code !== target.countryCode || keyword.language_code !== target.languageCode) continue;
 
-      const key = normalizeKeyword(data.keyword);
-      const existing = keywords.get(key);
-      const info = data.keyword_info;
-      keywords.set(key, {
-        keyword: existing?.keyword ?? data.keyword,
-        monthlySearches: existing?.monthlySearches ?? info?.search_volume ?? null,
-        organicDifficulty: existing?.organicDifficulty ?? data.keyword_properties?.keyword_difficulty ?? null,
-        advertiserCompetition: existing?.advertiserCompetition ?? info?.competition ?? null,
-        competitionLevel: existing?.competitionLevel ?? info?.competition_level ?? null,
-        adsUpdatedAt: existing?.adsUpdatedAt ?? updatedAt(info?.last_updated_time),
-        reportingPeriod: existing?.reportingPeriod ?? reportingPeriod(info?.monthly_searches ?? []),
-      });
-    }
+    const key = normalizeKeyword(keyword.keyword);
+    const existing = keywords.get(key);
+    const info = keyword.keyword_info;
+    keywords.set(key, {
+      keyword: existing?.keyword ?? keyword.keyword,
+      monthlySearches: existing?.monthlySearches ?? info?.search_volume ?? null,
+      organicDifficulty: existing?.organicDifficulty ?? keyword.keyword_properties?.keyword_difficulty ?? null,
+      advertiserCompetition: existing?.advertiserCompetition ?? info?.competition ?? null,
+      competitionLevel: existing?.competitionLevel ?? info?.competition_level ?? null,
+      adsUpdatedAt: existing?.adsUpdatedAt ?? updatedAt(info?.last_updated_time),
+      reportingPeriod: existing?.reportingPeriod ?? reportingPeriod(info?.monthly_searches ?? []),
+    });
   }
+
+  const explicitlyEmpty = status_code === 20000 && data.total_count === 0 && data.items_count === 0
+    && (data.items === null || data.items?.length === 0)
+    && (data.seed_keyword_data === null || (Array.isArray(data.seed_keyword_data) && seed.length === 0));
+  if (!keywords.size && !explicitlyEmpty) throw providerFailure();
+
   return [...keywords.values()];
 }

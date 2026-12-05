@@ -6,8 +6,13 @@ export type KeywordLanguage = { code: string; name: string };
 export type KeywordCountry = {
   name: string;
   code: number;
-  iso: string;
+  iso?: string;
   languages: KeywordLanguage[];
+};
+
+export type KeywordCatalogue = {
+  countries: KeywordCountry[];
+  notice: string | null;
 };
 
 export type KeywordMarket = {

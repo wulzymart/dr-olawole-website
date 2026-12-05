@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { MAX_KEYWORD_LENGTH, normalizeKeyword, type KeywordCountry, type KeywordReport, type TargetKeyword } from "@/lib/seo/keyword-types";
+import { MAX_KEYWORD_LENGTH, normalizeKeyword, type KeywordCatalogue, type KeywordCountry, type KeywordReport, type TargetKeyword } from "@/lib/seo/keyword-types";
 
 const endpoint = "/api/seo/keywords";
 const localizedNumber = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
@@ -31,7 +31,8 @@ export function KeywordResearch({ selected, onSelect }: {
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [countries, setCountries] = useState<KeywordCountry[]>([]);
+  const [catalogue, setCatalogue] = useState<KeywordCatalogue>({ countries: [], notice: null });
+  const { countries, notice } = catalogue;
   const [countryCode, setCountryCode] = useState<number>();
   const [languageCode, setLanguageCode] = useState("");
   const [report, setReport] = useState<{ query: string; result: KeywordReport; fromCache: boolean }>();
@@ -53,10 +54,14 @@ export function KeywordResearch({ selected, onSelect }: {
     setError("");
     setStatus("Loading supported countries…");
     try {
-      const options = await request<KeywordCountry[]>(endpoint);
-      const preferred = options.find((item) => item.iso === "NG" && item.languages.some((language) => language.code === "en"));
-      setCountries(options);
-      chooseCountry(preferred ?? options[0]);
+      const catalogue = await request<KeywordCatalogue>(endpoint);
+      const preferred = catalogue.countries.find((item) => (item.iso === "NG" || item.name === "Nigeria")
+        && item.languages.some((language) => language.code === "en"));
+      const current = catalogue.countries.find((item) => item.code === countryCode);
+      setCatalogue(catalogue);
+      if (!current?.languages.some((language) => language.code === languageCode)) {
+        chooseCountry(current ?? preferred ?? catalogue.countries[0]);
+      }
       setStatus("");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not load countries.");
@@ -69,7 +74,7 @@ export function KeywordResearch({ selected, onSelect }: {
 
   async function lookup(paid: boolean) {
     const normalized = normalizeKeyword(query);
-    if (!normalized || countryCode == null || !languageCode || requestRunning.current) return;
+    if (!normalized || countryCode == null || !languageCode || (paid && notice) || requestRunning.current) return;
     requestRunning.current = true;
     setBusy(true);
     setError("");
@@ -107,7 +112,7 @@ export function KeywordResearch({ selected, onSelect }: {
       )}
       <Dialog open={open} onOpenChange={(next) => {
         setOpen(next);
-        if (next && !countries.length) void loadCountries();
+        if (next && (!countries.length || notice)) void loadCountries();
       }}>
         <DialogTrigger asChild>
           <Button type="button" variant="outline"><Search /> Research keywords</Button>
@@ -142,9 +147,15 @@ export function KeywordResearch({ selected, onSelect }: {
               </fieldset>
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" variant="outline" disabled={busy || !query.trim()}>Check saved results</Button>
-                <Button type="button" disabled={busy || !query.trim()} onClick={() => void lookup(true)}>Fetch live results (paid)</Button>
+                <Button type="button" disabled={busy || Boolean(notice) || !query.trim()} onClick={() => void lookup(true)}>Fetch live results (paid)</Button>
               </div>
             </form>
+          )}
+          {notice && (
+            <div>
+              <p className="text-sm text-muted-foreground">{notice}</p>
+              <Button type="button" variant="link" size="sm" disabled={busy} onClick={() => void loadCountries()}>Retry live access</Button>
+            </div>
           )}
           {error && (
             <div>

@@ -35,7 +35,7 @@ import { initializeAdmin, getBootstrapAdmin } from "./auth-bootstrap";
 import { claimAdminSignIn, claimPatientAuth, claimVerificationEmail } from "./auth-attempt-limit";
 import { getAuth, signInAdminWithPassword } from "./better-auth";
 import { getDb } from "./db";
-import { account, admins, appConfig, authAttemptLimits, availabilityExceptions, availabilityRules, bookings, consultationRecords, integrationSecrets, media, paymentEvents, posts, privateSettings, services, siteSettings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
+import { account, admins, appConfig, authAttemptLimits, availabilityExceptions, availabilityRules, bookings, consultationRecords, integrationSecrets, keywordResearchCache, media, paymentEvents, posts, privateSettings, services, siteSettings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
 import { notifyDoctor, notifyPatient, sendAuthEmail } from "./notify/send";
 import { getPatientBooking, getPatientBookings, getPatientProfile, linkGuestBookingsToUser, requirePatient, tryClaimGuestBookingsForEmail } from "./patient-auth";
 import { claimPasswordResetRequest } from "./password-reset-limit";
@@ -822,6 +822,43 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
       expect(response.status).toBe(404);
     }
   });
+
+  it("offers saved research markets when the provider is unavailable before the editor opens", async () => {
+    await initializeAdmin(getDb());
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const target = { country: "Nigeria", countryCode: 2566, language: "English", languageCode: "en" };
+    const query = "sleep quality";
+    const url = `${origin}/api/seo/keywords`;
+    await getDb().insert(keywordResearchCache).values({ ...target, query, target, keywords: [] });
+    const provider = vi.fn<(url: string) => Promise<Response>>(async () => new Response(null, { status: 503 }));
+    vi.stubEnv("DATAFORSEO_LOGIN", "fixture-keyword-login");
+    vi.stubEnv("DATAFORSEO_PASSWORD", "fixture-keyword-password");
+    vi.stubGlobal("fetch", provider);
+    try {
+      for (const configured of [true, false]) {
+        if (!configured) vi.stubEnv("DATAFORSEO_PASSWORD", "");
+        const catalogue = await getKeywordResearch(new Request(url));
+        expect(catalogue.status).toBe(200);
+        expect(await catalogue.json()).toMatchObject({
+          notice: expect.any(String),
+          countries: [{ code: 2566, name: "Nigeria", languages: [{ code: "en", name: "English" }] }],
+        });
+        const saved = await getKeywordResearch(new Request(`${url}?query=sleep+quality&countryCode=2566&languageCode=en`));
+        expect(await saved.json()).toMatchObject({ target, keywords: [] });
+        const refresh = await refreshKeywordResearch(new Request(url, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ query, countryCode: 2566, languageCode: "en" }),
+        }));
+        expect(refresh.status).toBe(configured ? 502 : 503);
+      }
+      expect(provider.mock.calls.every(([url]) => String(url).endsWith("/locations_and_languages"))).toBe(true);
+    } finally {
+      await getDb().delete(keywordResearchCache).where(eq(keywordResearchCache.query, query));
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("protects paid keyword refresh and isolates cached metrics for the same phrase by country", async () => {
     vi.stubEnv("DATAFORSEO_LOGIN", "fixture-keyword-login");
     vi.stubEnv("DATAFORSEO_PASSWORD", "fixture-keyword-password");
@@ -843,6 +880,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     });
     let paidRequests = 0;
     let providerStatus = 20000;
+    let providerResult: "valid" | "null" | "empty" | "invalid" = "valid";
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
@@ -855,6 +893,13 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
         await finish.promise;
       }
       const [{ location_code, keyword, language_code }] = JSON.parse(String(init.body));
+      if (providerResult === "null") return providerReply(null, providerStatus);
+      if (providerResult === "empty") return providerReply([]);
+      if (providerResult === "invalid") return providerReply([{
+        location_code, language_code, seed_keyword: keyword, items_count: 2, total_count: 2,
+        seed_keyword_data: null,
+        items: [null, { keyword_data: { location_code: 999, language_code, keyword } }],
+      }]);
       return providerReply([{
         location_code, language_code, seed_keyword: keyword, items: [],
         seed_keyword_data: { location_code, language_code, keyword,
@@ -889,10 +934,24 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
       expect(await (await cached(2840)).json()).toMatchObject({ keywords: [{ monthlySearches: 700 }] });
       expect(paidRequests).toBe(2);
 
+      const original = await (await cached(2566)).json();
+      for (const result of ["null", "empty", "invalid"] as const) {
+        providerResult = result;
+        expect((await refresh(2566)).status).toBe(502);
+        expect(await (await cached(2566)).json()).toEqual(original);
+      }
+
+      providerResult = "null";
       providerStatus = 40203;
       expect((await refresh(2566)).status).toBe(429);
-      expect(await (await cached(2566)).json()).toMatchObject({ keywords: [{ monthlySearches: 0 }] });
-      expect(paidRequests).toBe(3);
+      expect(await (await cached(2566)).json()).toEqual(original);
+
+      providerStatus = 40102;
+      const emptyReport = await refresh(2566);
+      expect(emptyReport.status).toBe(200);
+      expect(await emptyReport.json()).toMatchObject({ keywords: [] });
+      expect(await (await cached(2566)).json()).toMatchObject({ keywords: [] });
+      expect(paidRequests).toBe(7);
     } finally {
       finish.resolve();
       vi.unstubAllGlobals();

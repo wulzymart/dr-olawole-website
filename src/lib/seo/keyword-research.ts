@@ -1,21 +1,50 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { keywordResearchCache } from "@/lib/db/schema";
 import { fetchKeywordCountries, fetchRelatedKeywords, isKeywordResearchConfigured, KeywordResearchError } from "./dataforseo";
-import { KEYWORD_PROVIDER, type KeywordCountry, type KeywordReport } from "./keyword-types";
+import { KEYWORD_PROVIDER, type KeywordCatalogue, type KeywordCountry, type KeywordReport } from "./keyword-types";
 
 export type KeywordLookup = { countryCode: number; languageCode: string; query: string };
 
 const day = 24 * 60 * 60 * 1000;
 let catalogue: { countries: KeywordCountry[]; expiresAt: number } | undefined;
 
-export async function getKeywordCountries() {
+async function getCurrentCountries() {
   if (isKeywordResearchConfigured() && catalogue && catalogue.expiresAt > Date.now()) return catalogue.countries;
   const countries = await fetchKeywordCountries();
   if (countries.length === 0) throw new KeywordResearchError(502, "DataForSEO did not return any supported countries.");
   catalogue = { countries, expiresAt: Date.now() + day };
   return countries;
+}
+
+export async function getKeywordCatalogue(): Promise<KeywordCatalogue> {
+  try {
+    return { countries: await getCurrentCountries(), notice: null };
+  } catch (error) {
+    if (!(error instanceof KeywordResearchError)) throw error;
+
+    const table = keywordResearchCache;
+    const rows = await getDb().selectDistinctOn([table.countryCode, table.languageCode], { target: table.target })
+      .from(table).orderBy(table.countryCode, table.languageCode, desc(table.fetchedAt));
+    if (!rows.length) throw error;
+
+    const countries = new Map<number, KeywordCountry>();
+    for (const { target } of rows) {
+      const country = countries.get(target.countryCode) ?? {
+        code: target.countryCode, name: target.country, languages: [],
+      };
+      country.languages.push({ code: target.languageCode, name: target.language });
+      countries.set(country.code, country);
+    }
+
+    return {
+      countries: [...countries.values()]
+        .sort((a, b) => a.name.localeCompare(b.name, "en"))
+        .map((country) => ({ ...country, languages: country.languages.sort((a, b) => a.name.localeCompare(b.name, "en")) })),
+      notice: "Live research is unavailable. You can still check saved results for these markets.",
+    };
+  }
 }
 
 function reportFrom(row: typeof keywordResearchCache.$inferSelect): KeywordReport {
@@ -38,7 +67,7 @@ export async function readKeywordReport(lookup: KeywordLookup) {
 }
 
 export async function refreshKeywordReport(lookup: KeywordLookup) {
-  const countries = await getKeywordCountries();
+  const countries = await getCurrentCountries();
   const country = countries.find((item) => item.code === lookup.countryCode);
   const language = country?.languages.find((item) => item.code === lookup.languageCode);
   if (!country || !language) throw new KeywordResearchError(400, "Choose a supported country and language.");

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
 import { KeywordResearchError } from "@/lib/seo/dataforseo";
-import { getKeywordCountries, readKeywordReport, refreshKeywordReport } from "@/lib/seo/keyword-research";
+import { getKeywordCatalogue, readKeywordReport, refreshKeywordReport } from "@/lib/seo/keyword-research";
 import { MAX_KEYWORD_LENGTH, normalizeKeyword } from "@/lib/seo/keyword-types";
 
 const lookupSchema = z.object({
@@ -34,7 +34,7 @@ async function withResearchAdmin(handle: () => Promise<Response>) {
 export async function GET(request: Request) {
   return withResearchAdmin(async () => {
     const params = new URL(request.url).searchParams;
-    if (params.size === 0) return json(await getKeywordCountries());
+    if (params.size === 0) return json(await getKeywordCatalogue());
     const lookup = lookupSchema.safeParse(Object.fromEntries(params));
     if (!lookup.success) return json({ error: "Enter a keyword and select a country and language." }, 400);
     return json(await readKeywordReport(lookup.data));

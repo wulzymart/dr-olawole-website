@@ -85,3 +85,21 @@ it("reports task-level quota failures without including provider output", async 
   }));
   await expect(fetchRelatedKeywords("sleep health", nigeria)).rejects.toMatchObject({ status: 429 });
 });
+
+it.each([{ result: null }, { result: [] }, { result: [null] }])("rejects an unverified empty task payload (%j)", async ({ result }) => {
+  provider(() => envelope(result));
+  await expect(fetchRelatedKeywords("sleep health", nigeria)).rejects.toMatchObject({ status: 502 });
+});
+
+it("accepts the documented no-results task status", async () => {
+  provider(() => Response.json({ status_code: 20000, tasks: [{ status_code: 40102, result: null }] }));
+  await expect(fetchRelatedKeywords("sleep health", nigeria)).resolves.toEqual([]);
+});
+
+it("accepts a successful, matching result with explicitly empty seed and related data", async () => {
+  provider(() => envelope([{
+    seed_keyword: "sleep health", location_code: 2566, language_code: "en",
+    items_count: 0, total_count: 0, seed_keyword_data: null, items: null,
+  }]));
+  await expect(fetchRelatedKeywords("sleep health", nigeria)).resolves.toEqual([]);
+});

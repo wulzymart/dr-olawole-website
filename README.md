@@ -77,7 +77,7 @@ The bucket stays private. Completed files are served through stable public websi
 
 Set `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` in the application’s server environment using the credentials from the DataForSEO API Access page. Dashboard → Settings → Publishing shows whether both are configured.
 
-Open **Research keywords** in the article editor and choose a country and language. **Check saved results** reads PostgreSQL. **Fetch live results (paid)** requests fresh DataForSEO Labs results and replaces the cached report for that phrase and market when it succeeds. The editor flags reports older than 14 days. Selecting a keyword sets the target for the current editor session.
+Open **Research keywords** in the article editor and choose a country and language. **Check saved results** reads PostgreSQL. **Fetch live results (paid)** requests fresh DataForSEO Labs results and replaces the cached report for that phrase and market when it succeeds. The editor flags reports older than 14 days. During a provider outage, the editor lists the markets with saved results and keeps those results available. Selecting a keyword sets the target for the current editor session.
 
 DataForSEO Labs supplies related keywords and organic difficulty alongside Google Ads search volume and advertiser competition. The editor displays the original country, source and data dates where available. [Related Keywords API](https://docs.dataforseo.com/v3/dataforseo_labs/google/related_keywords/live/) · [Supported countries and languages](https://docs.dataforseo.com/v3/dataforseo_labs/locations_and_languages/)
 
