@@ -2,7 +2,7 @@ import "server-only";
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
 import { open, seal } from "./crypto";
 import { consultationExtensions } from "./editor";
 
@@ -28,11 +28,10 @@ type WriteResult = { status: "ok"; revision: number; publishedAt: string | null 
 type SummaryResult = { status: "available"; text: string } | { status: "absent" } | Unavailable;
 
 async function isClinician(): Promise<boolean> {
-  const session = await createClient();
-  const { data: { user }, error } = await session.auth.getUser();
-  if (error || !user || user.id !== process.env.CONSULTATION_CLINICIAN_USER_ID) return false;
-  const { data, error: adminError } = await session.rpc("is_admin");
-  return !adminError && data === true;
+  const user = await getSessionUser();
+  const configuredId = process.env.CONSULTATION_CLINICIAN_USER_ID?.trim();
+  if (!user?.emailVerified || (configuredId && user.id !== configuredId)) return false;
+  return isBootstrapAdmin(user.id);
 }
 
 function lookupBooking(db: Db, bookingId: string) {
@@ -163,9 +162,8 @@ export async function readPublishedSummary(rawId: string): Promise<SummaryResult
   if (!id.success) return { status: "absent" };
   const bookingId = id.data;
   try {
-    const session = await createClient();
-    const { data: { user } } = await session.auth.getUser();
-    if (!user?.email_confirmed_at) return { status: "absent" };
+    const user = await getSessionUser();
+    if (!user?.emailVerified) return { status: "absent" };
     const { data, error } = await createAdminClient().from("consultation_records")
       .select("published_ciphertext, bookings!inner()")
       .eq("booking_id", bookingId)

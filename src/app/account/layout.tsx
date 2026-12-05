@@ -4,7 +4,7 @@ import { LogOut } from "lucide-react";
 import { requirePatient } from "@/lib/patient-auth";
 import { getSite } from "@/lib/data";
 import { initials } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/server";
+import { endSession } from "@/lib/auth";
 import { redirect } from "next/navigation";
 
 export const metadata: Metadata = { title: "My appointments", robots: { index: false, follow: false } };
@@ -12,8 +12,7 @@ export const dynamic = "force-dynamic";
 
 async function signOut() {
   "use server";
-  const supabase = await createClient();
-  await supabase.auth.signOut();
+  await endSession();
   redirect("/signup");
 }
 

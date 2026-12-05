@@ -1,10 +1,10 @@
 "use server";
 
-import { ensureDefaultAdmin } from "@/lib/auth-bootstrap";
+import { getBootstrapAdmin } from "@/lib/auth-bootstrap";
 import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { sendAuthEmail } from "@/lib/notify/send";
 import { claimPasswordResetRequest } from "@/lib/password-reset-limit";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { issueRecoveryLink } from "@/lib/recovery-grant";
 import { siteUrl } from "@/lib/utils";
 
 export type ForgotPasswordState = { ok: boolean; message: string };
@@ -46,8 +46,8 @@ export async function sendPasswordReset(
   if (!isValidEmail(email)) return { ok: false, message: "Enter a valid email address." };
 
   try {
-    const bootstrap = await ensureDefaultAdmin();
-    if (!bootstrap.ok) {
+    const bootstrap = await getBootstrapAdmin();
+    if (!bootstrap) {
       console.error("Password reset request failed: bootstrap unavailable.");
       return { ok: true, message: GENERIC_MESSAGE };
     }
@@ -61,24 +61,9 @@ export async function sendPasswordReset(
       return { ok: true, message: GENERIC_MESSAGE };
     }
 
-    const { data, error } = await createAdminClient().auth.admin.generateLink({
-      type: "recovery",
-      email,
-      options: { redirectTo: `${siteUrl()}/auth/callback` },
-    });
-    const properties = data.properties;
-    if (
-      error ||
-      !properties ||
-      properties.verification_type !== "recovery" ||
-      !properties.hashed_token
-    ) {
-      console.error("Password reset request failed.");
-      return { ok: true, message: GENERIC_MESSAGE };
-    }
-
+    const token = await issueRecoveryLink(bootstrap.userId);
     const callback = new URL("/auth/callback", siteUrl());
-    callback.searchParams.set("token_hash", properties.hashed_token);
+    callback.searchParams.set("token", token);
     callback.searchParams.set("type", "recovery");
     const message = resetEmail(callback.toString());
     const delivered = await sendAuthEmail(email, message.subject, message.html, message.text);

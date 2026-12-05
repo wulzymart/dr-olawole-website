@@ -5,6 +5,7 @@ import { loadEnvConfig } from "@next/env";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
+import { initializeAdmin } from "../src/lib/auth-bootstrap";
 import { createDb, getDatabaseUrl } from "../src/lib/db";
 import { seedVersions } from "../src/lib/db/schema";
 import { createObjectStorage, ensureMediaBucket } from "../src/lib/storage/s3";
@@ -52,7 +53,8 @@ export async function initializeDeployment(): Promise<void> {
     stage = "applying starter data";
     await applySeeds(db);
 
-    // The Better Auth bootstrap runs here once its adapter is connected.
+    stage = "bootstrapping the administrator";
+    await initializeAdmin(db);
 
     stage = "ensuring the media bucket";
     await ensureMediaBucket(storage);

@@ -8,7 +8,7 @@ Personal website and private dashboard for Dr Olawole Olawale Martins. The publi
 - Bun to install from the checked-in lockfile
 - PostgreSQL 18 and RustFS or another S3-compatible object store
 - Docker Compose if you are running the supplied PostgreSQL and RustFS services
-- A Resend account and a verified sending domain for password-reset email
+- A Resend account and a verified sending domain for patient verification and administrator recovery email
 
 ## Install
 
@@ -36,20 +36,20 @@ cp .env.example .env.local
 | `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` | Public authentication origin and server-only signing secret. Use the production site origin and generate the secret with `openssl rand -base64 32`. |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key used by browser and RLS-bound server clients. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for bootstrap, recovery grants and trusted server operations. Never expose it to the browser. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for legacy application data operations. Never expose it to the browser. |
 | `SETTINGS_ENCRYPTION_KEY` | 32-byte base64 key used to encrypt dashboard-managed integration secrets. Generate with `openssl rand -base64 32`. |
-| `CONSULTATION_CLINICIAN_USER_ID` | Supabase Auth user UUID of the sole clinician. The account must also be a dashboard administrator. |
+| `CONSULTATION_CLINICIAN_USER_ID` | Optional Better Auth UUID pin for the clinician. By default the bootstrapped administrator is the clinician. |
 | `CONSULTATION_ENCRYPTION_KEYS` | Server-only JSON object mapping key IDs to base64-encoded 32-byte keys dedicated to consultation records. |
 | `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` | Case-sensitive key ID used for new consultation writes. Use up to 64 letters, digits, underscores or hyphens. |
 | `USEREMAIL` | Email address for the single dashboard administrator. |
 | `PASSWORD` | First-run password for that account. It is used only during initial bootstrap. |
-| `RESEND_API_KEY` | Server-only Resend API key used for password-reset email. |
+| `RESEND_API_KEY` | Server-only Resend API key used for patient verification and administrator recovery email. |
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
 
 `.env*` is ignored by git; `.env.example` is the only committed environment file. Never commit real credentials.
 
-`USEREMAIL` and `PASSWORD` are intentionally empty in `.env.example`: a copied file cannot create an administrator with a known password. Set both to real values before the first deployment. Bootstrap reports `missing-config` until both are present.
+`USEREMAIL` and `PASSWORD` are intentionally empty in `.env.example`: a copied file cannot create an administrator with a known password. Set both to real values before the first deployment. Initialization exits if first-run credentials are missing.
 
 ## Database setup
 
@@ -65,13 +65,13 @@ Compose pins PostgreSQL 18.7 and RustFS 1.0.7. Named volumes retain the database
 
 Initialization holds a session-level PostgreSQL advisory lock for the entire startup sequence. A direct connection or a session-mode pool keeps the same PostgreSQL session across transactions.
 
-The initialization command locks the database across replicas, applies the checked-in Drizzle migrations, installs the starter profile, services and weekly hours once, and ensures the media bucket exists. Changes and deletions made through the dashboard persist after initialization reruns. Use `npm run db:generate -- --name <description>` after changing the Drizzle schema. The deployment package must include `drizzle/` and `scripts/initialize.ts`.
+The initialization command locks the database across replicas, applies the checked-in Drizzle migrations, installs the starter profile, services and weekly hours once, creates the administrator, and ensures the media bucket exists. Changes and deletions made through the dashboard persist after initialization reruns. Use `npm run db:generate -- --name <description>` after changing the Drizzle schema. The deployment package must include `drizzle/` and `scripts/initialize.ts`.
 
 This deployment starts with a fresh database. The files under `supabase/` record the previous platform's schema and seed data.
 
 ## Consultation records
 
-Generate a key using `openssl rand -base64 32`. Store it in the deployment's server-side secret store as the value for a key ID in `CONSULTATION_ENCRYPTION_KEYS` and set `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` to that ID. Configure the clinician's Auth UUID and apply the consultation records migration before deploying the new app. The migration disables the old editor's database access, so schedule both steps together.
+Generate a key using `openssl rand -base64 32`. Store it in the deployment's server-side secret store as the value for a key ID in `CONSULTATION_ENCRYPTION_KEYS` and set `CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID` to that ID. The startup migrations install the record tables. Leave the optional clinician UUID pin empty on first deployment.
 
 To rotate the write key, add the new key under a new ID to the keyring before changing the active ID. Keep earlier keys available for existing records and retained backups. Store a recovery copy of the keys separately from database backups. Verify recovery by restoring a test backup and its keyring in isolation and opening a fictional consultation and its published summary. The active key encrypts new writes.
 
@@ -95,35 +95,24 @@ npm run dev
 
 Open `http://localhost:3000`. The dashboard is at `/login`, and the public site is at `/`.
 
-When the Node.js server starts, it initializes the administrator from `USEREMAIL` and `PASSWORD`. Use a development Supabase project first: running the app with production credentials can create the account in that project. If the first-run values are absent, the public site still runs and sign-in reports that it is unavailable.
+Run `npm run db:initialize` before starting the development server. Production startup runs it automatically.
 
 ## Administrator bootstrap
 
-Bootstrap runs automatically at server startup and retries on login or reset requests if startup was temporarily unavailable. It is idempotent and create-only after success.
+On first deployment, a PostgreSQL transaction creates the verified Better Auth user, password credential, administrator row and configuration marker. An existing identity at the configured address or an existing administrator without a marker causes initialization to fail. Subsequent deployments verify the marker and preserve the current password. After initialization you can remove `PASSWORD`. If you retain `USEREMAIL`, it must match the administrator.
 
-- On a fresh project, the account is created with a confirmed email and the `admins` row is added.
-- On an existing magic-link installation, the matching account receives the environment password once and is recorded as initialized.
-- Later changes to `PASSWORD` do not change the account password. Use the reset flow to change it.
-- After successful initialization, `PASSWORD` may be removed from the deployment environment.
-- If `USEREMAIL` remains configured, it must match the initialized account. Changing it causes bootstrap to fail closed rather than create a second administrator.
-- To change the account email deliberately, update the Supabase Auth user and `app_config.admin_email` together, keep `bootstrap_admin_user_id` pointing at the same user, then update `USEREMAIL`. Do not simply point `USEREMAIL` at a new address.
-
-Passwords require at least 12 characters and no more than 72 UTF-8 bytes. The byte limit comes from Supabase Auth's bcrypt constraint, so non-ASCII passwords can reach it before 72 characters.
+Administrator passwords require at least 12 characters and at most 72 UTF-8 bytes.
 
 ## Password sign-in and recovery
 
-Sign-in uses email and password through Supabase Auth. There is no public registration.
+The administrator signs in at `/login`. Patients register and sign in at `/signup`. A verification link confirms ownership of the patient email before login or claiming matching guest appointments. Google authorization connects the administrator's calendar.
 
-Password reset uses a Supabase recovery link delivered by Resend:
+1. The administrator requests a reset at `/forgot-password`. Valid email addresses receive the same response. Only the bootstrapped administrator receives a link.
+2. PostgreSQL limits matching requests to one per 60 seconds and five per rolling 24 hours across instances.
+3. The emailed link expires in 15 minutes and can be exchanged once at `/auth/callback` for an HTTP-only cookie scoped to `/reset-password`. A new reset link invalidates preceding links and cookies.
+4. The form cookie is valid for 15 minutes. Saving the new password consumes the grant, updates the credential and revokes all administrator sessions in one transaction.
 
-1. The administrator enters the configured email at `/forgot-password`.
-2. The server returns the same generic response whether or not the address matches, and only the recorded administrator receives email.
-3. Matching requests are throttled in PostgreSQL to one email per 60 seconds and at most five per rolling 24 hours, across all server instances. Throttled requests keep the same generic response.
-4. The emailed link opens `/auth/callback`, which verifies the recovery token and creates a short-lived, single-use grant.
-5. `/reset-password` requires both the verified recovery session and that grant. An ordinary dashboard session cannot change the password.
-6. A successful change consumes the grant, expires the cookie, signs out globally and returns the administrator to `/login`.
-
-Reset email uses `RESEND_API_KEY` and `EMAIL_FROM`, not dashboard-managed email secrets, so recovery works before the first dashboard configuration. Verify the sender domain in Resend before deployment.
+Authentication mail uses the server environment's `RESEND_API_KEY` and `EMAIL_FROM`. Verify the sender domain in Resend before deployment.
 
 ## Useful commands
 
@@ -132,6 +121,7 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run test:auth
 npm run test:deployment
 npm start
 ```

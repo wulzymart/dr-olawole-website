@@ -4,7 +4,7 @@ import { enabledMethods, loadSettings } from "@/lib/booking/core";
 import { getServices } from "@/lib/data";
 import { getVisitorCurrency } from "@/lib/geo";
 import { getPatientProfile } from "@/lib/patient-auth";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth";
 import type { PatientProfile } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -23,10 +23,8 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
   // Signed-in patients get their saved biodata prefilled; guests book with a blank form.
   let initialProfile: PatientProfile | null = null;
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (user) initialProfile = await getPatientProfile(user.id);
+    const user = await getSessionUser();
+    if (user?.emailVerified) initialProfile = await getPatientProfile(user.id);
   } catch {
     // Never block booking on a profile read.
   }

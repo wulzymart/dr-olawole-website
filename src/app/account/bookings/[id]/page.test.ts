@@ -13,7 +13,7 @@ vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("Not found"); } }));
 vi.mock("@/lib/patient-auth", () => ({
   requirePatient: async () => ({
-    supabase: {}, user: { id: "patient", email: "patient@example.com", email_confirmed_at: "2026-12-03" },
+    user: { id: "patient", email: "patient@example.com", emailVerified: true },
   }),
   getPatientBooking,
   linkGuestBookingsToUser,

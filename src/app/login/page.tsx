@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in", robots: { index: false, follow: false } };
@@ -19,12 +19,8 @@ export default async function LoginPage({
   const notice =
     (error ? NOTICES[error] : undefined) ??
     (reset === "success" ? "Your password has been reset. Sign in with your new password." : undefined);
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (user) {
-    const { data: isAdmin } = await supabase.rpc("is_admin");
-    if (isAdmin) redirect("/dashboard");
-  }
+  const user = await getSessionUser();
+  if (user?.emailVerified && await isBootstrapAdmin(user.id)) redirect("/dashboard");
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">
       <div className="relative hidden bg-pine-900 p-14 text-cream lg:flex lg:flex-col lg:justify-between">

@@ -16,12 +16,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   const params = await searchParams;
   const next = safeNextPath(params.next, "/account");
   const claimed = params.next !== undefined;
-  const { supabase, user } = await requirePatient(next);
+  const { user } = await requirePatient(next);
   // A signed-in patient may have booked as a guest before registering.
-  if (user.email && user.email_confirmed_at) {
+  if (user.email && user.emailVerified) {
     await linkGuestBookingsToUser({ email: user.email, userId: user.id });
   }
-  const [bookings, profile] = await Promise.all([getPatientBookings(supabase, user.id), getPatientProfile(user.id)]);
+  const [bookings, profile] = await Promise.all([getPatientBookings(user.id), getPatientProfile(user.id)]);
   const { upcoming, past } = partitionBookings(bookings);
   const site = await getSite();
   const greeting = profile?.full_name || user.email;

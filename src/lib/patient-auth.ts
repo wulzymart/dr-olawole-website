@@ -1,157 +1,69 @@
 import "server-only";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
-import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { createClient } from "./supabase/server";
-import { createAdminClient } from "./supabase/admin";
-import { normaliseEmail } from "./auth-validation";
-import { createPatientProfile } from "./auth";
+import { z } from "zod";
+import { getSessionUser, isBootstrapAdmin } from "./auth";
+import { isValidEmail, normaliseEmail } from "./auth-validation";
+import { getDb } from "./db";
+import { bookings, patientProfiles, user } from "./db/schema";
 import type { Booking, PatientProfile } from "./types";
 
-/**
- * Patient accounts. Patients sign up with email + password (separate from
- * the admin login), manage appointments from /account, and claim guest
- * bookings only after their email is verified.
- */
-
 export function validatePatientSignup(
-  email: string,
-  password: string,
+  email: string, password: string,
 ): { ok: true; email: string; password: string } | { ok: false; message: string } {
-  const normalised = normaliseEmail(email);
-  if (!normalised || !normalised.includes("@")) return { ok: false, message: "Enter a valid email address." };
+  if (!isValidEmail(email)) return { ok: false, message: "Enter a valid email address." };
   if (Array.from(password).length < 8) return { ok: false, message: "Use at least 8 characters for your password." };
-  return { ok: true, email: normalised, password };
+  return { ok: true, email: normaliseEmail(email), password };
 }
 
-/**
- * Escapes LIKE metacharacters so `ilike` behaves as an exact
- * case-insensitive equality: `%`, `_` (SQL wildcards), `*` (the PostgREST
- * wildcard, translated to `%`), and the backslash itself. Without this, an
- * address like `john_doe@example.com` would also match `johnadoe@...`.
- */
-export function escapeIlikeLiteral(value: string): string {
-  return value.replace(/[\\%_*]/g, (c) => `\\${c}`);
+export function safeNextPath(next: string | null | undefined, fallback: string) {
+  if (!next?.startsWith("/") || next.startsWith("//") || next.includes("\\") || Array.from(next).some(c => c.charCodeAt(0) < 32)) return fallback;
+  return next;
 }
 
-/**
- * Keeps redirect targets inside the app. External, protocol-relative, and
- * empty destinations fall back so a crafted ?next= cannot bounce a
- * patient off-site.
- */
-export function safeNextPath(next: string | null | undefined, fallback: string): string {
-  if (next && next.startsWith("/") && !next.startsWith("//")) return next;
-  return fallback;
+export async function requirePatient(next = "/account") {
+  const user = await getSessionUser();
+  if (!user?.emailVerified) redirect(`/signup?next=${encodeURIComponent(safeNextPath(next, "/account"))}`);
+  if (await isBootstrapAdmin(user.id)) redirect("/dashboard");
+  return { user };
 }
 
-/**
- * Patient counterpart to `requireAdmin`. Returns the user's session client
- * (RLS applies) plus the user, or sends signed-out visitors to signup.
- */
-export async function requirePatient(next = "/account"): Promise<{ supabase: SupabaseClient; user: User }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect(`/signup?next=${encodeURIComponent(next)}`);
-  return { supabase, user };
-}
-
-/** Reads the single profile row for an account. Null until signup creates it. */
 export async function getPatientProfile(userId: string): Promise<PatientProfile | null> {
-  const { data } = await createAdminClient().from("patient_profiles").select("*").eq("user_id", userId).maybeSingle();
-  return (data as PatientProfile | null) ?? null;
+  const [row] = await getDb().select().from(patientProfiles).where(eq(patientProfiles.user_id, userId));
+  return row ?? null;
 }
 
-/**
- * Links guest bookings to an account by email match, verified-email-only.
- * Returns the number of bookings claimed. Unverified accounts, unknown
- * accounts, and failures all resolve to 0 — this runs best-effort inside
- * `afterConfirmed` and on account page load, which must never throw.
- *
- * Case handling: the stored `patient_email` may carry any casing, so the
- * match runs against `lower()` on the column side rather than relying on
- * the input being pre-lowercased.
- */
-export async function linkGuestBookingsToUser(args: { email: string; userId: string }): Promise<number> {
+async function claimVerifiedBookings(email: string, userId?: string) {
+  const normalised = normaliseEmail(email);
   try {
-    const db = createAdminClient();
-
-    const { data, error } = await db.auth.admin.getUserById(args.userId);
-    const email = normaliseEmail(args.email);
-    if (error || !data.user?.email_confirmed_at || !data.user.email || normaliseEmail(data.user.email) !== email) {
-      return 0;
-    }
-
-    const { data: updated } = await db
-      .from("bookings")
-      .update({ user_id: args.userId })
-      .ilike("patient_email", escapeIlikeLiteral(email))
-      .is("user_id", null)
-      .select("id");
-    return Array.isArray(updated) ? updated.length : 0;
+    // Verify the account and claim only unowned rows in the same SQL statement.
+    const result = await getDb().update(bookings).set({ user_id: sql`${user.id}` }).from(user)
+      .where(and(eq(user.emailVerified, true), eq(sql`lower(${user.email})`, normalised),
+        userId ? eq(user.id, userId) : undefined, isNull(bookings.user_id),
+        eq(sql`lower(${bookings.patient_email})`, normalised)))
+      .returning({ id: bookings.id });
+    return result.length;
   } catch {
     return 0;
   }
 }
 
-/**
- * Best-effort claim used by `afterConfirmed` and the account page. Resolves
- * the account through the admin user list by email (not via app tables),
- * then delegates to the verified-email-only link. Never throws, never
- * blocks confirmation emails or page rendering.
- */
-export async function tryClaimGuestBookingsForEmail(email: string): Promise<number> {
-  try {
-    const normalised = normaliseEmail(email);
-    if (!normalised) return 0;
-    // listUsers paginates (default 50): fetch a large page so claim works
-    // well past early growth. A targeted email lookup is a later
-    // optimisation if the practice ever nears this ceiling.
-    const { data, error } = await createAdminClient().auth.admin.listUsers({ page: 1, perPage: 1000 });
-    if (error) return 0;
-    const match = data.users.find((u) => u.email && normaliseEmail(u.email) === normalised);
-    if (!match || !match.email_confirmed_at) return 0;
-    return await linkGuestBookingsToUser({ email: normalised, userId: match.id });
-  } catch {
-    return 0;
-  }
+export function linkGuestBookingsToUser(args: { email: string; userId: string }) {
+  return claimVerifiedBookings(args.email, args.userId);
 }
 
-/**
- * Creates the one profile row for a fresh account (user_id PK enforces one
- * person per account). No-op when a profile already exists.
- */
-export async function ensurePatientProfile(user: Pick<User, "id" | "email">, fullName?: string): Promise<void> {
-  if (!user.email) return;
-  const existing = await getPatientProfile(user.id);
-  if (existing) return;
-  await createPatientProfile({
-    userId: user.id,
-    email: normaliseEmail(user.email),
-    fullName: fullName?.trim() ? fullName.trim() : null,
-  });
+export function tryClaimGuestBookingsForEmail(email: string) {
+  return claimVerifiedBookings(email);
 }
 
-/** Lists the account's bookings through the session client (RLS: own rows only). */
-export async function getPatientBookings(supabase: SupabaseClient, userId: string): Promise<Booking[]> {
-  const { data, error } = await supabase
-    .from("bookings")
-    .select("*")
-    .eq("user_id", userId)
-    .order("start_at", { ascending: true });
-  if (error || !Array.isArray(data)) return [];
-  return data as Booking[];
+export function getPatientBookings(userId: string): Promise<Booking[]> {
+  return getDb().select().from(bookings).where(eq(bookings.user_id, userId)).orderBy(asc(bookings.start_at));
 }
 
-/** Reads one appointment through the patient session and verifies its owner. */
-export async function getPatientBooking(supabase: SupabaseClient, userId: string, bookingId: string): Promise<Booking | null> {
-  const { data, error } = await supabase
-    .from("bookings")
-    .select("*")
-    .eq("id", bookingId)
-    .eq("user_id", userId)
-    .maybeSingle<Booking>();
-  return error ? null : data;
+export async function getPatientBooking(userId: string, bookingId: string): Promise<Booking | null> {
+  if (!z.uuid().safeParse(bookingId).success) return null;
+  const [row] = await getDb().select().from(bookings).where(and(eq(bookings.id, bookingId), eq(bookings.user_id, userId)));
+  return row ?? null;
 }
 
 const INACTIVE_STATUSES: Booking["status"][] = ["cancelled", "expired", "completed", "no_show"];

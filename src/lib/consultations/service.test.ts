@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   readConsultationWorkspace, readPriorConsultation, readPublishedSummary, writeConsultation,
@@ -11,7 +11,7 @@ const { open, seal } = vi.hoisted(() => ({
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("./crypto", () => ({ open, seal }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getSessionUser: vi.fn(), isBootstrapAdmin: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 
 const clinicianId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -22,14 +22,8 @@ const note = { type: "doc", content: [{ type: "paragraph", content: [{ type: "te
 const input = { bookingId, revision: 0, note, draft: "Patient summary" };
 
 function session(id: string | null, admin = false, verified = true) {
-  const rpc = vi.fn().mockResolvedValue({ data: admin, error: null });
-  vi.mocked(createClient).mockResolvedValue({
-    auth: { getUser: vi.fn().mockResolvedValue({
-      data: { user: id && { id, email_confirmed_at: verified ? "2026-12-03" : null } },
-    }) },
-    rpc,
-  } as never);
-  return rpc;
+  vi.mocked(getSessionUser).mockResolvedValue(id ? { id, emailVerified: verified } as never : null);
+  vi.mocked(isBootstrapAdmin).mockResolvedValue(admin);
 }
 
 function query(data: unknown, error: unknown = null) {

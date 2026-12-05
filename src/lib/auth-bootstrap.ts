@@ -1,139 +1,53 @@
 import "server-only";
-import type { User } from "@supabase/supabase-js";
+import { hashPassword } from "better-auth/crypto";
+import { and, eq, sql } from "drizzle-orm";
 import { isValidEmail, normaliseEmail, validateNewPassword } from "./auth-validation";
-import { createAdminClient } from "./supabase/admin";
+import { getDb } from "./db";
+import { account, admins, appConfig, user } from "./db/schema";
 
-type FailureReason =
-  | "missing-config"
-  | "invalid-config"
-  | "email-changed"
-  | "conflicting-admin"
-  | "database-error";
+const MARKER = "bootstrap_admin_user_id";
+type Database = ReturnType<typeof getDb>;
+type Connection = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
 
-type BootstrapResult =
-  | { ok: true; userId: string; email: string }
-  | { ok: false; reason: FailureReason };
-
-type Db = ReturnType<typeof createAdminClient>;
-
-const ADMIN_EMAIL_KEY = "admin_email";
-const BOOTSTRAP_USER_KEY = "bootstrap_admin_user_id";
-let cached: Extract<BootstrapResult, { ok: true }> | null = null;
-
-function failure(reason: FailureReason): BootstrapResult {
-  return { ok: false, reason };
+export async function getBootstrapAdmin(db: Connection = getDb()): Promise<{ userId: string; email: string } | null> {
+  const [admin] = await db.select({ userId: user.id, email: user.email })
+    .from(user).innerJoin(admins, eq(admins.user_id, user.id))
+    .innerJoin(appConfig, and(eq(appConfig.key, MARKER), eq(appConfig.value, sql`${user.id}::text`)))
+    .where(eq(user.emailVerified, true)).limit(1);
+  return admin ?? null;
 }
 
-function configuredEmail(): string | null {
-  const raw = process.env.USEREMAIL;
-  return raw?.trim() ? normaliseEmail(raw) : null;
-}
-
-async function readConfig(db: Db, key: string): Promise<string | null> {
-  const { data, error } = await db.from("app_config").select("value").eq("key", key).maybeSingle();
-  if (error) throw new Error("Could not read authentication configuration.");
-  return (data?.value as string | undefined) ?? null;
-}
-
-async function writeConfig(db: Db, key: string, value: string): Promise<void> {
-  const { error } = await db
-    .from("app_config")
-    .upsert({ key, value }, { onConflict: "key" })
-    .select("key")
-    .maybeSingle();
-  if (error) throw new Error("Could not write authentication configuration.");
-}
-
-async function ensureAdminRow(db: Db, userId: string): Promise<void> {
-  const { error } = await db
-    .from("admins")
-    .upsert({ user_id: userId }, { onConflict: "user_id" })
-    .select("user_id")
-    .maybeSingle();
-  if (error) throw new Error("Could not grant administrator access.");
-}
-
-async function listAdminIds(db: Db): Promise<string[]> {
-  const { data, error } = await db.from("admins").select("user_id");
-  if (error) throw new Error("Could not read administrator accounts.");
-  return ((data ?? []) as Array<{ user_id: string }>).map((row) => row.user_id);
-}
-
-async function findUserByEmail(db: Db, email: string): Promise<User | null> {
-  const { data, error } = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
-  if (error) throw new Error("Could not look up the administrator account.");
-  return (data.users ?? []).find((user) => normaliseEmail(user.email ?? "") === email) ?? null;
-}
-
-async function bootstrap(): Promise<BootstrapResult> {
-  const db = createAdminClient();
-  const marker = await readConfig(db, BOOTSTRAP_USER_KEY);
-  const envEmail = configuredEmail();
-
-  if (marker) {
-    const { data, error } = await db.auth.admin.getUserById(marker);
-    if (error || !data.user) return failure("database-error");
-    const user = data.user;
-    const email = normaliseEmail(user.email ?? "");
-    if (!email) return failure("database-error");
-    if (envEmail && !isValidEmail(envEmail)) return failure("invalid-config");
-    if (envEmail && envEmail !== email) return failure("email-changed");
-    await ensureAdminRow(db, user.id);
-    return { ok: true, userId: user.id, email };
-  }
-
-  const rawEmail = process.env.USEREMAIL;
-  const password = process.env.PASSWORD;
-  if (!rawEmail?.trim() || !password) return failure("missing-config");
-  const email = normaliseEmail(rawEmail);
-  if (!isValidEmail(email) || !validateNewPassword(password, password).ok) return failure("invalid-config");
-
-  const existingAdmins = await listAdminIds(db);
-  let user = await findUserByEmail(db, email);
-  if (existingAdmins.length > 0 && !(existingAdmins.length === 1 && existingAdmins[0] === user?.id)) {
-    return failure("conflicting-admin");
-  }
-
-  await writeConfig(db, ADMIN_EMAIL_KEY, email);
-
-  let createdNow = false;
-  if (!user) {
-    const { data, error } = await db.auth.admin.createUser({ email, password, email_confirm: true });
-    if (error) {
-      const raced = error.code === "email_exists" || /already been registered|already exists/i.test(error.message);
-      if (!raced) return failure("database-error");
-      user = await findUserByEmail(db, email);
-      if (!user) return failure("database-error");
-    } else {
-      user = data.user;
-      createdNow = true;
+/** Runs on the deployment lock connection. A failed setup rolls back every identity write. */
+export async function initializeAdmin(db: Database) {
+  await db.transaction(async (tx) => {
+    const configuredEmail = normaliseEmail(process.env.USEREMAIL ?? "");
+    const [marker] = await tx.select().from(appConfig).where(eq(appConfig.key, MARKER));
+    if (marker) {
+      const admin = await getBootstrapAdmin(tx);
+      if (!admin || (configuredEmail && normaliseEmail(admin.email) !== configuredEmail)) {
+        throw new Error("Administrator configuration does not match its bootstrapped identity.");
+      }
+      return;
     }
-  }
 
-  if (!user) return failure("database-error");
+    const password = process.env.PASSWORD ?? "";
+    if (!isValidEmail(configuredEmail) || !validateNewPassword(password, password).ok) {
+      throw new Error("A valid USEREMAIL and PASSWORD are required for first deployment.");
+    }
+    const [existingUser] = await tx.select({ id: user.id }).from(user)
+      .where(eq(sql`lower(${user.email})`, configuredEmail)).limit(1);
+    const [existingAdmin] = await tx.select({ id: admins.user_id }).from(admins).limit(1);
+    if (existingUser || existingAdmin) throw new Error("Administrator identity already exists without a bootstrap marker.");
 
-  if (!createdNow) {
-    const { error: updateError } = await db.auth.admin.updateUserById(user.id, { password, email_confirm: true });
-    if (updateError) return failure("database-error");
-  }
-
-  await ensureAdminRow(db, user.id);
-  await writeConfig(db, BOOTSTRAP_USER_KEY, user.id);
-  return { ok: true, userId: user.id, email };
-}
-
-/**
- * Creates or initializes the single dashboard administrator. Successful
- * initialization is cached per process; the database marker ensures later
- * deployments never reapply the bootstrap password.
- */
-export async function ensureDefaultAdmin(): Promise<BootstrapResult> {
-  if (cached) return cached;
-  try {
-    const result = await bootstrap();
-    if (result.ok) cached = result;
-    return result;
-  } catch {
-    return failure("database-error");
-  }
+    const [created] = await tx.insert(user).values({
+      name: "Administrator", email: configuredEmail, emailVerified: true,
+    }).returning({ id: user.id });
+    await tx.insert(account).values({
+      providerId: "credential", accountId: created.id, userId: created.id, password: await hashPassword(password),
+    });
+    await tx.insert(admins).values({ user_id: created.id });
+    await tx.insert(appConfig).values([
+      { key: "admin_email", value: configuredEmail }, { key: MARKER, value: created.id },
+    ]);
+  });
 }

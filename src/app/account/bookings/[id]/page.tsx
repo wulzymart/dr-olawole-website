@@ -11,11 +11,11 @@ export const dynamic = "force-dynamic";
 
 export default async function BookingDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase, user } = await requirePatient(`/account/bookings/${id}`);
-  let booking = await getPatientBooking(supabase, user.id, id);
-  if (!booking && user.email && user.email_confirmed_at) {
+  const { user } = await requirePatient(`/account/bookings/${id}`);
+  let booking = await getPatientBooking(user.id, id);
+  if (!booking && user.email && user.emailVerified) {
     await linkGuestBookingsToUser({ email: user.email, userId: user.id });
-    booking = await getPatientBooking(supabase, user.id, id);
+    booking = await getPatientBooking(user.id, id);
   }
   if (!booking) notFound();
   const [site, summary] = await Promise.all([getSite(), readPublishedSummary(booking.id)]);

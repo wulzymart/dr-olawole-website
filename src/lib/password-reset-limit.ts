@@ -1,20 +1,13 @@
 import "server-only";
-import { createAdminClient } from "./supabase/admin";
+import { sql } from "drizzle-orm";
+import { getDb } from "./db";
 
 export type PasswordResetRequestClaim = "allowed" | "throttled" | "error";
 
-/**
- * Atomically claim one password-reset request slot for the administrator.
- * The database enforces a short cooldown and a rolling daily cap across
- * server instances; failures are treated as unavailable, never allowed.
- */
 export async function claimPasswordResetRequest(userId: string): Promise<PasswordResetRequestClaim> {
   try {
-    const { data, error } = await createAdminClient().rpc("claim_password_reset_request", {
-      p_user_id: userId,
-    });
-    if (error) return "error";
-    return data === "allowed" ? "allowed" : "throttled";
+    const result = await getDb().execute<{ status: string }>(sql`SELECT claim_password_reset_request(${userId}::uuid) AS status`);
+    return result.rows[0]?.status === "allowed" ? "allowed" : "throttled";
   } catch {
     return "error";
   }
