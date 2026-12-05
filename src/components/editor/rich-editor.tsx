@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { captureSuggestionTarget, type EditorialAiContext } from "@/lib/editorial/ai-suggestion";
 import { AiSuggestionControl } from "./ai-suggestion-control";
-import { applyBodySuggestion, captureBodySelection, editorialSelectionPlugin, isBodySelectionCurrent } from "./ai-selection";
+import { applyBodySuggestion, bodySelectionVersion, captureBodySelection, editorialSelectionPlugin, isBodySelectionCurrent } from "./ai-selection";
 import { articleExtensions } from "./article-extensions";
 import { isArticleLinkUrl } from "@/lib/article-urls";
 import { toEmbedUrl } from "@/lib/embed";
@@ -31,6 +31,8 @@ export interface EditorValue {
   json: unknown;
 }
 
+type EditorialAi = EditorialAiContext & { getRevision: () => number; getSessionId: () => string };
+
 interface Props {
   initialHtml?: string;
   initialJson?: unknown;
@@ -39,7 +41,7 @@ interface Props {
   className?: string;
   minHeight?: string;
   folder?: string;
-  editorialAi?: EditorialAiContext & { getRevision: () => number };
+  editorialAi?: EditorialAi;
 }
 
 type Panel = null | "image" | "video" | "link";
@@ -155,35 +157,44 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
       <div className="px-5 py-6 sm:px-8">
         <EditorContent editor={editor} />
       </div>
-      {editorialAi && (
-        <div className="border-t border-border px-5 py-3 sm:px-8">
-          <AiSuggestionControl
-            label="Rewrite selected text"
-            invalidMessage="Select up to 1,400 characters of unformatted text in one paragraph or heading."
-            staleMessage="The text, selection or article context changed. Request a new rewrite."
-            getTarget={() => {
-              const selection = captureBodySelection(editor.state);
-              if (!selection) return null;
-              const { getRevision, ...context } = editorialAi;
-              return captureSuggestionTarget(
-                { ...context, field: "body", text: selection.text },
-                getRevision,
-                (text) => {
-                  const transaction = applyBodySuggestion(editor.state, selection, text);
-                  if (!transaction) return false;
-                  editor.view.dispatch(transaction);
-                  return true;
-                },
-                () => !editor.isDestroyed && isBodySelectionCurrent(editor.state, selection),
-              );
-            }}
-          />
-        </div>
-      )}
+      {editorialAi && <BodySuggestion editor={editor} context={editorialAi} />}
 
       <ImageDialog open={panel === "image"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} trigger={imageTrigger} />
       <VideoDialog open={panel === "video"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} />
       <LinkDialog open={panel === "link"} onClose={() => setPanel(null)} editor={editor} />
+    </div>
+  );
+}
+
+function BodySuggestion({ editor, context }: { editor: Editor; context: EditorialAi }) {
+  const selectionVersion = useEditorState({
+    editor,
+    selector: ({ editor }) => bodySelectionVersion(editor.state),
+  });
+  return (
+    <div className="border-t border-border px-5 py-3 sm:px-8">
+      <AiSuggestionControl
+        label="Rewrite selected text"
+        invalidMessage="Select up to 1,400 characters of unformatted text in one paragraph or heading."
+        staleMessage="The text, selection or article context changed. Request a new rewrite."
+        selectionVersion={selectionVersion}
+        getTarget={() => {
+          const selection = captureBodySelection(editor.state);
+          if (!selection) return null;
+          const { getRevision, getSessionId, ...article } = context;
+          return captureSuggestionTarget(
+            { ...article, editorSessionId: getSessionId(), field: "body", text: selection.text },
+            getRevision,
+            (text) => {
+              const transaction = applyBodySuggestion(editor.state, selection, text);
+              if (!transaction) return false;
+              editor.view.dispatch(transaction);
+              return true;
+            },
+            () => !editor.isDestroyed && isBodySelectionCurrent(editor.state, selection),
+          );
+        }}
+      />
     </div>
   );
 }

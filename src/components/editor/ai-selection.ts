@@ -21,9 +21,13 @@ type BodySelection = {
   text: string;
 };
 
+export function bodySelectionVersion(state: EditorState) {
+  return selectionVersion.getState(state);
+}
+
 export function captureBodySelection(state: EditorState): BodySelection | null {
   const { doc, selection } = state;
-  const version = selectionVersion.getState(state);
+  const version = bodySelectionVersion(state);
   if (!(selection instanceof TextSelection) || selection.empty || version === undefined) return null;
   const { from, to, $from, $to } = selection;
   if (!$from.sameParent($to) || !$from.parent.isTextblock || $from.parent.type.spec.code) return null;
@@ -38,11 +42,13 @@ export function captureBodySelection(state: EditorState): BodySelection | null {
 }
 
 export function isBodySelectionCurrent(state: EditorState, selection: BodySelection) {
-  return state.doc === selection.doc && selectionVersion.getState(state) === selection.version &&
+  return state.doc === selection.doc && bodySelectionVersion(state) === selection.version &&
     state.selection.from === selection.from && state.selection.to === selection.to;
 }
 
 export function applyBodySuggestion(state: EditorState, selection: BodySelection, suggestion: string) {
   if (!isBodySelectionCurrent(state, selection) || !suggestion.trim() || suggestion.length > editorialFieldLimits.body) return null;
-  return state.tr.replaceWith(selection.from, selection.to, state.schema.text(suggestion));
+  const from = selection.from + selection.text.length - selection.text.trimStart().length;
+  const to = selection.to - (selection.text.length - selection.text.trimEnd().length);
+  return state.tr.replaceWith(from, to, state.schema.text(suggestion.trim()));
 }

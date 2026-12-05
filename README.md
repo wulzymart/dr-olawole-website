@@ -96,6 +96,8 @@ Dashboard → Settings → Publishing shows the selected provider and whether it
 
 The default protocol is `chat`. Choose `responses` for an OpenCode model that uses that API. Use `EDITORIAL_AI_MODEL` to select another model offered by the configured provider and protocol. The app uses OpenCode’s current Console and Go endpoints and OpenRouter Chat Completions. [OpenCode Inference API](https://opencode.ai/docs/console/api/inference/) · [Console models](https://opencode.ai/docs/console/models/) · [OpenCode Go](https://opencode.ai/docs/console/go/) · [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
 
+OpenCode Go subscriptions are designed for coding agents. Live availability for this editorial app depends on OpenCode’s eligibility rules and remains unverified. Paid OpenCode Console (Zen) models and OpenRouter are alternatives for editorial deployments. [OpenCode Go usage](https://opencode.ai/docs/console/go/#where-can-i-use-it)
+
 The article editor offers suggestions for titles, summaries, search and social copy, and selected body text. A request sends the relevant article text and the selected keyword’s country and language, if available, to the configured provider. Body rewrites require unformatted text within one text block. Accepting a suggestion updates the editor. Saving or publishing persists it.
 
 ## Consultation records

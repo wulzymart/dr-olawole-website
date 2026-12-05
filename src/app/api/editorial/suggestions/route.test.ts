@@ -6,7 +6,7 @@ vi.mock("@/lib/auth", () => auth);
 vi.mock("server-only", () => ({}));
 
 const origin = "https://editor.example.test";
-const input = { field: "title", text: "Current article title", title: "Current article title", excerpt: "", targetKeyword: null };
+const input = { editorSessionId: "dc8f0db0-94fd-440d-9cd2-1a4884cc8f66", field: "title", text: "Current article title", title: "Current article title", excerpt: "", targetKeyword: null };
 const transport = vi.fn<typeof fetch>();
 
 function request(body: unknown = input, from: string | null = origin, contentType = "application/json") {
@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 
@@ -48,6 +49,8 @@ it("rejects other and omitted origins, non-JSON requests and unallowlisted paylo
   expect((await POST(request(input, null))).status).toBe(403);
   expect((await POST(request(input, origin, "text/plain"))).status).toBe(415);
   expect((await POST(request({ ...input, consultation: "private message" }))).status).toBe(400);
+  expect((await POST(request({ ...input, editorSessionId: "account@example.test" }))).status).toBe(400);
+  expect((await POST(request({ ...input, editorSessionId: undefined }))).status).toBe(400);
   expect(transport).not.toHaveBeenCalled();
 });
 
@@ -57,4 +60,21 @@ it("returns a plain-text suggestion with no caching for a genuine editor request
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.json()).toEqual({ suggestion: "A suggested headline" });
   expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it("does not return or log provider secrets and editorial content on failure", async () => {
+  const sensitive = "Unpublished article title";
+  const apiKey = "local-fixture-sensitive-key";
+  vi.stubEnv("OPENROUTER_API_KEY", apiKey);
+  const levels = ["debug", "error", "info", "log", "warn"] as const;
+  const logs = levels.map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+  transport.mockRejectedValueOnce(new Error(`Fixture upstream traceback: ${sensitive} ${apiKey}`));
+  const response = await POST(request({ ...input, text: sensitive, title: sensitive }));
+  expect(response.status).toBe(502);
+  const body = await response.text();
+  expect(body).not.toContain(sensitive);
+  expect(body).not.toContain(apiKey);
+  const consoleOutput = logs.flatMap((log) => log.mock.calls).map(String).join(" ");
+  expect(consoleOutput).not.toContain(sensitive);
+  expect(consoleOutput).not.toContain(apiKey);
 });

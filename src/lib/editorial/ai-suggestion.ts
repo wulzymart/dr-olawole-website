@@ -12,7 +12,7 @@ export const editorialFieldLimits = {
 
 export type EditorialField = keyof typeof editorialFieldLimits;
 export type EditorialAiContext = { title: string; excerpt: string; targetKeyword: TargetKeyword | null };
-export type EditorialAiInput = EditorialAiContext & { field: EditorialField; text: string };
+export type EditorialAiInput = EditorialAiContext & { editorSessionId: string; field: EditorialField; text: string };
 
 export type SuggestionTarget = {
   input: EditorialAiInput;

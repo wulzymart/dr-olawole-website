@@ -47,6 +47,7 @@ const keywordSchema = z.strictObject({
 });
 
 export const editorialAiRequestSchema = z.strictObject({
+  editorSessionId: z.uuidv4(),
   field: fieldNames,
   text: z.string().max(editorialFieldLimits.body).trim(),
   title: z.string().max(editorialFieldLimits.title).trim(),
@@ -67,7 +68,7 @@ function readConfig(env: Environment) {
   const apiKey = env[provider.apiKey]?.trim();
   if (!protocol.success || !route || !apiKey) return { provider: provider.label, config: null };
   const model = env.EDITORIAL_AI_MODEL?.trim() || route.model;
-  return { provider: provider.label, config: { url: route.url, apiKey, protocol: protocol.data, model } };
+  return { provider: provider.label, config: { name: name.data, url: route.url, apiKey, protocol: protocol.data, model } };
 }
 
 export function editorialAiStatus(env: Environment = process.env) {
@@ -132,12 +133,18 @@ export async function suggestEditorialText(input: EditorialAiInput, env: Environ
     ? { model: config.model, messages, max_tokens: 2048 }
     : { model: config.model, input: messages, max_output_tokens: 2048, store: false };
 
+  const headers = new Headers({ Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" });
+  if (config.name === "opencode-go") {
+    headers.set("User-Agent", "dr-olawole-website/0.1 (article editorial suggestions)");
+    headers.set("x-opencode-session", input.editorSessionId);
+  }
+
   const unavailable = "Could not get a suggestion from the editorial AI provider. Try again.";
   let response: Response;
   try {
     response = await fetch(config.url, {
       method: "POST",
-      headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+      headers,
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(30_000),

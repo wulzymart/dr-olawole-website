@@ -47,8 +47,13 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const body = useRef<EditorValue>({ html: post?.content_html ?? "", json: post?.content_json ?? null });
   const status = post?.status ?? "draft";
   const editorialRevision = useRef(0);
+  const editorialSessionId = useRef<string>(null);
   const getEditorialRevision = () => editorialRevision.current;
   const aiContext = { title, excerpt, targetKeyword };
+
+  function getEditorialSessionId() {
+    return editorialSessionId.current ??= crypto.randomUUID();
+  }
 
   function updateEditorialValue<T>(setValue: (value: T) => void, value: T) {
     editorialRevision.current++;
@@ -62,7 +67,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
         invalidMessage="Enter article text, a title or a summary first."
         staleMessage="The article fields or target keyword changed. Request a new suggestion."
         getTarget={() => text.trim() || title.trim() || excerpt.trim() ? captureSuggestionTarget(
-          { ...aiContext, field, text },
+          { ...aiContext, editorSessionId: getEditorialSessionId(), field, text },
           getEditorialRevision,
           (value) => updateEditorialValue(setValue, value),
         ) : null}
@@ -143,7 +148,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           onChange={(v) => (body.current = v)}
           placeholder="Write your article. Use the toolbar to add headings, images and videos."
           folder="articles"
-          editorialAi={{ ...aiContext, getRevision: getEditorialRevision }}
+          editorialAi={{ ...aiContext, getRevision: getEditorialRevision, getSessionId: getEditorialSessionId }}
         />
       </div>
 

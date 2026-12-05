@@ -4,6 +4,7 @@ import { editorialAiRequestSchema, editorialAiStatus, suggestEditorialText } fro
 vi.mock("server-only", () => ({}));
 
 const draft = {
+  editorSessionId: "dc8f0db0-94fd-440d-9cd2-1a4884cc8f66",
   field: "seoTitle",
   text: "",
   title: "Planning a routine checkup",
@@ -57,7 +58,10 @@ describe("editorial AI providers", () => {
     expect(target).toBe(url);
     expect(request?.method).toBe("POST");
     expect(request?.redirect).toBe("error");
-    expect(new Headers(request?.headers).get("authorization")).toBe(`Bearer ${key}`);
+    const headers = new Headers(request?.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${key}`);
+    expect(headers.get("x-opencode-session")).toBe(provider === "opencode-go" ? draft.editorSessionId : null);
+    expect(headers.get("user-agent")).toBe(provider === "opencode-go" ? "dr-olawole-website/0.1 (article editorial suggestions)" : null);
     const payload = JSON.parse(String(request?.body));
     expect(payload.model).toBe(model);
     const messages = protocol === "chat" ? payload.messages : payload.input;
@@ -69,6 +73,23 @@ describe("editorial AI providers", () => {
     });
     if (protocol === "chat") expect(payload.max_tokens).toBeGreaterThan(0);
     else expect(payload).toMatchObject({ store: false, max_output_tokens: expect.any(Number) });
+  });
+
+  it("reuses the Go session across article fields and limits it to the header", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(chatResponse));
+    vi.stubGlobal("fetch", transport);
+    const env = { ...credentials, EDITORIAL_AI_PROVIDER: "opencode-go" };
+    await suggestEditorialText(draft, env);
+    await suggestEditorialText({ ...draft, field: "title" }, env);
+    const otherSession = "1bb047e1-c9b8-4421-92f5-17b4800df9fc";
+    await suggestEditorialText({ ...draft, editorSessionId: otherSession }, env);
+    expect(transport.mock.calls.map(([, request]) => new Headers(request?.headers).get("x-opencode-session")))
+      .toEqual([draft.editorSessionId, draft.editorSessionId, otherSession]);
+    for (const [, request] of transport.mock.calls) {
+      expect(String(request?.body)).not.toContain("editorSessionId");
+      expect(String(request?.body)).not.toContain(draft.editorSessionId);
+      expect(String(request?.body)).not.toContain(otherSession);
+    }
   });
 
   it("takes a server model override and leaves selected rewrites scoped to their excerpt", async () => {
@@ -115,6 +136,8 @@ describe("editorial AI providers", () => {
     expect(editorialAiRequestSchema.safeParse({ ...draft, accountEmail: "account@example.test" }).success).toBe(false);
     expect(editorialAiRequestSchema.safeParse({ ...draft, title: "", excerpt: "" }).success).toBe(false);
     expect(editorialAiRequestSchema.safeParse({ ...draft, field: "body", text: "x".repeat(1401) }).success).toBe(false);
+    expect(editorialAiRequestSchema.safeParse({ ...draft, editorSessionId: "patient@example.test" }).success).toBe(false);
+    expect(editorialAiRequestSchema.safeParse({ ...draft, editorSessionId: undefined }).success).toBe(false);
     expect(editorialAiRequestSchema.safeParse(draft).success).toBe(true);
   });
 });

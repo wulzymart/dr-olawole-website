@@ -40,6 +40,17 @@ describe("selected article text suggestions", () => {
     expect(transaction.doc.child(1).eq(state.doc.child(1))).toBe(true);
   });
 
+  it("preserves selected whitespace before an adjacent marked word", () => {
+    const state = stateWithMedia();
+    const withTrailingSpace = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1, 10)));
+    const snapshot = captureBodySelection(withTrailingSpace)!;
+    expect(snapshot.text).toBe("Original ");
+    const transaction = applyBodySuggestion(withTrailingSpace, snapshot, "Replacement")!;
+    expect(transaction.doc.child(0).child(0).text).toBe("Replacement ");
+    expect(transaction.doc.child(0).child(1).eq(state.doc.child(0).child(1))).toBe(true);
+    expect(transaction.doc.textContent).toBe("Replacement link boldOther");
+  });
+
   it.each([[10, 14], [14, 19], [19, 20], [1, 23]])("refuses a complex selection at %s to %s", (from, to) => {
     const state = stateWithMedia();
     const moved = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
