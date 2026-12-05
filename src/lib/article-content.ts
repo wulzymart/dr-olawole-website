@@ -1,17 +1,15 @@
 import "server-only";
-import { getSchema, type JSONContent } from "@tiptap/core";
+import { getSchema } from "@tiptap/core";
+import { DOMSerializer, type Node } from "@tiptap/pm/model";
+import { parseHTML } from "linkedom";
 import { articleExtensions } from "@/components/editor/article-extensions";
-import { isLocalAssetUrl } from "./article-urls";
+import { isArticleLinkUrl, isLocalAssetUrl } from "./article-urls";
 import { isEmbedFrame, isEmbedVideo } from "./embed";
 
 const schema = getSchema(articleExtensions());
+const serializer = DOMSerializer.fromSchema(schema);
 
-function isSafeLink(value: unknown) {
-  return typeof value === "string" &&
-    (isLocalAssetUrl(value) || /^(?:https?:\/\/|mailto:|tel:|#)[^\s\x00-\x1f\x7f]+$/i.test(value));
-}
-
-export function readArticleDocument(value: unknown): JSONContent | null {
+export function readArticleDocument(value: unknown): Node | null {
   if (value == null) return null;
   if (JSON.stringify(value).length > 600_000) throw new Error("Article document too large");
 
@@ -32,9 +30,16 @@ export function readArticleDocument(value: unknown): JSONContent | null {
         (typeof src !== "string" || !(/^(https?:\/\/)/i.test(src) || isLocalAssetUrl(src)))) {
       throw new Error("Unsupported image source");
     }
-    if (node.marks.some(({ type, attrs }) => type.name === "link" && !isSafeLink(attrs.href))) {
+    if (node.marks.some(({ type, attrs }) => type.name === "link" && !isArticleLinkUrl(attrs.href))) {
       throw new Error("Unsupported link");
     }
   });
-  return document.toJSON();
+  return document;
+}
+
+export function renderArticleDocument(article: Node): string {
+  const { document } = parseHTML("<!doctype html><html></html>");
+  const container = document.createElement("div");
+  container.appendChild(serializer.serializeFragment(article.content, { document }));
+  return container.innerHTML;
 }

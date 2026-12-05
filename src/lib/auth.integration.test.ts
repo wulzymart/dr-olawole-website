@@ -303,8 +303,92 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     await initializeAdmin(getDb());
     requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
     expect(await savePost({ ...articleInput, content_json: { type: "unknown" } })).toMatchObject({ ok: false });
-    expect(await savePost({ ...articleInput, content_html: "<script>Removed text</script>", status: "published" }))
+    expect(await savePost({ ...articleInput, content_html: "<script>Removed text</script>", content_json: null, status: "published" }))
       .toMatchObject({ ok: false });
+  });
+
+  it("renders editor JSON in the preview and published article when the submitted HTML differs", async () => {
+    await initializeAdmin(getDb());
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const article = { ...articleInput, content_html: "<p>Conflicting client markup.</p>" };
+    const draft = await savePost(article);
+    if (!draft.ok || !draft.id) throw new Error("Draft save failed");
+    const preview = renderToStaticMarkup(await ArticlePreview({ params: Promise.resolve({ id: draft.id }) }));
+    expect(preview).toContain("<p>Article body.</p>");
+    expect(preview).not.toContain("Conflicting client markup.");
+
+    expect(await savePost({ ...article, id: draft.id, status: "published" })).toMatchObject({ ok: true });
+    const post = await getPost("a-chosen-address");
+    expect(post?.content_html).toBe("<p>Article body.</p>");
+    expect(post?.content_json).toMatchObject(articleInput.content_json);
+  });
+
+  it("retains sanitized HTML when editing an existing article without editor JSON", async () => {
+    const db = getDb();
+    await initializeAdmin(db);
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const [legacy] = await db.insert(posts).values({
+      slug: "legacy-article", title: "Old title", content_html: "<p>Preserved legacy article.</p>",
+    }).returning();
+    expect(await savePost({
+      ...articleInput, id: legacy.id, status: "published", content_json: null,
+      content_html: "<p>Preserved legacy article.</p><script>Dropped markup</script>",
+    })).toMatchObject({ ok: true });
+    expect(await getPost("legacy-article")).toMatchObject({
+      content_html: "<p>Preserved legacy article.</p>", content_json: null,
+    });
+  });
+
+  it("keeps relative and approved absolute article links in drafts and published pages", async () => {
+    const db = getDb();
+    await initializeAdmin(db);
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const links = [
+      "../about", "?category=Prevention", "#guide", "/articles", "next-page",
+      "https://example.test/guide", "http://example.test/guide", "mailto:editor@example.test", "tel:+2348000000000",
+    ];
+    const article = {
+      ...articleInput,
+      content_html: links.map((href) => `<p><a href="${href}">Read more</a></p>`).join(""),
+      content_json: {
+        type: "doc",
+        content: links.map((href) => ({
+          type: "paragraph",
+          content: [{ type: "text", text: "Read more", marks: [{ type: "link", attrs: { href } }] }],
+        })),
+      },
+    };
+    const draft = await savePost(article);
+    expect(draft).toMatchObject({ ok: true });
+    if (!draft.ok || !draft.id) throw new Error("Draft save failed");
+    const preview = renderToStaticMarkup(await ArticlePreview({ params: Promise.resolve({ id: draft.id }) }));
+
+    expect(await savePost({ ...article, id: draft.id, status: "published" })).toMatchObject({ ok: true });
+    const post = await getPost("a-chosen-address");
+    const html = renderToStaticMarkup(await ArticlePage({ params: Promise.resolve({ slug: "a-chosen-address" }) }));
+    for (const href of links) {
+      expect(JSON.stringify(post?.content_json)).toContain(`"href":"${href}"`);
+      expect(preview).toContain(`href="${href}"`);
+      expect(html).toContain(`href="${href}"`);
+    }
+  });
+
+  it("rejects disallowed anchor destinations in the editable article document", async () => {
+    await initializeAdmin(getDb());
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    for (const href of ["//elsewhere.example.test", "/\\elsewhere.example.test", "#bad\nlink", "javascript:void(0)", "https://"]) {
+      const input = {
+        ...articleInput,
+        content_json: {
+          type: "doc",
+          content: [{
+            type: "paragraph",
+            content: [{ type: "text", text: "Read more", marks: [{ type: "link", attrs: { href } }] }],
+          }],
+        },
+      };
+      expect(await savePost(input)).toMatchObject({ ok: false });
+    }
   });
 
   it("round-trips an editor document with a YouTube embed and formatted text", async () => {
@@ -323,7 +407,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     expect(await savePost({ ...articleInput, content_json, content_html, status: "published" })).toMatchObject({ ok: true });
     const stored = await getPost("a-chosen-address");
     expect(stored?.content_json).toEqual(content_json);
-    expect(stored?.content_html).toContain(`<iframe src="${src}">`);
+    expect(stored?.content_html).toMatch(/<iframe[^>]*src="https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ\?start=40"/);
     expect(stored?.content_html).toContain("<strong>Article body.</strong>");
   });
 

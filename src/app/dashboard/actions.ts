@@ -16,7 +16,7 @@ import { REMINDER_OFFSETS } from "@/lib/notify/reminders";
 import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
 import { sanitizeRich, toPlainText } from "@/lib/sanitize";
-import { readArticleDocument } from "@/lib/article-content";
+import { readArticleDocument, renderArticleDocument } from "@/lib/article-content";
 import { isArticleImageUrl } from "@/lib/article-urls";
 import { getEditorialMedia } from "@/lib/media/storage";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
@@ -444,7 +444,7 @@ const postSchema = z.object({
   cover_url: articleImageInput,
   cover_media_id: z.uuid().nullish(),
   cover_alt: z.string().trim().max(200).nullable(),
-  content_html: z.string().max(400_000),
+  content_html: z.string().max(400_000).default(""),
   content_json: z.unknown(),
   category: z.string().trim().max(60).nullable(),
   tags: z.array(z.string().trim().min(1).max(40)).max(12),
@@ -461,16 +461,19 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
   const p = postSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
-  const html = sanitizeRich(d.content_html);
+  let document: ReturnType<typeof readArticleDocument>;
+  let html: string;
+  try {
+    document = readArticleDocument(d.content_json);
+    html = sanitizeRich(document ? renderArticleDocument(document) : d.content_html);
+  } catch {
+    return fail("Check the article body for an unsupported image, link or video.");
+  }
+  if (html.length > 400_000) return fail("The article body is too long.");
+
   const hasMedia = /<(?:img|iframe|video|source)\b[^>]*\bsrc="[^"]+"/.test(html);
   if (d.status === "published" && !hasMedia && !toPlainText(html).replace(/&nbsp;/gi, "").trim()) {
     return fail("Write something before publishing.");
-  }
-  let document;
-  try {
-    document = readArticleDocument(d.content_json);
-  } catch {
-    return fail("Check the article body for an unsupported image, link or video.");
   }
 
   const mediaId = (url: string | null | undefined) => {
@@ -501,7 +504,7 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
     cover_media_id: coverItem?.id ?? null,
     cover_alt: d.cover_alt || null,
     content_html: html,
-    content_json: document,
+    content_json: document?.toJSON() ?? null,
     category: d.category || null,
     tags: d.tags,
     seo_title: d.seo_title || null,

@@ -34,6 +34,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "drizzle-orm": "0.45.4",
+    "linkedom": "0.18.15",
     "lucide-react": "^1.59.0",
     "luxon": "^3.7.2",
     "mediabunny": "1.66.5",

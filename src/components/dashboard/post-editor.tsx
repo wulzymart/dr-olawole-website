@@ -52,7 +52,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
         cover_url: cover || null,
         cover_alt: coverAlt || null,
         cover_media_id: coverMediaId,
-        content_html: body.current.html,
+        content_html: body.current.json == null ? body.current.html : undefined,
         content_json: body.current.json,
         category: category || null,
         tags: tags.split(",").map((t) => t.trim()).filter(Boolean),

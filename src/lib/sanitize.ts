@@ -1,5 +1,6 @@
 import sanitizeHtml from "sanitize-html";
 
+import { isArticleLinkUrl } from "./article-urls";
 import { isEmbedFrame, isEmbedVideo } from "./embed";
 
 /**
@@ -29,10 +30,13 @@ export function sanitizeRich(html: string): string {
     allowedSchemes: ["https", "http", "mailto", "tel"],
     allowedSchemesByTag: { img: ["https", "http"], iframe: ["https"], video: ["https"], source: ["https"] },
     transformTags: {
-      a: (tag, attribs) => ({
-        tagName: "a",
-        attribs: { ...attribs, rel: "noopener noreferrer nofollow", target: /^https?:/.test(attribs.href ?? "") ? "_blank" : "_self" },
-      }),
+      a: (tagName, { href, title }) => {
+        const attribs: sanitizeHtml.Attributes = title ? { title } : {};
+        if (isArticleLinkUrl(href)) {
+          Object.assign(attribs, { href, rel: "noopener noreferrer nofollow", target: /^https?:/i.test(href) ? "_blank" : "_self" });
+        }
+        return { tagName, attribs };
+      },
       img: (tag, attribs) => ({ tagName: "img", attribs: { ...attribs, loading: "lazy" } }),
       div: (tagName, attribs) => {
         const src = attribs["data-src"] ?? "";

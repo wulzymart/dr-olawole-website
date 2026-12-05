@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { articleExtensions } from "./article-extensions";
+import { isArticleLinkUrl } from "@/lib/article-urls";
 import { toEmbedUrl } from "@/lib/embed";
 import { IMAGE_TYPES, VIDEO_TYPES, type MediaItem } from "@/lib/media/types";
 import { uploadEditorialMedia } from "@/lib/upload";
@@ -365,8 +366,12 @@ function LinkDialog({ open, onClose, editor }: { open: boolean; onClose: () => v
           onSubmit={(e) => {
             e.preventDefault();
             const href = String(new FormData(e.currentTarget).get("href") ?? "").trim();
+            const destination = /^[/?#.]|^[a-z][a-z0-9+.-]*:/i.test(href) ? href : `https://${href}`;
             if (!href) editor.chain().focus().extendMarkRange("link").unsetLink().run();
-            else editor.chain().focus().extendMarkRange("link").setLink({ href: /^(https?:|mailto:|tel:)/i.test(href) ? href : `https://${href}` }).run();
+            else {
+              if (!isArticleLinkUrl(destination)) return void toast.error("Enter a valid link address.");
+              editor.chain().focus().extendMarkRange("link").setLink({ href: destination }).run();
+            }
             onClose();
           }}
         >
