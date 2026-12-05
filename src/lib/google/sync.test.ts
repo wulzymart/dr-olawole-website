@@ -2,13 +2,15 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { Booking } from "@/lib/types";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/secrets", () => ({
   getSecret: vi.fn(),
   setSecret: vi.fn(),
 }));
 
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getTableName, type Table } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { stubRows, stubUpdate } from "@/lib/db/test-query";
 import { getSecret } from "@/lib/secrets";
 
 function booking(overrides: Partial<Booking> = {}): Booking {
@@ -55,50 +57,20 @@ function booking(overrides: Partial<Booking> = {}): Booking {
   };
 }
 
-type Chain = Record<string, ReturnType<typeof vi.fn>> & {
-  maybeSingle: ReturnType<typeof vi.fn>;
-  single: ReturnType<typeof vi.fn>;
-  then: (resolve: (value: unknown) => unknown) => Promise<unknown>;
-};
-
-function shape(args: { maybe?: unknown; single?: unknown; list?: unknown; error?: unknown }): Chain {
-  const q = {} as Record<string, ReturnType<typeof vi.fn>>;
-  for (const method of ["select", "insert", "update", "delete", "eq", "neq", "in", "lt", "gt", "gte", "lte", "limit"]) {
-    q[method] = vi.fn().mockReturnValue(q);
-  }
-  q.maybeSingle = vi.fn().mockResolvedValue({ data: args.maybe ?? null, error: args.error ?? null });
-  q.single = vi.fn().mockResolvedValue({ data: args.single ?? null, error: args.error ?? null });
-  const chain = q as Chain;
-  (chain as unknown as Record<string, unknown>).then = (resolve: (value: unknown) => unknown) =>
-    Promise.resolve({ data: args.list ?? [], error: args.error ?? null }).then(resolve);
-  return chain;
-}
-
-const SITE = { id: 1, timezone: "Africa/Lagos" };
 const PRIV = {
   id: 1,
   google_calendar: { connected_email: "doc@example.com", calendar_id: "primary" },
 };
 
-function mockDb(opts: {
-  booking?: Booking | null;
-  updated?: unknown;
-  pendingList?: Booking[];
-  settingsMissing?: boolean;
-}) {
-  const bookingsQ = shape({ maybe: opts.booking ?? null, single: opts.updated ?? opts.booking ?? null, list: opts.pendingList ?? [] });
-  const siteQ = shape({ maybe: opts.settingsMissing ? null : SITE });
-  const privQ = shape({ maybe: opts.settingsMissing ? null : PRIV });
-  const statesQ = shape({});
-  const from = vi.fn((table: string) => {
-    if (table === "bookings") return bookingsQ;
-    if (table === "site_settings") return siteQ;
-    if (table === "private_settings") return privQ;
-    if (table === "google_oauth_states") return statesQ;
-    return shape({});
-  });
-  vi.mocked(createAdminClient).mockReturnValue({ from } as never);
-  return { from, bookingsQ };
+function mockDb(opts: { pendingList?: Booking[] } = {}) {
+  const update = stubUpdate(() => []);
+  vi.mocked(getDb).mockReturnValue({
+    select: () => ({ from: (table: Table) => stubRows((_where, limit) => (
+      getTableName(table) === "bookings" ? opts.pendingList?.slice(0, limit) ?? [] : [PRIV]
+    )) }),
+    update: () => ({ set: update }),
+  } as never);
+  return { update };
 }
 
 let fetchCalls: { url: string; init?: RequestInit }[] = [];
@@ -140,7 +112,7 @@ function setNextFetch(res: { ok: boolean; status: number; body: unknown }) {
 describe("google calendar sync", () => {
   it("createConsultEvent sends sendUpdates:none with attendee + conferenceDataVersion:1 and returns meetUrl", async () => {
     const { createConsultEvent } = await import("./calendar");
-    mockDb({ booking: booking() });
+    mockDb();
     setNextFetch({
       ok: true,
       status: 200,
@@ -160,7 +132,7 @@ describe("google calendar sync", () => {
 
   it("non-meet events carry call details and no conferenceData", async () => {
     const { createConsultEvent } = await import("./calendar");
-    mockDb({ booking: booking({ meeting_mode: "phone" }) });
+    mockDb();
     setNextFetch({
       ok: true,
       status: 200,
@@ -179,16 +151,15 @@ describe("google calendar sync", () => {
 
   it("updateConsultEvent on 404 resolves (idempotent) and marks synced", async () => {
     const { updateConsultEvent } = await import("./calendar");
-    mockDb({ booking: booking({ google_event_id: "evt-gone" }) });
+    const { update } = mockDb();
     setNextFetch({ ok: false, status: 404, body: { error: { message: "Not Found" } } });
     await expect(updateConsultEvent(booking({ google_event_id: "evt-gone" }))).resolves.toBeUndefined();
-    const patch = vi.mocked(createAdminClient)().from("bookings");
-    expect(patch.update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "synced" }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "synced" }));
   });
 
   it("deleteConsultEvent on 410 resolves (idempotent)", async () => {
     const { deleteConsultEvent } = await import("./calendar");
-    mockDb({ booking: booking({ google_event_id: "evt-gone" }) });
+    mockDb();
     setNextFetch({ ok: false, status: 410, body: { error: { message: "Gone" } } });
     await expect(deleteConsultEvent(booking({ google_event_id: "evt-gone" }))).resolves.toBeUndefined();
   });
@@ -196,7 +167,7 @@ describe("google calendar sync", () => {
   it("processCalendarRetries retries pending rows and flips calendar_status to synced on success", async () => {
     const { processCalendarRetries } = await import("./calendar");
     const pending = booking({ id: "b-pending", calendar_status: "pending", google_event_id: null });
-    const { bookingsQ } = mockDb({ booking: pending, pendingList: [pending], updated: { ...pending, calendar_status: "synced" } });
+    const { update } = mockDb({ pendingList: [pending] });
     setNextFetch({
       ok: true,
       status: 200,
@@ -204,13 +175,13 @@ describe("google calendar sync", () => {
     });
     const n = await processCalendarRetries();
     expect(n).toBe(1);
-    expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "synced" }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "synced" }));
   });
 
   it("processCalendarRetries caps at 25 rows", async () => {
     const { processCalendarRetries } = await import("./calendar");
     const rows = Array.from({ length: 30 }, (_, i) => booking({ id: `b-${i}`, calendar_status: "pending" }));
-    mockDb({ booking: rows[0], pendingList: rows, updated: rows[0] });
+    mockDb({ pendingList: rows });
     setNextFetch({
       ok: true,
       status: 200,
@@ -222,9 +193,9 @@ describe("google calendar sync", () => {
 
   it("queueCalendarRetry sets calendar_status pending", async () => {
     const { queueCalendarRetry } = await import("./calendar");
-    const { bookingsQ } = mockDb({ booking: booking() });
+    const { update } = mockDb();
     await queueCalendarRetry("b1", "token expired");
-    expect(bookingsQ.update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "pending" }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "pending" }));
   });
 
   it("getGoogleStatus reports connection from private_settings", async () => {
@@ -244,7 +215,7 @@ describe("google calendar sync", () => {
 
   it("tokens are never logged: no secret material in console output", async () => {
     const { createConsultEvent } = await import("./calendar");
-    mockDb({ booking: booking() });
+    mockDb();
     setNextFetch({
       ok: true,
       status: 200,

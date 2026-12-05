@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { settlePayment } from "@/lib/booking/core";
+import { getBookingByToken, settlePayment } from "@/lib/booking/core";
 import { paystackVerify } from "@/lib/payments/paystack";
 import { flutterwaveVerifyByReference } from "@/lib/payments/flutterwave";
 import { siteUrl } from "@/lib/utils";
@@ -14,19 +14,20 @@ export async function GET(request: NextRequest) {
   const token = q.get("t") ?? "";
   // Paystack sends `reference`/`trxref`; Flutterwave sends `tx_ref`.
   const reference = q.get("reference") || q.get("trxref") || q.get("tx_ref") || "";
-  const back = (ref: string, extra = "") => NextResponse.redirect(`${siteUrl()}/booking/${ref}?t=${token}${extra}`);
   if (!reference || !token) return NextResponse.redirect(`${siteUrl()}/book`);
+  const booking = await getBookingByToken(reference, token);
+  if (!booking) return NextResponse.redirect(`${siteUrl()}/book`);
 
   try {
-    if (provider === "paystack") {
+    if (provider === "paystack" && booking.payment_method === provider) {
       const v = await paystackVerify(reference);
-      if (v?.paid) await settlePayment({ reference, provider: "paystack", paidAmountMinor: v.amountMinor, paidCurrency: v.currency });
-    } else if (provider === "flutterwave") {
+      if (v?.paid) await settlePayment({ reference, provider: "paystack", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
+    } else if (provider === "flutterwave" && booking.payment_method === provider) {
       const v = await flutterwaveVerifyByReference(reference);
-      if (v?.paid) await settlePayment({ reference, provider: "flutterwave", paidAmountMinor: v.amountMinor, paidCurrency: v.currency });
+      if (v?.paid) await settlePayment({ reference, provider: "flutterwave", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
     }
-  } catch (e) {
-    console.error("callback verify failed", e);
+  } catch {
+    console.error("Payment callback verification failed.");
   }
-  return back(reference);
+  return NextResponse.redirect(`${siteUrl()}/booking/${encodeURIComponent(reference)}?t=${encodeURIComponent(token)}`);
 }

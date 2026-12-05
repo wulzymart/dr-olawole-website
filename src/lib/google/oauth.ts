@@ -1,6 +1,8 @@
 import "server-only";
-import { createAdminClient } from "../supabase/admin";
-import { randomToken, safeEqual } from "../crypto";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { getDb } from "../db";
+import { googleOauthStates } from "../db/schema";
+import { randomToken } from "../crypto";
 import { getSecret } from "../secrets";
 
 /**
@@ -25,15 +27,18 @@ function redirectUri() {
 
 /** Creates a fresh 10-minute state and prunes any states that expired. */
 export async function newOAuthState(adminUserId: string): Promise<string> {
-  const db = createAdminClient();
-  await db.from("google_oauth_states").delete().lt("expires_at", new Date().toISOString());
+  const db = getDb();
   const state = randomToken(24);
-  const { error } = await db.from("google_oauth_states").insert({
-    state,
-    admin_user_id: adminUserId,
-    expires_at: new Date(Date.now() + STATE_TTL_MS).toISOString(),
-  });
-  if (error) throw new Error("Could not start the Google sign-in. Please try again.");
+  try {
+    await db.delete(googleOauthStates).where(lte(googleOauthStates.expires_at, sql`now()`));
+    await db.insert(googleOauthStates).values({
+      state,
+      admin_user_id: adminUserId,
+      expires_at: new Date(Date.now() + STATE_TTL_MS).toISOString(),
+    });
+  } catch {
+    throw new Error("Could not start the Google sign-in. Please try again.");
+  }
   return state;
 }
 
@@ -54,12 +59,11 @@ export async function authorizeUrl(state: string): Promise<string> {
 
 /** Consumes the state (delete-on-read), so a stolen code cannot replay. */
 export async function consumeOAuthState(state: string, adminUserId: string): Promise<boolean> {
-  const db = createAdminClient();
-  const { data } = await db.from("google_oauth_states").select("state, admin_user_id, expires_at").eq("state", state).maybeSingle();
-  if (!data) return false;
-  await db.from("google_oauth_states").delete().eq("state", state);
-  if (!safeEqual(String(data.admin_user_id), adminUserId)) return false;
-  return new Date(String(data.expires_at)).getTime() > Date.now();
+  const [consumed] = await getDb().delete(googleOauthStates)
+    .where(and(eq(googleOauthStates.state, state), eq(googleOauthStates.admin_user_id, adminUserId),
+      gt(googleOauthStates.expires_at, sql`now()`)))
+    .returning({ state: googleOauthStates.state });
+  return Boolean(consumed);
 }
 
 type TokenSet = { access_token: string; refresh_token?: string; expires_in?: number; id_token?: string };

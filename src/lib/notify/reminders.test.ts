@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DateTime } from "luxon";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getTableName, type Table } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { stubRows, stubUpdate } from "@/lib/db/test-query";
 import { notifyPatient } from "@/lib/notify/send";
 import { processCalendarRetries } from "@/lib/google/calendar";
 import { GET } from "@/app/api/cron/maintenance/route";
@@ -8,7 +10,7 @@ import { REMINDER_OFFSETS, dueReminder, markRemindersSent } from "./reminders";
 import type { Booking, PrivateSettings, SiteSettings } from "@/lib/types";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/notify/send", () => ({ notifyPatient: vi.fn() }));
 vi.mock("@/lib/google/calendar", () => ({ processCalendarRetries: vi.fn() }));
 
@@ -64,30 +66,17 @@ function booking(overrides: Partial<Booking> = {}): Booking {
   };
 }
 
-function chain(result: { data: unknown; error?: unknown }) {
-  const q: Record<string, ReturnType<typeof vi.fn>> = {};
-  for (const m of ["select", "insert", "update", "delete", "eq", "neq", "in", "lt", "gt", "gte", "lte", "limit"]) {
-    q[m] = vi.fn().mockReturnValue(q);
-  }
-  (q as Record<string, unknown>).then = (resolve: (v: unknown) => unknown) =>
-    Promise.resolve(result).then(resolve);
-  return q;
-}
-
 function mockCronDb(bookings: Booking[]) {
-  const siteQ = chain({ data: null }) as Record<string, ReturnType<typeof vi.fn>>;
-  siteQ.maybeSingle = vi.fn().mockResolvedValue({ data: SITE, error: null });
-  const privQ = chain({ data: null }) as Record<string, ReturnType<typeof vi.fn>>;
-  privQ.maybeSingle = vi.fn().mockResolvedValue({ data: PRIV, error: null });
-  const bookingsQ = chain({ data: bookings, error: null });
-  const from = vi.fn((table: string) => {
-    if (table === "bookings") return bookingsQ;
-    if (table === "site_settings") return siteQ;
-    return privQ;
-  });
-  const rpc = vi.fn().mockResolvedValue({ data: 2, error: null });
-  vi.mocked(createAdminClient).mockReturnValue({ from, rpc } as unknown as ReturnType<typeof createAdminClient>);
-  return { from, rpc, bookingsQ };
+  const update = stubUpdate(() => [{ id: "b1" }]);
+  vi.mocked(getDb).mockReturnValue({
+    select: () => ({ from: (table: Table) => stubRows(() => {
+      if (getTableName(table) === "bookings") return bookings;
+      return getTableName(table) === "site_settings" ? [SITE] : [PRIV];
+    }) }),
+    execute: vi.fn().mockResolvedValue({ rows: [{ expired: 2 }] }),
+    update: () => ({ set: update }),
+  } as never);
+  return { update };
 }
 
 function authed(url = "http://localhost/api/cron/maintenance") {
@@ -152,14 +141,14 @@ describe("cron maintenance route", () => {
   });
 
   it("sends each due reminder once and retries the calendar queue", async () => {
-    const { bookingsQ } = mockCronDb([booking()]);
+    const { update } = mockCronDb([booking()]);
     const res = await GET(authed());
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ expired: 2, remindersSent: 1 });
     expect(vi.mocked(notifyPatient)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(processCalendarRetries)).toHaveBeenCalledTimes(1);
     // Fixed 24h offset wins over the legacy custom DB value: the mark lands on "24".
-    const marks = vi.mocked(bookingsQ.update).mock.calls[0][0] as { reminders_sent: Record<string, string> };
+    const marks = update.mock.calls[0][0] as { reminders_sent: Record<string, string> };
     expect(Object.keys(marks.reminders_sent)).toContain("24");
     expect(Object.keys(marks.reminders_sent)).not.toContain("48");
     const msg = vi.mocked(notifyPatient).mock.calls[0][2] as { subject: string };
@@ -179,12 +168,12 @@ describe("cron maintenance route", () => {
       start_at: DateTime.now().plus({ minutes: 30 }).toISO()!,
       end_at: DateTime.now().plus({ minutes: 60 }).toISO()!,
     });
-    const { bookingsQ } = mockCronDb([soon]);
+    const { update } = mockCronDb([soon]);
     const res = await GET(authed());
     expect(await res.json()).toMatchObject({ remindersSent: 1 });
     const msg = vi.mocked(notifyPatient).mock.calls[0][2] as { subject: string };
     expect(msg.subject).toContain("1 hour");
-    const marks = vi.mocked(bookingsQ.update).mock.calls[0][0] as { reminders_sent: Record<string, string> };
+    const marks = update.mock.calls[0][0] as { reminders_sent: Record<string, string> };
     expect(Object.keys(marks.reminders_sent)).toContain("24");
     expect(Object.keys(marks.reminders_sent)).toContain("1");
   });

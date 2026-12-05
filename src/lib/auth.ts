@@ -3,7 +3,6 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getAuth } from "./better-auth";
 import { getBootstrapAdmin } from "./auth-bootstrap";
-import { createAdminClient } from "./supabase/admin";
 
 export async function getSessionUser() {
   const session = await getAuth().api.getSession({ headers: await headers() });
@@ -18,7 +17,7 @@ export async function requireAdmin() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   if (!user.emailVerified || !await isBootstrapAdmin(user.id)) redirect("/login?error=not-admin");
-  return { user, get supabase() { return createAdminClient(); } };
+  return { user };
 }
 
 export async function endSession() {

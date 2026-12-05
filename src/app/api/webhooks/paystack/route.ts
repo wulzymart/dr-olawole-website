@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getDb } from "@/lib/db";
+import { paymentEvents } from "@/lib/db/schema";
 import { getSecret } from "@/lib/secrets";
 import { hmacSha512Hex, safeEqual } from "@/lib/crypto";
 import { settlePayment } from "@/lib/booking/core";
@@ -15,7 +16,7 @@ export async function POST(request: Request) {
 
   const event = JSON.parse(raw) as { event: string; data?: { reference?: string } };
   const reference = event.data?.reference ?? null;
-  await createAdminClient().from("payment_events").insert({ provider: "paystack", event_type: event.event, reference, payload: event });
+  await getDb().insert(paymentEvents).values({ provider: "paystack", event_type: event.event, reference, payload: event });
 
   if (event.event === "charge.success" && reference) {
     // Confirm with Paystack directly rather than trusting the payload alone.

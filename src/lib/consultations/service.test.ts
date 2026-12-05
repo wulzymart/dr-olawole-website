@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getDb } from "@/lib/db";
+import { consultationRecords } from "@/lib/db/schema";
+import { querySql, stubRows } from "@/lib/db/test-query";
 import {
   readConsultationWorkspace, readPriorConsultation, readPublishedSummary, writeConsultation,
 } from "./service";
@@ -12,7 +14,7 @@ const { open, seal } = vi.hoisted(() => ({
 vi.mock("server-only", () => ({}));
 vi.mock("./crypto", () => ({ open, seal }));
 vi.mock("@/lib/auth", () => ({ getSessionUser: vi.fn(), isBootstrapAdmin: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 
 const clinicianId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const patientId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -26,24 +28,17 @@ function session(id: string | null, admin = false, verified = true) {
   vi.mocked(isBootstrapAdmin).mockResolvedValue(admin);
 }
 
-function query(data: unknown, error: unknown = null) {
-  const result = { data, error };
-  const builder = {
-    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
-    lt: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(),
-    or: vi.fn().mockReturnThis(),
-    maybeSingle: vi.fn().mockResolvedValue(result),
-    then: (resolve: (value: typeof result) => unknown) => Promise.resolve(result).then(resolve),
-  };
-  return builder;
+function query(...rows: unknown[]) {
+  return stubRows(() => rows);
 }
 
 function database(...queries: ReturnType<typeof query>[]) {
-  const rpc = vi.fn();
+  const execute = vi.fn();
   const from = vi.fn();
   for (const builder of queries) from.mockReturnValueOnce(builder);
-  vi.mocked(createAdminClient).mockReturnValue({ from, rpc } as never);
-  return { from, rpc };
+  const select = vi.fn<(columns?: object) => { from: typeof from }>().mockReturnValue({ from });
+  vi.mocked(getDb).mockReturnValue({ select, execute } as never);
+  return { execute, from, select };
 }
 
 beforeEach(() => {
@@ -60,13 +55,13 @@ describe("clinician consultations", () => {
       expect(await readConsultationWorkspace(bookingId)).toEqual({ status: "forbidden" });
       expect(await readPriorConsultation(bookingId, previousId)).toEqual({ status: "forbidden" });
       expect(await writeConsultation(input, true)).toEqual({ status: "forbidden" });
-      expect(createAdminClient).not.toHaveBeenCalled();
+      expect(getDb).not.toHaveBeenCalled();
     },
   );
 
   it("has no cross-booking history for an unlinked guest", async () => {
     session(clinicianId, true);
-    const { from } = database(query({ user_id: null, start_at: "2026-12-03" }), query(null));
+    const { from } = database(query({ user_id: null, start_at: "2026-12-03" }), query());
     expect(await readConsultationWorkspace(bookingId)).toEqual({
       status: "ok", note: null, draft: "", revision: 0, publishedAt: null, history: [],
     });
@@ -75,26 +70,25 @@ describe("clinician consultations", () => {
 
   it("lists only prior recorded appointments for the linked account without opening their contents", async () => {
     session(clinicianId, true);
-    const prior = query([{ id: previousId, start_at: "2026-12-01", service_name: "Initial visit" }]);
-    database(query({ user_id: patientId, start_at: "2026-12-03" }), query(null), prior);
+    const prior = query({ bookingId: previousId, startAt: "2026-12-01", serviceName: "Initial visit" });
+    const { select } = database(query({ user_id: patientId, start_at: "2026-12-03" }), query(), prior);
     expect(await readConsultationWorkspace(bookingId)).toMatchObject({
       status: "ok", history: [{ bookingId: previousId, startAt: "2026-12-01", serviceName: "Initial visit" }],
     });
-    expect(prior.eq).toHaveBeenCalledWith("user_id", patientId);
-    expect(prior.lt).toHaveBeenCalledWith("start_at", "2026-12-03");
-    expect(prior.select).toHaveBeenCalledWith("id, start_at, service_name, consultation_records!inner()");
+    expect(querySql(prior.where.mock.calls[0][0]).params).toEqual([patientId, "2026-12-03"]);
+    expect(Object.keys(select.mock.calls.at(-1)?.[0] as unknown as object)).toEqual(["bookingId", "startAt", "serviceName"]);
     expect(open).not.toHaveBeenCalled();
   });
 
   it("checks the relationship before querying or decrypting a requested prior note", async () => {
     session(clinicianId, true);
-    const prior = query(null);
-    const { from } = database(query({ user_id: patientId, start_at: "2026-12-03" }), prior);
+    const prior = query();
+    database(prior);
     expect(await readPriorConsultation(bookingId, previousId)).toEqual({ status: "forbidden" });
-    expect(prior.eq).toHaveBeenCalledWith("id", previousId);
-    expect(prior.eq).toHaveBeenCalledWith("user_id", patientId);
-    expect(prior.lt).toHaveBeenCalledWith("start_at", "2026-12-03");
-    expect(from).toHaveBeenCalledTimes(2);
+    const relationship = querySql(prior.innerJoin.mock.calls[1][1]!);
+    expect(relationship.sql).toContain('"current_booking"."user_id" = "bookings"."user_id"');
+    expect(relationship.params).toEqual([bookingId]);
+    expect(querySql(prior.where.mock.calls[0][0]).params).toEqual([previousId]);
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -103,22 +97,19 @@ describe("clinician consultations", () => {
     expect(await writeConsultation({
       ...input, note: { type: "doc", content: [{ type: "image", attrs: { src: "https://example.com" } }] },
     }, false)).toEqual({ status: "invalid" });
-    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(getDb).not.toHaveBeenCalled();
   });
 
   it("encrypts note, draft and published snapshot individually for the booking", async () => {
     session(clinicianId, true);
-    const { rpc } = database(query({ user_id: null, start_at: "2026-12-03" }), query(null));
-    rpc.mockReturnValue(query({ revision: 1, published_at: "2026-12-03" }));
+    const { execute } = database(query({ user_id: null, start_at: "2026-12-03" }));
+    execute.mockResolvedValue({ rows: [{ revision: 1, published_at: "2026-12-03" }] });
     expect(await writeConsultation({ ...input, bookingId: bookingId.toUpperCase() }, true)).toEqual({
-      status: "ok", revision: 1, publishedAt: "2026-12-03",
+      status: "ok", revision: 1, publishedAt: "2026-12-03T00:00:00.000Z",
     });
-    expect(rpc).toHaveBeenCalledWith("save_consultation_record", {
-      p_booking_id: bookingId, p_expected_revision: 0,
-      p_note_ciphertext: expect.stringMatching(/^sealed:/),
-      p_draft_ciphertext: "sealed:Patient summary",
-      p_published_ciphertext: "sealed:Patient summary",
-    });
+    expect(querySql(execute.mock.calls[0][0]).params).toEqual([
+      bookingId, 0, expect.stringMatching(/^sealed:/), "sealed:Patient summary", "sealed:Patient summary",
+    ]);
     expect(seal.mock.calls.map(([, field]) => field)).toEqual(["note", "draft", "publication"]);
   });
 });
@@ -126,22 +117,21 @@ describe("clinician consultations", () => {
 describe("patient publication", () => {
   it("checks the linked owner in the publication query and never decrypts an absent or guessed record", async () => {
     session(patientId);
-    const notLinked = query(null);
-    const linked = query({ published_ciphertext: "sealed:Published text" });
-    const { from } = database(notLinked, linked);
+    const notLinked = query();
+    const linked = query({ publication: "sealed:Published text" });
+    const { from, select } = database(notLinked, linked);
     expect(await readPublishedSummary(bookingId)).toEqual({ status: "absent" });
     expect(open).not.toHaveBeenCalled();
-    expect(notLinked.eq).toHaveBeenCalledWith("bookings.user_id", patientId);
-    expect(notLinked.eq).toHaveBeenCalledWith("booking_id", bookingId);
+    expect(querySql(notLinked.where.mock.calls[0][0]).params).toEqual([bookingId, patientId]);
     expect(await readPublishedSummary(bookingId)).toEqual({ status: "available", text: "Published text" });
-    expect(from).toHaveBeenCalledWith("consultation_records");
-    expect(linked.select).toHaveBeenCalledWith("published_ciphertext, bookings!inner()");
+    expect(from).toHaveBeenCalledWith(consultationRecords);
+    expect(select).toHaveBeenCalledWith({ publication: consultationRecords.published_ciphertext });
     expect(open).toHaveBeenCalledWith(bookingId, "publication", "sealed:Published text");
   });
 
   it("does not query publication storage for an unverified session", async () => {
     session(patientId, false, false);
     expect(await readPublishedSummary(bookingId)).toEqual({ status: "absent" });
-    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(getDb).not.toHaveBeenCalled();
   });
 });

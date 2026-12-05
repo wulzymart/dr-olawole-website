@@ -1,4 +1,7 @@
-import { createPublicClient } from "./supabase/public";
+import "server-only";
+import { and, desc, eq, lte } from "drizzle-orm";
+import { getDb } from "./db";
+import { posts, services, siteSettings } from "./db/schema";
 import type { Post, Service, SiteSettings } from "./types";
 
 export const DEFAULT_SITE: SiteSettings = {
@@ -29,8 +32,8 @@ export const DEFAULT_SITE: SiteSettings = {
 
 export async function getSite(): Promise<SiteSettings> {
   try {
-    const { data } = await createPublicClient().from("site_settings").select("*").eq("id", 1).maybeSingle();
-    return { ...DEFAULT_SITE, ...(data ?? {}) } as SiteSettings;
+    const [data] = await getDb().select().from(siteSettings).where(eq(siteSettings.id, 1));
+    return { ...DEFAULT_SITE, ...data };
   } catch {
     return DEFAULT_SITE;
   }
@@ -38,48 +41,41 @@ export async function getSite(): Promise<SiteSettings> {
 
 export async function getServices(): Promise<Service[]> {
   try {
-    const { data } = await createPublicClient()
-      .from("services")
-      .select("*")
-      .eq("is_active", true)
-      .order("sort_order")
-      .order("duration_minutes");
-    return (data ?? []) as Service[];
+    return await getDb().select().from(services)
+      .where(eq(services.is_active, true))
+      .orderBy(services.sort_order, services.duration_minutes);
   } catch {
     return [];
   }
 }
 
-const POST_LIST =
-  "id, slug, title, excerpt, cover_url, cover_alt, published_at, category, tags, reading_minutes, status, seo_title, seo_description, created_at, updated_at";
+const postList = {
+  id: posts.id, slug: posts.slug, title: posts.title, excerpt: posts.excerpt, cover_url: posts.cover_url,
+  cover_alt: posts.cover_alt, published_at: posts.published_at, category: posts.category, tags: posts.tags,
+  reading_minutes: posts.reading_minutes, status: posts.status, seo_title: posts.seo_title,
+  seo_description: posts.seo_description, created_at: posts.created_at, updated_at: posts.updated_at,
+};
 
-export async function getPosts(opts: { limit?: number; category?: string } = {}) {
+function publishedPosts() {
+  return and(eq(posts.status, "published"), lte(posts.published_at, new Date().toISOString()));
+}
+
+export async function getPosts(opts: { limit?: number; category?: string } = {}): Promise<Omit<Post, "content_html" | "content_json">[]> {
   try {
-    let q = createPublicClient()
-      .from("posts")
-      .select(POST_LIST)
-      .eq("status", "published")
-      .lte("published_at", new Date().toISOString())
-      .order("published_at", { ascending: false });
-    if (opts.category) q = q.eq("category", opts.category);
-    if (opts.limit) q = q.limit(opts.limit);
-    const { data } = await q;
-    return (data ?? []) as Omit<Post, "content_html" | "content_json">[];
+    const query = getDb().select(postList).from(posts)
+      .where(and(publishedPosts(), opts.category ? eq(posts.category, opts.category) : undefined))
+      .orderBy(desc(posts.published_at));
+    return await (opts.limit ? query.limit(opts.limit) : query);
   } catch {
     return [];
   }
 }
 
-export async function getPost(slug: string) {
+export async function getPost(slug: string): Promise<Post | null> {
   try {
-    const { data } = await createPublicClient()
-      .from("posts")
-      .select("*")
-      .eq("slug", slug)
-      .eq("status", "published")
-      .lte("published_at", new Date().toISOString())
-      .maybeSingle();
-    return (data as Post | null) ?? null;
+    const [post] = await getDb().select().from(posts)
+      .where(and(eq(posts.slug, slug), publishedPosts()));
+    return post ?? null;
   } catch {
     return null;
   }

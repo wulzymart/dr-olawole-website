@@ -1,7 +1,9 @@
 "use server";
 
 import { z } from "zod";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { and, eq } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { bookings, services } from "@/lib/db/schema";
 import {
   availableSlots,
   bookingInput,
@@ -20,23 +22,24 @@ import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
 import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
 import { notifyDoctor, notifyPatient } from "@/lib/notify/send";
 import { siteUrl } from "@/lib/utils";
-import type { Booking, PaymentMethod, Service } from "@/lib/types";
+import type { PaymentMethod } from "@/lib/types";
 
 const range = z.object({
   serviceId: z.uuid(),
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  from: z.iso.date(),
+  to: z.iso.date(),
 });
 
 /** Public: open times for one consultation type across a date range. */
 export async function getSlots(raw: z.infer<typeof range>) {
   const parsed = range.safeParse(raw);
   if (!parsed.success) return { slots: {} as Record<string, string[]> };
-  const { data } = await createAdminClient().from("services").select("*").eq("id", parsed.data.serviceId).eq("is_active", true).maybeSingle();
+  const [data] = await getDb().select().from(services)
+    .where(and(eq(services.id, parsed.data.serviceId), eq(services.is_active, true)));
   if (!data) return { slots: {} };
   // Cap the window so the endpoint cannot be used to scan far into the future.
   const to = new Date(Math.min(Date.parse(parsed.data.to), Date.parse(parsed.data.from) + 62 * 86_400_000));
-  return { slots: await availableSlots(data as Service, parsed.data.from, to.toISOString().slice(0, 10)) };
+  return { slots: await availableSlots(data, parsed.data.from, to.toISOString().slice(0, 10)) };
 }
 
 /** Public: the payment methods usable for the visitor's currency. */
@@ -63,7 +66,7 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
   const page = `${siteUrl()}/booking/${b.reference}?t=${b.access_token}`;
   if (!created.needsPayment) return { ok: true, redirect: page };
 
-  const db = createAdminClient();
+  const db = getDb();
   try {
     if (input.method === "paystack") {
       const r = await paystackInitialize({
@@ -93,10 +96,17 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
     // booking reaches here (createBooking rejects anything else), so falling
     // through means a stale client — never start a payment for it.
     return { ok: false, error: "Choose one of the available payment methods.", field: "method" };
-  } catch (e) {
+  } catch {
     // Release the slot straight away if the payment provider could not start.
-    await db.from("bookings").update({ status: "cancelled", cancelled_reason: "Payment could not be started", cancelled_at: new Date().toISOString() }).eq("id", b.id);
-    console.error("payment init failed", e);
+    try {
+      await db.update(bookings).set({
+        status: "cancelled", cancelled_reason: "Payment could not be started", cancelled_at: new Date().toISOString(),
+        hold_expires_at: null,
+      }).where(and(eq(bookings.id, b.id), eq(bookings.status, "pending_payment")));
+    } catch {
+      console.error("Could not release the checkout hold. It will expire automatically.");
+    }
+    console.error("Payment checkout could not start.", input.method);
     return { ok: false, error: "We could not start the payment. Please try another method or try again shortly." };
   }
 }
@@ -114,18 +124,22 @@ export async function markTransferSent(reference: string, token: string, transfe
   if (b.payment_method !== "bank_transfer" || !["pending_payment"].includes(b.status)) {
     return { ok: false as const, error: "This booking is not waiting for a bank transfer." };
   }
-  const db = createAdminClient();
-  const { error } = await db
-    .from("bookings")
-    .update({
+  const db = getDb();
+  try {
+    const [marked] = await db.update(bookings).set({
       status: "awaiting_verification",
       payment_status: "pending_verification",
       // Keep the time held for as long as a transfer can take to show up.
       hold_expires_at: null,
       payment_reference: transferNote.trim().slice(0, 200) || null,
     })
-    .eq("id", b.id);
-  if (error) return { ok: false as const, error: "Could not record your transfer. Please try again." };
+      .where(and(eq(bookings.id, b.id), eq(bookings.status, "pending_payment"),
+        eq(bookings.payment_method, "bank_transfer")))
+      .returning({ id: bookings.id });
+    if (!marked) return { ok: false as const, error: "This booking is not waiting for a bank transfer." };
+  } catch {
+    return { ok: false as const, error: "Could not record your transfer. Please try again." };
+  }
   await notifyDoctor(
     `Verify transfer: ${b.patient_name}`,
     `${b.patient_name} says they have sent ${b.reference}. Check your bank, then confirm the booking on the dashboard.`,
@@ -145,14 +159,15 @@ export async function getRescheduleSlots(raw: unknown): Promise<{ slots: Record<
   const parsed = z.object({ bookingId: z.uuid() }).and(range.omit({ serviceId: true })).safeParse(raw);
   if (!parsed.success) return { error: "Choose a date range." };
   const { user } = await requirePatient("/account");
-  const { data } = await createAdminClient().from("bookings").select("service_id, service_name, duration_minutes").eq("id", parsed.data.bookingId).eq("user_id", user.id).maybeSingle();
-  if (!data) return { error: "That booking could not be found." };
-  const row = data as { service_id: string | null; service_name: string; duration_minutes: number };
-  const db = createAdminClient();
-  const { data: service } = row.service_id
-    ? await db.from("services").select("*").eq("id", row.service_id).eq("is_active", true).maybeSingle()
-    : { data: null };
-  const svc = (service ?? { duration_minutes: row.duration_minutes }) as Service;
+  const db = getDb();
+  const [row] = await db.select({ service_id: bookings.service_id, duration_minutes: bookings.duration_minutes })
+    .from(bookings).where(and(eq(bookings.id, parsed.data.bookingId), eq(bookings.user_id, user.id)));
+  if (!row) return { error: "That booking could not be found." };
+  const [service] = row.service_id
+    ? await db.select({ duration_minutes: services.duration_minutes }).from(services)
+      .where(and(eq(services.id, row.service_id), eq(services.is_active, true)))
+    : [];
+  const svc = service ?? row;
   const cappedTo = new Date(Math.min(Date.parse(parsed.data.to), Date.parse(parsed.data.from) + 62 * 86_400_000));
   return { slots: await availableSlots(svc, parsed.data.from, cappedTo.toISOString().slice(0, 10), parsed.data.bookingId) };
 }
@@ -168,7 +183,8 @@ export async function rescheduleAction(raw: unknown): Promise<SubmitResult> {
     const { booking } = await rescheduleBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, newStartIso: parsed.data.newStartIso, sync: calendarSyncHooks });
     try {
       const { site, priv } = await loadSettings();
-      const moved = (await createAdminClient().from("bookings").select("*").eq("id", booking.id).maybeSingle()).data as Booking | null;
+      const [moved] = await getDb().select().from(bookings)
+        .where(and(eq(bookings.id, booking.id), eq(bookings.user_id, user.id)));
       const current = moved ?? booking;
       const msg = rescheduleMessage(current, site, current.meeting_url ?? "", priv.phone_instructions);
       await notifyPatient(
@@ -203,8 +219,9 @@ export async function cancelAction(raw: unknown): Promise<CancelResult> {
     const result = await cancelBooking({ bookingId: parsed.data.bookingId, actor: "patient", actorUserId: user.id, sync: calendarSyncHooks });
     if (result.refundMinor > 0) {
       try {
-        const { data } = await createAdminClient().from("bookings").select("*").eq("id", parsed.data.bookingId).maybeSingle();
-        if (data) await executeRefund(data as Booking, result.refundMinor);
+        const [data] = await getDb().select().from(bookings)
+          .where(and(eq(bookings.id, parsed.data.bookingId), eq(bookings.user_id, user.id)));
+        if (data) await executeRefund(data, result.refundMinor);
       } catch {
         // Best-effort: the cancellation stands; the refund row keeps its
         // "none" state and the doctor picks it up from the dashboard.
@@ -212,8 +229,8 @@ export async function cancelAction(raw: unknown): Promise<CancelResult> {
     }
     try {
       const { site, priv } = await loadSettings();
-      const { data } = await createAdminClient().from("bookings").select("*").eq("id", parsed.data.bookingId).maybeSingle();
-      const cancelled = data as Booking | null;
+      const [cancelled] = await getDb().select().from(bookings)
+        .where(and(eq(bookings.id, parsed.data.bookingId), eq(bookings.user_id, user.id)));
       if (cancelled) {
         const msg = cancellationMessage(cancelled, site, { refundMinor: result.refundMinor });
         await notifyPatient(

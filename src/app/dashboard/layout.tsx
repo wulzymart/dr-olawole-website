@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ExternalLink, LogOut } from "lucide-react";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { bookings } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { signOut } from "@/app/login/actions";
 import { DashboardNav } from "@/components/dashboard/nav";
@@ -11,12 +14,9 @@ export const metadata: Metadata = { title: "Dashboard", robots: { index: false, 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { supabase, user } = await requireAdmin();
+  const { user } = await requireAdmin();
   const site = await getSite();
-  const { count } = await supabase
-    .from("bookings")
-    .select("id", { count: "exact", head: true })
-    .eq("status", "awaiting_verification");
+  const count = await getDb().$count(bookings, eq(bookings.status, "awaiting_verification"));
 
   return (
     <div className="min-h-screen bg-paper lg:grid lg:grid-cols-[17rem_1fr]">
@@ -36,7 +36,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </Link>
         </div>
         <div className="px-3 pb-3 lg:flex-1 lg:px-0 lg:pb-0">
-          <DashboardNav badge={count ?? 0} />
+          <DashboardNav badge={count} />
         </div>
         <div className="hidden border-t border-white/10 pt-4 lg:block">
           <Link href="/" target="_blank" className="mb-1 flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[0.95rem] font-semibold text-mint-200/85 hover:bg-white/10 hover:text-cream">

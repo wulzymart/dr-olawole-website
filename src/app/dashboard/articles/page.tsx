@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
+import { desc } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { posts } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { fmtDate } from "@/lib/format";
@@ -9,13 +12,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 export default async function ArticlesPage() {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const { site } = await loadSettings();
-  const { data } = await supabase
-    .from("posts")
-    .select("id,title,slug,status,category,published_at,updated_at,reading_minutes")
-    .order("updated_at", { ascending: false });
-  const posts = data ?? [];
+  const articles = await getDb().select({
+    id: posts.id, title: posts.title, status: posts.status, category: posts.category,
+    published_at: posts.published_at, updated_at: posts.updated_at, reading_minutes: posts.reading_minutes,
+  }).from(posts).orderBy(desc(posts.updated_at));
   return (
     <>
       <PageHeader title="Articles" description="Write, edit and publish health articles.">
@@ -24,14 +26,14 @@ export default async function ArticlesPage() {
         </Button>
       </PageHeader>
       <Card>
-        {posts.length === 0 ? (
+        {articles.length === 0 ? (
           <div className="py-16 text-center">
             <p className="font-display text-xl font-semibold">No articles yet</p>
             <p className="mt-1 text-muted-foreground">Your first article is one click away.</p>
           </div>
         ) : (
           <ul className="divide-y">
-            {posts.map((p) => (
+            {articles.map((p) => (
               <li key={p.id}>
                 <Link href={`/dashboard/articles/${p.id}`} className="flex flex-wrap items-center justify-between gap-3 p-5 hover:bg-mint-50">
                   <span className="min-w-0">

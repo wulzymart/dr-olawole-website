@@ -1,20 +1,24 @@
 import Link from "next/link";
 import { DateTime } from "luxon";
 import { AlertTriangle, ArrowRight, CheckCircle2, Circle, Phone, Video } from "lucide-react";
+import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { availabilityExceptions, availabilityRules, bookings, posts, services } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings, LIVE_STATUSES } from "@/lib/booking/core";
 import { buildDaySummaries, todayStatus } from "@/lib/booking/calendar";
 import { secretStatus } from "@/lib/secrets";
 import { fmtDateTime, fmtTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { MODE_LABEL, type Booking } from "@/lib/types";
+import { MODE_LABEL } from "@/lib/types";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BookingStatusBadge } from "@/components/dashboard/status";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 export default async function Overview() {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
+  const db = getDb();
   const { site, priv } = await loadSettings();
   const zone = site.timezone;
   const now = DateTime.now().setZone(zone);
@@ -22,32 +26,31 @@ export default async function Overview() {
   const dayEnd = now.endOf("day").toUTC().toISO()!;
   const weekEnd = now.plus({ days: 7 }).endOf("day").toUTC().toISO()!;
 
-  const [today, week, verify, drafts, upcoming, refunds, services, hours, keys, dayRules, dayEx, dayBookings] = await Promise.all([
-    supabase.from("bookings").select("id", { count: "exact", head: true }).eq("status", "confirmed").gte("start_at", dayStart).lte("start_at", dayEnd),
-    supabase.from("bookings").select("id", { count: "exact", head: true }).eq("status", "confirmed").gte("start_at", now.toUTC().toISO()!).lte("start_at", weekEnd),
-    supabase.from("bookings").select("*").eq("status", "awaiting_verification").order("created_at"),
-    supabase.from("posts").select("id", { count: "exact", head: true }).eq("status", "draft"),
-    supabase.from("bookings").select("*").eq("status", "confirmed").gte("end_at", now.toUTC().toISO()!).order("start_at").limit(6),
-    supabase.from("bookings").select("*").eq("status", "cancelled").eq("payment_status", "paid").order("created_at", { ascending: false }),
-    supabase.from("services").select("id", { count: "exact", head: true }).eq("is_active", true),
-    supabase.from("availability_rules").select("id", { count: "exact", head: true }),
+  const confirmed = eq(bookings.status, "confirmed");
+  const duringDay = and(gte(bookings.start_at, dayStart), lte(bookings.start_at, dayEnd));
+  const nowIso = now.toUTC().toISO()!;
+  const [today, week, toVerify, drafts, next, toRefund, activeServices, hours, keys, dayRules, dayEx, dayBookings] = await Promise.all([
+    db.$count(bookings, and(confirmed, duringDay)),
+    db.$count(bookings, and(confirmed, gte(bookings.start_at, nowIso), lte(bookings.start_at, weekEnd))),
+    db.select().from(bookings).where(eq(bookings.status, "awaiting_verification")).orderBy(bookings.created_at),
+    db.$count(posts, eq(posts.status, "draft")),
+    db.select().from(bookings).where(and(confirmed, gte(bookings.end_at, nowIso))).orderBy(bookings.start_at).limit(6),
+    db.select().from(bookings).where(and(eq(bookings.status, "cancelled"), eq(bookings.payment_status, "paid"))).orderBy(desc(bookings.created_at)),
+    db.$count(services, eq(services.is_active, true)),
+    db.$count(availabilityRules),
     secretStatus(),
-    supabase.from("availability_rules").select("weekday,start_time,end_time"),
-    supabase.from("availability_exceptions").select("on_date,is_closed,start_time,end_time").eq("on_date", now.toFormat("yyyy-MM-dd")),
-    supabase.from("bookings").select("*").in("status", [...LIVE_STATUSES]).gte("start_at", dayStart).lte("start_at", dayEnd).order("start_at"),
+    db.select().from(availabilityRules),
+    db.select().from(availabilityExceptions).where(eq(availabilityExceptions.on_date, now.toFormat("yyyy-MM-dd"))),
+    db.select().from(bookings).where(and(inArray(bookings.status, LIVE_STATUSES), duringDay)).orderBy(bookings.start_at),
   ]);
-
-  const toVerify = (verify.data ?? []) as Booking[];
-  const next = (upcoming.data ?? []) as Booking[];
-  const toRefund = (refunds.data ?? []) as Booking[];
 
   const monthKey = now.toFormat("yyyy-MM");
   const todayDays = buildDaySummaries({
     month: monthKey,
     tz: zone,
-    rules: (dayRules.data ?? []) as { weekday: number; start_time: string; end_time: string }[],
-    exceptions: (dayEx.data ?? []) as { on_date: string; is_closed: boolean; start_time: string | null; end_time: string | null }[],
-    bookings: (dayBookings.data ?? []) as Booking[],
+    rules: dayRules,
+    exceptions: dayEx,
+    bookings: dayBookings,
     now,
     serviceMinutes: 15,
     bufferMinutes: priv.buffer_minutes,
@@ -62,8 +65,8 @@ export default async function Overview() {
     (priv.payments.paystack && keys.paystack_secret.saved) ||
     (priv.payments.flutterwave && keys.flutterwave_secret.saved);
   const setup = [
-    { done: (services.count ?? 0) > 0, label: "Add a consultation type with a price", href: "/dashboard/services" },
-    { done: (hours.count ?? 0) > 0, label: "Set your weekly hours", href: "/dashboard/schedule" },
+    { done: activeServices > 0, label: "Add a consultation type with a price", href: "/dashboard/services" },
+    { done: hours > 0, label: "Set your weekly hours", href: "/dashboard/schedule" },
     { done: paymentsReady, label: "Switch on a way to get paid", href: "/dashboard/settings?tab=payments" },
     { done: keys.resend_api_key.saved && keys.email_from.saved, label: "Connect email so patients get confirmations", href: "/dashboard/settings?tab=integrations" },
     { done: keys.google_client_id.saved && keys.google_client_secret.saved, label: "Connect Google Calendar for video links", href: "/dashboard/settings?tab=booking" },
@@ -71,10 +74,10 @@ export default async function Overview() {
   ].filter((s) => !s.done);
 
   const stats = [
-    { label: "Today", value: today.count ?? 0, hint: "consultations" },
-    { label: "Next 7 days", value: week.count ?? 0, hint: "consultations" },
+    { label: "Today", value: today, hint: "consultations" },
+    { label: "Next 7 days", value: week, hint: "consultations" },
     { label: "To verify", value: toVerify.length, hint: "transfers to check", alert: toVerify.length > 0 },
-    { label: "Drafts", value: drafts.count ?? 0, hint: "articles" },
+    { label: "Drafts", value: drafts, hint: "articles" },
   ];
 
   return (

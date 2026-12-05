@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { DateTime } from "luxon";
 import { Video, VideoOff } from "lucide-react";
+import { and, desc, eq, gte, ilike, inArray, lt, ne, or, type SQL } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { bookings } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { fmtDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import type { Booking } from "@/lib/types";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BookingStatusBadge, PaymentBadge } from "@/components/dashboard/status";
 import { Card } from "@/components/ui/card";
@@ -21,21 +23,28 @@ const TABS = [
 
 export default async function BookingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
   const { tab = "upcoming", q = "" } = await searchParams;
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const { site } = await loadSettings();
   const nowIso = DateTime.now().toUTC().toISO()!;
 
-  let query = supabase.from("bookings").select("*").limit(200);
-  if (tab === "upcoming") query = query.in("status", ["confirmed", "awaiting_verification"]).gte("end_at", nowIso).order("start_at");
-  else if (tab === "action") query = query.or("status.eq.awaiting_verification,and(status.eq.cancelled,payment_status.eq.paid)").order("start_at");
-  else if (tab === "past") query = query.in("status", ["confirmed", "completed", "no_show"]).lt("end_at", nowIso).order("start_at", { ascending: false });
-  else query = query.neq("status", "pending_payment").order("start_at", { ascending: false });
+  let tabFilter: SQL | undefined;
+  if (tab === "upcoming") {
+    tabFilter = and(inArray(bookings.status, ["confirmed", "awaiting_verification"]), gte(bookings.end_at, nowIso));
+  } else if (tab === "action") {
+    tabFilter = or(eq(bookings.status, "awaiting_verification"),
+      and(eq(bookings.status, "cancelled"), eq(bookings.payment_status, "paid")));
+  } else if (tab === "past") {
+    tabFilter = and(inArray(bookings.status, ["confirmed", "completed", "no_show"]), lt(bookings.end_at, nowIso));
+  } else {
+    tabFilter = ne(bookings.status, "pending_payment");
+  }
 
   const term = q.trim().replace(/[%,()]/g, " ");
-  if (term) query = query.or(`patient_name.ilike.%${term}%,patient_email.ilike.%${term}%,reference.ilike.%${term}%`);
-
-  const { data } = await query;
-  const rows = (data ?? []) as Booking[];
+  const pattern = `%${term}%`;
+  const searchFilter = term ? or(ilike(bookings.patient_name, pattern),
+    ilike(bookings.patient_email, pattern), ilike(bookings.reference, pattern)) : undefined;
+  const rows = await getDb().select().from(bookings).where(and(tabFilter, searchFilter))
+    .orderBy(tab === "upcoming" || tab === "action" ? bookings.start_at : desc(bookings.start_at)).limit(200);
 
   return (
     <>

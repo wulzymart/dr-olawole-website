@@ -1,20 +1,24 @@
 import { notFound } from "next/navigation";
+import { eq, isNotNull } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/lib/db";
+import { posts } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PostEditor } from "@/components/dashboard/post-editor";
-import type { Post } from "@/lib/types";
 
 export default async function EditArticle({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase } = await requireAdmin();
-  const { data } = await supabase.from("posts").select("*").eq("id", id).maybeSingle();
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) notFound();
+  const [data] = await getDb().select().from(posts).where(eq(posts.id, id));
   if (!data) notFound();
-  const { data: cats } = await supabase.from("posts").select("category");
-  const categories = [...new Set((cats ?? []).map((r) => r.category).filter(Boolean))] as string[];
+  const cats = await getDb().selectDistinct({ category: posts.category }).from(posts).where(isNotNull(posts.category));
+  const categories = cats.flatMap(({ category }) => category ? [category] : []);
   return (
     <>
       <PageHeader title="Edit article" />
-      <PostEditor key={data.id} post={data as Post} categories={categories} />
+      <PostEditor key={data.id} post={data} categories={categories} />
     </>
   );
 }

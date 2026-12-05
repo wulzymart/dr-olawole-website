@@ -2,12 +2,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DateTime } from "luxon";
 import { ArrowLeft, Video } from "lucide-react";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/lib/db";
+import { bookings } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { readConsultationWorkspace } from "@/lib/consultations/service";
 import { fmtDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { MODE_LABEL, type Booking, type CalendarStatus, type RefundStatus } from "@/lib/types";
+import { MODE_LABEL, type CalendarStatus, type RefundStatus } from "@/lib/types";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BookingStatusBadge, PaymentBadge } from "@/components/dashboard/status";
 import { BookingActions } from "@/components/dashboard/booking-actions";
@@ -33,11 +37,11 @@ const REFUND: Record<RefundStatus, { label: string; variant: "success" | "warnin
 
 export default async function BookingDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) notFound();
   const { site } = await loadSettings();
-  const { data } = await supabase.from("bookings").select("*").eq("id", id).maybeSingle();
-  if (!data) notFound();
-  const b = data as Booking;
+  const [b] = await getDb().select().from(bookings).where(eq(bookings.id, id));
+  if (!b) notFound();
   const consultation = await readConsultationWorkspace(b.id);
   const start = DateTime.fromISO(b.start_at).setZone(site.timezone);
 

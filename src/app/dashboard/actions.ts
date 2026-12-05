@@ -4,7 +4,10 @@ import { revalidatePath } from "next/cache";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { and, eq, notInArray, sql } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { postgresCode } from "@/lib/db/errors";
+import { availabilityExceptions, availabilityRules, bookings, posts, privateSettings, services, siteSettings } from "@/lib/db/schema";
 import { setSecret, SECRET_KEYS, type SecretKey } from "@/lib/secrets";
 import { afterConfirmed, cancelBooking, executeRefund, loadSettings, rescheduleBooking as moveBooking } from "@/lib/booking/core";
 import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
@@ -14,7 +17,6 @@ import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
 import { sanitizeRich } from "@/lib/sanitize";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
-import type { Booking, BookingStatus } from "@/lib/types";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
 
@@ -70,7 +72,7 @@ const profileSchema = z.object({
 export type ProfileInput = z.infer<typeof profileSchema>;
 
 export async function saveProfile(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = profileSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   if (!DateTime.local().setZone(p.data.timezone).isValid) return fail("That time zone is not recognised. Use a name like Africa/Lagos.");
@@ -90,8 +92,11 @@ export async function saveProfile(raw: unknown): Promise<ActionResult> {
     approach: p.data.approach.filter((c) => c.title),
     engagements: p.data.engagements.filter(Boolean),
   };
-  const { error } = await supabase.from("site_settings").update(clean).eq("id", 1);
-  if (error) return fail("Could not save your profile. Please try again.");
+  try {
+    await getDb().update(siteSettings).set(clean).where(eq(siteSettings.id, 1));
+  } catch {
+    return fail("Could not save your profile. Please try again.");
+  }
   refreshPublic();
   return ok("Profile saved");
 }
@@ -109,14 +114,16 @@ const rulesSchema = z.object({
 });
 
 export async function saveBookingRules(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = rulesSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  const { error } = await supabase
-    .from("private_settings")
-    .update({ ...p.data, default_meet_url: p.data.default_meet_url || null, phone_instructions: p.data.phone_instructions || null })
-    .eq("id", 1);
-  if (error) return fail("Could not save the booking rules.");
+  try {
+    await getDb().update(privateSettings)
+      .set({ ...p.data, default_meet_url: p.data.default_meet_url || null, phone_instructions: p.data.phone_instructions || null })
+      .where(eq(privateSettings.id, 1));
+  } catch {
+    return fail("Could not save the booking rules.");
+  }
   return ok("Booking rules saved");
 }
 
@@ -135,7 +142,7 @@ const paymentsSchema = z.object({
 });
 
 export async function savePayments(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = paymentsSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   // Paid bookings are gateway-only: the update replaces the whole payments
@@ -147,8 +154,11 @@ export async function savePayments(raw: unknown): Promise<ActionResult> {
     flutterwave: p.data.payments.flutterwave,
     display_mode: p.data.payments.display_mode,
   };
-  const { error } = await supabase.from("private_settings").update({ ...p.data, payments }).eq("id", 1);
-  if (error) return fail("Could not save the payment settings.");
+  try {
+    await getDb().update(privateSettings).set({ ...p.data, payments }).where(eq(privateSettings.id, 1));
+  } catch {
+    return fail("Could not save the payment settings.");
+  }
   return ok("Payment settings saved");
 }
 
@@ -158,14 +168,17 @@ const notifySchema = z.object({
 });
 
 export async function saveNotifications(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = notifySchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   // Fixed reminder set: 24h, 1h, 2min. Custom hours are not accepted; the
   // cron follows REMINDER_OFFSETS, so the stored value matches it.
   const notify = { email: p.data.email, whatsapp: p.data.whatsapp, reminder_hours: [...REMINDER_OFFSETS] };
-  const { error } = await supabase.from("private_settings").update({ notify }).eq("id", 1);
-  if (error) return fail("Could not save the reminder settings.");
+  try {
+    await getDb().update(privateSettings).set({ notify }).where(eq(privateSettings.id, 1));
+  } catch {
+    return fail("Could not save the reminder settings.");
+  }
   return ok("Reminder settings saved");
 }
 
@@ -175,7 +188,9 @@ export async function saveSecrets(values: Partial<Record<SecretKey, string>>): P
   const entries = Object.entries(values).filter(([k, v]) => k in SECRET_KEYS && typeof v === "string") as [SecretKey, string][];
   if (entries.length === 0) return ok("Nothing to change");
   try {
-    for (const [key, value] of entries) await setSecret(key, value);
+    await getDb().transaction(async (tx) => {
+      for (const [key, value] of entries) await setSecret(key, value, tx);
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "";
     if (/SETTINGS_ENCRYPTION_KEY/.test(msg)) {
@@ -189,8 +204,12 @@ export async function saveSecrets(values: Partial<Record<SecretKey, string>>): P
 export async function removeSecret(key: SecretKey): Promise<ActionResult> {
   await requireAdmin();
   if (!(key in SECRET_KEYS)) return fail("Unknown key.");
-  await setSecret(key, "");
-  return ok("Key removed");
+  try {
+    await setSecret(key, "");
+    return ok("Key removed");
+  } catch {
+    return fail("Could not remove the key.");
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -230,7 +249,7 @@ const serviceSchema = z.object({
 });
 
 export async function saveService(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = serviceSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
@@ -255,8 +274,11 @@ export async function saveService(raw: unknown): Promise<ActionResult> {
   };
 
   if (d.id) {
-    const { error } = await supabase.from("services").update(row).eq("id", d.id);
-    if (error) return fail("Could not save this consultation type.");
+    try {
+      await getDb().update(services).set(row).where(eq(services.id, d.id));
+    } catch {
+      return fail("Could not save this consultation type.");
+    }
     refreshPublic();
     return ok("Saved", { id: d.id });
   }
@@ -264,21 +286,25 @@ export async function saveService(raw: unknown): Promise<ActionResult> {
   const base = slugify(d.name) || "consultation";
   for (let i = 0; i < 5; i++) {
     const slug = i === 0 ? base : `${base}-${i + 1}`;
-    const { data, error } = await supabase.from("services").insert({ ...row, slug }).select("id").single();
-    if (!error) {
+    try {
+      const [created] = await getDb().insert(services).values({ ...row, slug }).returning({ id: services.id });
       refreshPublic();
-      return ok("Consultation type added", { id: data.id });
+      return ok("Consultation type added", { id: created.id });
+    } catch (error) {
+      if (postgresCode(error) !== "23505") return fail("Could not add this consultation type.");
     }
-    if (error.code !== "23505") return fail("Could not add this consultation type.");
   }
   return fail("Could not create a unique name. Try a different one.");
 }
 
 export async function deleteService(id: string): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   // Past bookings keep their own copy of the name, price and length, so deleting is safe.
-  const { error } = await supabase.from("services").delete().eq("id", id);
-  if (error) return fail("Could not delete this consultation type.");
+  try {
+    await getDb().delete(services).where(eq(services.id, id));
+  } catch {
+    return fail("Could not delete this consultation type.");
+  }
   refreshPublic();
   return ok("Deleted");
 }
@@ -298,7 +324,7 @@ const weeklySchema = z
   .max(60);
 
 export async function saveWeeklyHours(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = weeklySchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   for (const r of p.data) {
@@ -310,11 +336,15 @@ export async function saveWeeklyHours(raw: unknown): Promise<ActionResult> {
     const list = p.data.filter((r) => r.weekday === day).sort((a, b) => a.start_time.localeCompare(b.start_time));
     for (let i = 1; i < list.length; i++) if (list[i].start_time < list[i - 1].end_time) return fail("Periods on the same day cannot overlap.");
   }
-  const del = await supabase.from("availability_rules").delete().gte("weekday", 1);
-  if (del.error) return fail("Could not update your hours.");
-  if (p.data.length) {
-    const ins = await supabase.from("availability_rules").insert(p.data);
-    if (ins.error) return fail("Could not update your hours.");
+  try {
+    await getDb().transaction(async (tx) => {
+      // Serialize complete replacements even when the current template is empty.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('weekly availability rules', 0))`);
+      await tx.delete(availabilityRules);
+      if (p.data.length) await tx.insert(availabilityRules).values(p.data);
+    });
+  } catch {
+    return fail("Could not update your hours.");
   }
   return ok("Weekly hours saved");
 }
@@ -332,28 +362,35 @@ const exceptionSchema = z
   });
 
 export async function addException(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = exceptionSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
   if (!d.is_closed && (!isGridHHMM(d.start_time!) || !isGridHHMM(d.end_time!))) {
     return fail("Use quarter-hour times like 16:45.");
   }
-  const { error } = await supabase.from("availability_exceptions").insert({
-    on_date: d.on_date,
-    is_closed: d.is_closed,
-    start_time: d.is_closed ? null : d.start_time,
-    end_time: d.is_closed ? null : d.end_time,
-    note: d.note || null,
-  });
-  if (error) return fail("Could not add that date.");
+  try {
+    await getDb().insert(availabilityExceptions).values({
+      on_date: d.on_date,
+      is_closed: d.is_closed,
+      start_time: d.is_closed ? null : d.start_time,
+      end_time: d.is_closed ? null : d.end_time,
+      note: d.note || null,
+    });
+  } catch {
+    return fail("Could not add that date.");
+  }
   return ok(d.is_closed ? "Day marked as time off" : "Special hours added");
 }
 
 export async function deleteException(id: string): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
-  const { error } = await supabase.from("availability_exceptions").delete().eq("id", id);
-  return error ? fail("Could not remove that date.") : ok("Removed");
+  await requireAdmin();
+  try {
+    await getDb().delete(availabilityExceptions).where(eq(availabilityExceptions.id, id));
+  } catch {
+    return fail("Could not remove that date.");
+  }
+  return ok("Removed");
 }
 
 /** Sets a date's hours: one row per window, or a single closed row. Date-only, never touches the weekly template. */
@@ -378,17 +415,14 @@ export async function saveDateHours(raw: unknown): Promise<ActionResult> {
   if (!d.is_closed && d.windows.length === 0) return fail("Add at least one time window, or mark the day as closed.");
   const gridErr = d.is_closed ? null : validateWindows(d.windows);
   if (gridErr) return fail(gridErr);
-  // One transactional call through the service-role client: set_date_hours
-  // is revoked from authenticated users, so the RLS-bound user client from
-  // requireAdmin() could never execute it. The function deletes the date's
-  // rows and inserts the new ones together, so a failed save never wipes hours.
-  const { error } = await createAdminClient().rpc("set_date_hours", {
-    p_on_date: d.on_date,
-    p_is_closed: d.is_closed,
-    p_windows: d.windows,
-    p_note: d.note || null,
-  });
-  if (error) return fail("Could not update that date.");
+  try {
+    await getDb().execute(sql`
+      select public.set_date_hours(${d.on_date}::date, ${d.is_closed}::boolean,
+        ${JSON.stringify(d.windows)}::jsonb, ${d.note || null}::text)
+    `);
+  } catch {
+    return fail("Could not update that date.");
+  }
   return ok(d.is_closed ? "Day marked as time off" : "Hours saved for that date");
 }
 
@@ -413,7 +447,7 @@ const postSchema = z.object({
 });
 
 export async function savePost(raw: unknown): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
+  await requireAdmin();
   const p = postSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
@@ -442,22 +476,25 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
   let id = d.id;
   let slug = "";
   if (id) {
-    const { data: current } = await supabase.from("posts").select("slug").eq("id", id).maybeSingle();
-    slug = d.slug ? slugify(d.slug) : (current?.slug ?? slugify(d.title));
-    const { error } = await supabase.from("posts").update({ ...row, slug }).eq("id", id);
-    if (error) return fail(error.code === "23505" ? "Another article already uses that web address." : "Could not save the article.");
+    try {
+      const [current] = await getDb().select({ slug: posts.slug }).from(posts).where(eq(posts.id, id));
+      slug = d.slug ? slugify(d.slug) : (current?.slug ?? slugify(d.title));
+      await getDb().update(posts).set({ ...row, slug }).where(eq(posts.id, id));
+    } catch (error) {
+      return fail(postgresCode(error) === "23505" ? "Another article already uses that web address." : "Could not save the article.");
+    }
   } else {
     const base = slugify(d.slug || d.title) || "article";
-    let created = false;
-    for (let i = 0; i < 6 && !created; i++) {
+    for (let i = 0; i < 6 && !id; i++) {
       slug = i === 0 ? base : `${base}-${i + 1}`;
-      const { data, error } = await supabase.from("posts").insert({ ...row, slug }).select("id").single();
-      if (!error) {
-        id = data.id;
-        created = true;
-      } else if (error.code !== "23505") return fail("Could not save the article.");
+      try {
+        const [created] = await getDb().insert(posts).values({ ...row, slug }).returning({ id: posts.id });
+        id = created.id;
+      } catch (error) {
+        if (postgresCode(error) !== "23505") return fail("Could not save the article.");
+      }
     }
-    if (!created) return fail("That web address is taken. Edit it and try again.");
+    if (!id) return fail("That web address is taken. Edit it and try again.");
   }
   revalidatePath("/articles");
   revalidatePath(`/articles/${slug}`);
@@ -466,9 +503,12 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
 }
 
 export async function deletePost(id: string): Promise<ActionResult> {
-  const { supabase } = await requireAdmin();
-  const { error } = await supabase.from("posts").delete().eq("id", id);
-  if (error) return fail("Could not delete the article.");
+  await requireAdmin();
+  try {
+    await getDb().delete(posts).where(eq(posts.id, id));
+  } catch {
+    return fail("Could not delete the article.");
+  }
   revalidatePath("/articles");
   revalidatePath("/");
   return ok("Article deleted");
@@ -478,8 +518,9 @@ export async function deletePost(id: string): Promise<ActionResult> {
 /* Bookings and consultation documentation                             */
 /* ------------------------------------------------------------------ */
 async function getBooking(id: string) {
-  const { data } = await createAdminClient().from("bookings").select("*").eq("id", id).maybeSingle();
-  return (data as Booking | null) ?? null;
+  if (!z.uuid().safeParse(id).success) return null;
+  const [data] = await getDb().select().from(bookings).where(eq(bookings.id, id));
+  return data ?? null;
 }
 
 function refreshBooking(id: string) {
@@ -497,22 +538,21 @@ export async function confirmBankPayment(id: string): Promise<ActionResult> {
   if (!b) return fail("Booking not found.");
   if (b.payment_method !== "bank_transfer") return fail("Only legacy transfer bookings use this path.");
   if (b.payment_status === "paid") return ok("Already confirmed");
-  const { data, error } = await createAdminClient()
-    .from("bookings")
-    .update({
+  try {
+    const [confirmed] = await getDb().update(bookings).set({
       status: "confirmed",
       payment_status: "paid",
-      payment_method: "bank_transfer",
       paid_at: new Date().toISOString(),
       hold_expires_at: null,
       meeting_url: null,
-    })
-    .eq("id", id)
-    .select("*")
-    .single();
-  if (error?.code === "23P01") return fail("That time has since been taken by another booking. Reschedule this patient first.");
-  if (error || !data) return fail("Could not confirm the booking.");
-  await afterConfirmed(data as Booking);
+    }).where(and(eq(bookings.id, id), eq(bookings.payment_method, "bank_transfer"),
+      eq(bookings.status, b.status), eq(bookings.payment_status, b.payment_status))).returning();
+    if (!confirmed) return fail("The booking changed. Reload and try again.");
+    await afterConfirmed(confirmed);
+  } catch (error) {
+    if (postgresCode(error) === "23P01") return fail("That time has since been taken by another booking. Reschedule this patient first.");
+    return fail("Could not confirm the booking.");
+  }
   refreshBooking(id);
   return ok("Payment confirmed and the patient has been told");
 }
@@ -528,14 +568,17 @@ export async function setBookingStatus(raw: unknown): Promise<ActionResult> {
   const p = statusSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const { id, status, reason } = p.data;
-  const patch: Record<string, unknown> = { status: status satisfies BookingStatus };
+  const patch: Partial<typeof bookings.$inferInsert> = { status };
   if (status === "cancelled") {
     patch.cancelled_at = new Date().toISOString();
     patch.cancelled_reason = reason || "Cancelled by the doctor";
     patch.hold_expires_at = null;
   }
-  const { error } = await createAdminClient().from("bookings").update(patch).eq("id", id);
-  if (error) return fail(error.code === "23P01" ? "That time is no longer free, so this booking cannot be restored." : "Could not update the booking.");
+  try {
+    await getDb().update(bookings).set(patch).where(eq(bookings.id, id));
+  } catch (error) {
+    return fail(postgresCode(error) === "23P01" ? "That time is no longer free, so this booking cannot be restored." : "Could not update the booking.");
+  }
   refreshBooking(id);
   return ok(status === "cancelled" ? "Booking cancelled" : "Updated");
 }
@@ -586,10 +629,9 @@ export async function doctorCancel(raw: unknown): Promise<ActionResult> {
   if (!p.success) return fail("That booking could not be found.");
   try {
     const { calendarSyncHooks } = await import("@/lib/google/calendar");
-    const { refundMinor } = await cancelBooking({ bookingId: p.data.id, actor: "doctor", sync: calendarSyncHooks });
-    if (p.data.reason) {
-      await createAdminClient().from("bookings").update({ cancelled_reason: p.data.reason }).eq("id", p.data.id);
-    }
+    const { refundMinor } = await cancelBooking({
+      bookingId: p.data.id, actor: "doctor", sync: calendarSyncHooks, reason: p.data.reason,
+    });
     if (refundMinor > 0) {
       try {
         const cancelled = await getBooking(p.data.id);
@@ -626,11 +668,12 @@ export async function markManualRefundComplete(id: string): Promise<ActionResult
   const b = await getBooking(id);
   if (!b) return fail("Booking not found.");
   if (b.refund_status !== "manual") return fail("This booking is not waiting on a manual refund.");
-  const { error } = await createAdminClient()
-    .from("bookings")
-    .update({ refund_status: "succeeded", payment_status: "refunded" })
-    .eq("id", id);
-  if (error) return fail("Could not update the payment.");
+  try {
+    await getDb().update(bookings).set({ refund_status: "succeeded", payment_status: "refunded" })
+      .where(and(eq(bookings.id, id), eq(bookings.refund_status, "manual")));
+  } catch {
+    return fail("Could not update the payment.");
+  }
   refreshBooking(id);
   return ok("Refund recorded");
 }
@@ -646,15 +689,15 @@ export async function markRefunded(id: string): Promise<ActionResult> {
     return ok(b.refund_status === "manual" ? "Already flagged for a manual refund — complete it above" : "Already refunded");
   }
   const owed = b.refund_amount_minor ?? (b.status === "cancelled" ? b.amount_minor : null);
-  const { error } = await createAdminClient()
-    .from("bookings")
-    .update({
+  try {
+    await getDb().update(bookings).set({
       payment_status: "refunded",
       refund_status: "succeeded",
       ...(owed == null ? {} : { refund_amount_minor: owed }),
-    })
-    .eq("id", id);
-  if (error) return fail("Could not update the payment.");
+    }).where(and(eq(bookings.id, id), notInArray(bookings.refund_status, ["succeeded", "manual"])));
+  } catch {
+    return fail("Could not update the payment.");
+  }
   refreshBooking(id);
   return ok("Marked as refunded");
 }
@@ -663,8 +706,11 @@ export async function setMeetingUrl(id: string, url: string): Promise<ActionResu
   await requireAdmin();
   const clean = url.trim();
   if (clean && !z.url().safeParse(clean).success) return fail("Enter a full link starting with https://");
-  const { error } = await createAdminClient().from("bookings").update({ meeting_url: clean || null }).eq("id", id);
-  if (error) return fail("Could not save the link.");
+  try {
+    await getDb().update(bookings).set({ meeting_url: clean || null }).where(eq(bookings.id, id));
+  } catch {
+    return fail("Could not save the link.");
+  }
   refreshBooking(id);
   return ok("Meeting link saved");
 }

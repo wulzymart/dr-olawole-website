@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DateTime } from "luxon";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getTableName, type Table } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { querySql, stubRows, stubUpdate } from "@/lib/db/test-query";
 import { bookingInput, cancelBooking, refundDueMinor, rescheduleBooking } from "./core";
 import type { Booking, Service } from "@/lib/types";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 
 const NOW = DateTime.fromISO("2026-12-03T12:00:00.000Z").toMillis();
 vi.spyOn(Date, "now").mockReturnValue(NOW);
@@ -90,49 +91,30 @@ const PRIV = {
 };
 const RULES = [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({ weekday, start_time: "00:00", end_time: "23:45" }));
 
-type Chain = Record<string, ReturnType<typeof vi.fn>> & {
-  maybeSingle: ReturnType<typeof vi.fn>;
-  single: ReturnType<typeof vi.fn>;
-  then: (resolve: (value: unknown) => unknown) => Promise<unknown>;
-};
-
-/** A chainable Supabase query builder with per-terminal resolve values. */
-function shape(args: { maybe?: unknown; single?: unknown; list?: unknown }): Chain {
-  const q = {} as Record<string, ReturnType<typeof vi.fn>>;
-  for (const method of ["select", "update", "eq", "neq", "in", "lt", "gt", "gte", "lte", "order", "ilike", "is"]) {
-    q[method] = vi.fn().mockReturnValue(q);
-  }
-  q.maybeSingle = vi.fn().mockResolvedValue({ data: args.maybe ?? null, error: null });
-  q.single = vi.fn().mockResolvedValue({ data: args.single ?? null, error: null });
-  const chain = q as Chain;
-  (chain as unknown as Record<string, unknown>).then = (resolve: (value: unknown) => unknown) =>
-    Promise.resolve({ data: args.list ?? [], error: null }).then(resolve);
-  return chain;
-}
-
-function mockDb(opts: {
-  booking?: Booking | null;
-  service?: unknown;
-  busy?: { start_at: string; end_at: string }[];
-  updated?: unknown;
-}) {
-  const bookingsQ = shape({
-    maybe: opts.booking ?? null,
-    single: opts.updated ?? opts.booking ?? null,
-    list: opts.busy ?? [],
-  });
-  const from = vi.fn((table: string) => {
-    if (table === "bookings") return bookingsQ;
-    if (table === "site_settings") return shape({ maybe: SITE });
-    if (table === "private_settings") return shape({ maybe: PRIV });
-    if (table === "services") return shape({ maybe: opts.service ?? SERVICE });
-    if (table === "availability_rules") return shape({ list: RULES });
-    if (table === "availability_exceptions") return shape({ list: [] });
-    return shape({});
-  });
-  const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
-  vi.mocked(createAdminClient).mockReturnValue({ from, rpc } as unknown as ReturnType<typeof createAdminClient>);
-  return { from, rpc, bookingsQ };
+function mockDb(opts: { booking?: Booking | null; busy?: { start_at: string; end_at: string }[]; updated?: unknown }) {
+  const busyQuery = stubRows(() => opts.busy ?? []);
+  const from = (table: Table, columns?: object) => {
+    switch (getTableName(table)) {
+      case "bookings":
+        return columns ? busyQuery : stubRows((where) => {
+          if (!opts.booking) return [];
+          const { params = [] } = where ? querySql(where) : {};
+          return params.includes(OTHER_ID) ? [] : [opts.booking];
+        });
+      case "site_settings": return stubRows(() => [SITE]);
+      case "private_settings": return stubRows(() => [PRIV]);
+      case "services": return stubRows(() => [SERVICE]);
+      case "availability_rules": return stubRows(() => RULES);
+      default: return stubRows(() => []);
+    }
+  };
+  const update = stubUpdate((patch) => [opts.updated ?? { ...opts.booking, ...patch }]);
+  vi.mocked(getDb).mockReturnValue({
+    select: (columns?: object) => ({ from: (table: Table) => from(table, columns) }),
+    update: () => ({ set: update }),
+    execute: vi.fn().mockResolvedValue({ rows: [{ expired: 0 }] }),
+  } as never);
+  return { update, busyQuery };
 }
 
 function sync() {
@@ -289,7 +271,7 @@ describe("rescheduleBooking", () => {
   it("moves the booking, flags the calendar pending, resets reminders, and notifies sync", async () => {
     const current = booking({ reminders_sent: { "24": "2026-11-01T10:00:00.000Z" } });
     const hooks = sync();
-    const { bookingsQ } = mockDb({
+    const { update, busyQuery } = mockDb({
       booking: current,
       updated: { ...current, start_at: wantedIso(), end_at: "2026-12-11T10:30:00.000Z", calendar_status: "pending" },
     });
@@ -301,10 +283,12 @@ describe("rescheduleBooking", () => {
       sync: hooks,
     });
     expect(result).toMatchObject({ ok: true });
-    expect(bookingsQ.update).toHaveBeenCalledWith(
+    expect(update).toHaveBeenCalledWith(
       expect.objectContaining({ start_at: wantedIso(), calendar_status: "pending", reminders_sent: {} }),
     );
-    expect(bookingsQ.neq).toHaveBeenCalledWith("id", "b1");
+    const busyFilter = querySql(busyQuery.where.mock.calls[0][0]);
+    expect(busyFilter.sql).toContain('"bookings"."id" <>');
+    expect(busyFilter.params).toContain("b1");
     expect(hooks.onRescheduled).toHaveBeenCalledTimes(1);
   });
 
@@ -344,10 +328,10 @@ describe("cancelBooking", () => {
     booking({ amount_minor: 10000, start_at: "2026-12-03T14:00:00.000Z", end_at: "2026-12-03T14:30:00.000Z" });
 
   it("refunds the patient 80% inside 24 hours", async () => {
-    const { bookingsQ } = mockDb({ booking: inside24h() });
+    const { update } = mockDb({ booking: inside24h() });
     const result = await cancelBooking({ bookingId: "b1", actor: "patient", actorUserId: USER_ID });
     expect(result).toEqual({ ok: true, refundMinor: 8000 });
-    expect(bookingsQ.update).toHaveBeenCalledWith(
+    expect(update).toHaveBeenCalledWith(
       expect.objectContaining({
         status: "cancelled",
         cancelled_by: "patient",
@@ -359,10 +343,10 @@ describe("cancelBooking", () => {
   });
 
   it("refunds the doctor's cancellation in full", async () => {
-    const { bookingsQ } = mockDb({ booking: inside24h() });
+    const { update } = mockDb({ booking: inside24h() });
     const result = await cancelBooking({ bookingId: "b1", actor: "doctor" });
     expect(result).toEqual({ ok: true, refundMinor: 10000 });
-    expect(bookingsQ.update).toHaveBeenCalledWith(
+    expect(update).toHaveBeenCalledWith(
       expect.objectContaining({ status: "cancelled", cancelled_by: "doctor", refund_amount_minor: 10000 }),
     );
   });

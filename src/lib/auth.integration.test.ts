@@ -4,20 +4,33 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Client } from "pg";
 import { eq, sql } from "drizzle-orm";
+import { DateTime } from "luxon";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import AccountLayout from "@/app/account/layout";
 import AccountPage from "@/app/account/page";
 import { signIn } from "@/app/login/actions";
 import { signInPatient, signUpPatient } from "@/app/(site)/signup/actions";
+import { POST as paystackWebhook } from "@/app/api/webhooks/paystack/route";
+import { GET as checkoutCallback } from "@/app/booking/callback/route";
+import { GET as maintenance } from "@/app/api/cron/maintenance/route";
+import { cancelAction } from "@/app/actions/booking";
+import { saveDateHours, saveWeeklyHours } from "@/app/dashboard/actions";
+import { NextRequest } from "next/server";
 import { GET as verifyEmail } from "@/app/api/auth/verify-email/route";
 import { requireAdmin } from "./auth";
+import { createBooking, getBookingByToken, settlePayment } from "./booking/core";
+import { hmacSha512Hex } from "./crypto";
+import { getPost, getPosts, getServices } from "./data";
+import { consumeOAuthState, newOAuthState } from "./google/oauth";
+import { setSecret } from "./secrets";
+import { readPublishedSummary, writeConsultation } from "./consultations/service";
 import { initializeAdmin, getBootstrapAdmin } from "./auth-bootstrap";
 import { claimAdminSignIn, claimPatientAuth, claimVerificationEmail } from "./auth-attempt-limit";
 import { getAuth, signInAdminWithPassword } from "./better-auth";
 import { getDb } from "./db";
-import { account, admins, appConfig, authAttemptLimits, bookings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
-import { sendAuthEmail } from "./notify/send";
+import { account, admins, appConfig, authAttemptLimits, availabilityExceptions, availabilityRules, bookings, consultationRecords, integrationSecrets, paymentEvents, posts, privateSettings, services, siteSettings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
+import { notifyDoctor, notifyPatient, sendAuthEmail } from "./notify/send";
 import { getPatientBooking, getPatientBookings, getPatientProfile, linkGuestBookingsToUser, requirePatient, tryClaimGuestBookingsForEmail } from "./patient-auth";
 import { claimPasswordResetRequest } from "./password-reset-limit";
 import { exchangeRecoveryLink, issueRecoveryLink, resetAdminPassword, verifyRecoveryGrant } from "./recovery-grant";
@@ -26,7 +39,7 @@ const requestHeaders = new Headers();
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("next/navigation", () => ({ redirect: (path: string) => { throw new Error(`redirect ${path}`); } }));
-vi.mock("./notify/send", () => ({ sendAuthEmail: vi.fn(async () => ({ ok: true })) }));
+vi.mock("./notify/send", () => ({ sendAuthEmail: vi.fn(async () => ({ ok: true })), notifyDoctor: vi.fn(), notifyPatient: vi.fn() }));
 
 const exec = promisify(execFile);
 const docker = (...args: string[]) => exec("docker", args, { timeout: 120_000 });
@@ -62,20 +75,227 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
       catch (error) { if (attempt >= 100) throw error; await sleep(150); }
     }
     await migrate(db, { migrationsFolder: "drizzle" });
+    await db.insert(siteSettings).values({});
+    await db.insert(privateSettings).values({});
   }, 180_000);
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    vi.stubEnv("SETTINGS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", origin);
+    vi.stubEnv("CRON_SECRET", "disposable-cron-secret");
+    vi.stubEnv("CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID", "fixture");
+    vi.stubEnv("CONSULTATION_ENCRYPTION_KEYS", JSON.stringify({ fixture: Buffer.alloc(32, 5).toString("base64") }));
+    vi.stubEnv("CONSULTATION_CLINICIAN_USER_ID", "");
     vi.stubEnv("USEREMAIL", adminEmail);
     vi.stubEnv("PASSWORD", adminPassword);
     for (const name of Array.from(requestHeaders.keys())) requestHeaders.delete(name);
     vi.stubEnv("AUTH_TRUSTED_IP_HEADER", "");
-    await getDb().execute(sql`TRUNCATE TABLE "user", app_config, bookings, auth_attempt_limits CASCADE`);
+    await getDb().execute(sql`TRUNCATE TABLE "user", app_config, bookings, auth_attempt_limits,
+      integration_secrets, services, posts, availability_rules, availability_exceptions, payment_events CASCADE`);
   });
 
   afterAll(async () => {
     try { await db?.$client.end(); }
     finally { if (container) await docker("rm", "-f", "-v", container); vi.unstubAllEnvs(); }
+  });
+
+  const bookingFixture = (reference: string, startAt: string, endAt: string) => ({
+    reference, access_token: randomUUID(), service_name: "Review", duration_minutes: 15, amount_minor: 2000,
+    patient_name: "Ada", patient_email: patientEmail, patient_phone: "test", meeting_mode: "phone" as const,
+    consent_at: new Date().toISOString(), start_at: startAt, end_at: endAt,
+  });
+
+  it("settles signed duplicate webhooks and a checkout callback with a single confirmation", async () => {
+    const db = getDb();
+    const row = bookingFixture("settle-duplicate", "2030-01-01T13:00:00Z", "2030-01-01T13:15:00Z");
+    await db.insert(bookings).values({ ...row, payment_method: "paystack" });
+    const key = "disposable-paystack-secret";
+    await setSecret("paystack_secret", key);
+    const gateway = vi.fn(async (url: unknown) => {
+      expect(url).toBe(`https://api.paystack.co/transaction/verify/${row.reference}`);
+      return Response.json({ status: true, data: { status: "success", amount: 2000, currency: "NGN", id: 44 } });
+    });
+    const event = JSON.stringify({ event: "charge.success", data: { reference: row.reference } });
+    const deliver = () => paystackWebhook(new Request(origin, {
+      method: "POST", body: event, headers: { "x-paystack-signature": hmacSha512Hex(key, event) },
+    }));
+    const callback = (token: string) => checkoutCallback(new NextRequest(
+      `${origin}/booking/callback?provider=paystack&reference=${row.reference}&t=${token}`,
+    ));
+    vi.stubGlobal("fetch", gateway);
+    try {
+      const invalid = await callback("incorrect");
+      expect(new URL(invalid.headers.get("location")!).pathname).toBe("/book");
+      expect(gateway).not.toHaveBeenCalled();
+      const [first, duplicate, redirect] = await Promise.all([deliver(), deliver(), callback(row.access_token)]);
+      expect(first.status).toBe(200);
+      expect(duplicate.status).toBe(200);
+      expect(new URL(redirect.headers.get("location")!).pathname).toBe(`/booking/${row.reference}`);
+      expect(gateway).toHaveBeenCalledTimes(3);
+      expect(notifyPatient).toHaveBeenCalledTimes(1);
+      expect(notifyDoctor).toHaveBeenCalledTimes(1);
+      expect(await db.select().from(paymentEvents)).toHaveLength(2);
+      const [saved] = await db.select().from(bookings).where(eq(bookings.reference, row.reference));
+      expect(saved).toMatchObject({ payment_status: "paid", payment_reference: "44", status: "confirmed" });
+      const [secret] = await db.select().from(integrationSecrets);
+      expect(secret.ciphertext).not.toContain(key);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("accepts only one of two requests for the same consultation slot", async () => {
+    const db = getDb();
+    const when = DateTime.now().setZone("Africa/Lagos").plus({ days: 2 }).set({ hour: 10, minute: 0, second: 0, millisecond: 0 });
+    const [service] = await db.insert(services).values({
+      name: "Free consultation", slug: "free", duration_minutes: 15, price_ngn_kobo: 0, price_usd_cents: 0, modes: ["phone"],
+    }).returning();
+    await db.insert(availabilityRules).values({ weekday: when.weekday, start_time: "09:00", end_time: "13:00" });
+    const input = {
+      serviceId: service.id, start: when.toUTC().toISO()!, mode: "phone" as const, name: "Ada Test", email: patientEmail,
+      phone: "+2348000000000", consent: true as const, age: 30, gender: "Female" as const, address: "Test address",
+    };
+    const attempts = await Promise.all([createBooking(input, "NGN"), createBooking(input, "NGN")]);
+    expect(attempts.filter((result) => result.ok)).toHaveLength(1);
+    expect(attempts).toContainEqual({ ok: false, error: "That time has just been taken. Please choose another.", field: "start" });
+    const [saved] = await db.select().from(bookings);
+    expect(saved).toMatchObject({ status: "confirmed", payment_status: "waived" });
+    expect(notifyPatient).toHaveBeenCalledTimes(1);
+    expect(await getBookingByToken(saved.reference, "incorrect")).toBeNull();
+    expect(await getBookingByToken(saved.reference, saved.access_token)).toMatchObject({ id: saved.id });
+  });
+
+  it("exposes current articles and active services to anonymous visitors", async () => {
+    const db = getDb();
+    await db.insert(posts).values([
+      { title: "Visible", slug: "visible", status: "published", published_at: "2000-01-01T00:00:00Z", content_html: "<p>Public</p>" },
+      { title: "Draft", slug: "draft", status: "draft" },
+      { title: "Scheduled", slug: "scheduled", status: "published", published_at: "2099-01-01T00:00:00Z" },
+    ]);
+    const service = { duration_minutes: 15, price_ngn_kobo: 0, price_usd_cents: 0 };
+    await db.insert(services).values([
+      { ...service, name: "Active", slug: "active" }, { ...service, name: "Inactive", slug: "inactive", is_active: false },
+    ]);
+    expect((await getServices()).map(({ slug }) => slug)).toEqual(["active"]);
+    const list = await getPosts();
+    expect(list.map(({ slug }) => slug)).toEqual(["visible"]);
+    expect(list[0]).not.toHaveProperty("content_html");
+    expect(await getPost("visible")).toMatchObject({ content_html: "<p>Public</p>" });
+    expect(await getPost("scheduled")).toBeNull();
+    expect(await getPost("draft")).toBeNull();
+  });
+
+  it("binds Google OAuth state to its owner and consumes it exactly once", async () => {
+    const db = getDb();
+    await initializeAdmin(db);
+    const admin = (await getBootstrapAdmin())!;
+    const [other] = await db.insert(user).values({ name: "Other", email: "oauth-other@example.test" }).returning();
+    const state = await newOAuthState(admin.userId);
+    expect(await consumeOAuthState(state, other.id)).toBe(false);
+    const replay = await Promise.all([consumeOAuthState(state, admin.userId), consumeOAuthState(state, admin.userId)]);
+    expect(replay.sort()).toEqual([false, true]);
+  });
+
+  it("serializes complete availability replacements and requires an administrator session", async () => {
+    const db = getDb();
+    const weekly = [
+      [{ weekday: 1, start_time: "09:00", end_time: "10:00" }],
+      [{ weekday: 2, start_time: "11:00", end_time: "12:00" }],
+    ];
+    await expect(saveWeeklyHours(weekly[0])).rejects.toThrow("redirect /login");
+    await initializeAdmin(db);
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const edits = await Promise.all(weekly.map(saveWeeklyHours));
+    expect(edits.every(({ ok }) => ok)).toBe(true);
+    const weeklyRows = await db.select().from(availabilityRules);
+    expect(weeklyRows).toHaveLength(1);
+    expect([1, 2]).toContain(weeklyRows[0].weekday);
+
+    const day = "2099-01-01";
+    const dateHours = [
+      { on_date: day, is_closed: false, windows: [{ start_time: "09:00", end_time: "10:00" }], note: "One window" },
+      { on_date: day, is_closed: true, windows: [], note: "Closed" },
+    ];
+    const dateEdits = await Promise.all(dateHours.map(saveDateHours));
+    expect(dateEdits.every(({ ok }) => ok)).toBe(true);
+    const dateRows = await db.select().from(availabilityExceptions).where(eq(availabilityExceptions.on_date, day));
+    expect(dateRows).toHaveLength(1);
+    expect(dateRows[0].note).toBe(dateRows[0].is_closed ? "Closed" : "One window");
+  });
+
+  it("claims a due reminder once when maintenance requests overlap", async () => {
+    const now = DateTime.utc();
+    const reminder = bookingFixture("due-reminder", now.plus({ hours: 20 }).toISO()!, now.plus({ hours: 20, minutes: 15 }).toISO()!);
+    const stale = bookingFixture("stale-hold", now.plus({ hours: 40 }).toISO()!, now.plus({ hours: 40, minutes: 15 }).toISO()!);
+    await getDb().insert(bookings).values([
+      { ...reminder, status: "confirmed" },
+      { ...stale, hold_expires_at: now.minus({ minutes: 1 }).toISO()! },
+    ]);
+    const cron = () => maintenance(new Request(origin, { headers: { authorization: "Bearer disposable-cron-secret" } }));
+    const replies = await Promise.all([cron(), cron()]);
+    const reports = await Promise.all(replies.map((response) => response.json()));
+    expect(reports.map((report) => report.remindersSent).sort()).toEqual([0, 1]);
+    expect(reports.map((report) => report.expired).sort()).toEqual([0, 1]);
+    expect(notifyPatient).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains a late payment after an exclusion violation and alerts the doctor once", async () => {
+    const db = getDb();
+    const row = bookingFixture("late-payment", "2030-01-01T13:00:00Z", "2030-01-01T13:15:00Z");
+    await db.insert(bookings).values([
+      { ...row, payment_method: "paystack", status: "expired" },
+      { ...row, reference: "competing-booking", status: "confirmed" },
+    ]);
+    const settle = () => settlePayment({
+      reference: row.reference, provider: "paystack", paidAmountMinor: 2000, paidCurrency: "NGN",
+    });
+    const results = await Promise.all([settle(), settle()]);
+    expect(results).toContainEqual({ ok: false, reason: "slot lost after payment" });
+    expect(notifyPatient).not.toHaveBeenCalled();
+    expect(notifyDoctor).toHaveBeenCalledTimes(1);
+    const [saved] = await db.select().from(bookings).where(eq(bookings.reference, row.reference));
+    expect(saved).toMatchObject({ payment_status: "paid", status: "cancelled", payment_reference: row.reference });
+  });
+
+  it("enforces consultation revisions and only exposes a published snapshot to its verified owner", async () => {
+    const db = getDb();
+    await initializeAdmin(db);
+    const adminCookie = await authenticate(adminEmail, adminPassword);
+    for (const email of [patientEmail, "other@example.test"]) {
+      await getAuth().api.signUpEmail({ body: { name: "Patient", email, password: patientPassword } });
+      await db.update(user).set({ emailVerified: true }).where(eq(user.email, email));
+    }
+    const [patient] = await db.select().from(user).where(eq(user.email, patientEmail));
+    const ownerCookie = await authenticate(patientEmail, patientPassword);
+    const otherCookie = await authenticate("other@example.test", patientPassword);
+    const [booking] = await db.insert(bookings).values({
+      ...bookingFixture("consultation", "2030-01-01T13:00:00Z", "2030-01-01T13:15:00Z"), user_id: patient.id, status: "completed",
+    }).returning();
+    const input = { bookingId: booking.id, revision: 0, note: { type: "doc", content: [{ type: "paragraph" }] }, draft: "Patient snapshot" };
+    requestHeaders.set("cookie", adminCookie);
+    const concurrent = await Promise.all([writeConsultation(input, true), writeConsultation(input, true)]);
+    expect(concurrent).toEqual(expect.arrayContaining([{ status: "conflict" }, expect.objectContaining({ status: "ok", revision: 1 })]));
+    expect(await writeConsultation({ ...input, revision: 1, draft: "Private draft" }, false)).toMatchObject({ status: "ok", revision: 2 });
+    expect(await writeConsultation({ ...input, revision: 1, draft: "Stale publication" }, true)).toEqual({ status: "conflict" });
+    const [stored] = await db.select().from(consultationRecords);
+    expect(JSON.stringify(stored)).not.toMatch(/Patient snapshot|Private draft/);
+    await expect(db.delete(bookings).where(eq(bookings.id, booking.id))).rejects
+      .toMatchObject({ cause: { code: expect.stringMatching(/^(23001|23503)$/) } });
+    await expect(db.execute(sql`
+      select public.save_consultation_record(${booking.id}::uuid, 2, null, 'failed draft', 'failed publication')
+    `)).rejects.toMatchObject({ cause: { code: "23502" } });
+    const [afterFailure] = await db.select().from(consultationRecords);
+    expect(afterFailure).toEqual(stored);
+    for (const cookie of [adminCookie, otherCookie, ""]) {
+      requestHeaders.set("cookie", cookie);
+      expect(await readPublishedSummary(booking.id)).toEqual({ status: "absent" });
+      expect(await writeConsultation(input, true)).toMatchObject(cookie === adminCookie ? { status: "conflict" } : { status: "forbidden" });
+    }
+    requestHeaders.set("cookie", otherCookie);
+    expect(await cancelAction({ bookingId: booking.id })).toEqual({ ok: false, error: "Booking not found." });
+    requestHeaders.set("cookie", ownerCookie);
+    expect(await readPublishedSummary(booking.id)).toEqual({ status: "available", text: "Patient snapshot" });
   });
 
   it("fails closed for unexpected identities and rolls back every bootstrap write on failure", async () => {

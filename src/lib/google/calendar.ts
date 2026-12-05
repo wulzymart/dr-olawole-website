@@ -1,6 +1,8 @@
 import "server-only";
 import { DateTime } from "luxon";
-import { createAdminClient } from "../supabase/admin";
+import { eq } from "drizzle-orm";
+import { getDb } from "../db";
+import { bookings, privateSettings } from "../db/schema";
 import { getSecret, setSecret } from "../secrets";
 import { notifyDoctor } from "../notify/send";
 import { googleAccountEmail, refreshAccessToken } from "./oauth";
@@ -45,18 +47,16 @@ async function cachedAccessToken(): Promise<string | null> {
 }
 
 export async function getGoogleStatus(): Promise<{ connected: boolean; email: string | null; calendarId: string | null }> {
-  const { data } = await createAdminClient().from("private_settings").select("google_calendar").eq("id", 1).maybeSingle();
-  const link = (data?.google_calendar ?? null) as { connected_email?: string | null; calendar_id?: string | null } | null;
+  const [data] = await getDb().select({ google_calendar: privateSettings.google_calendar }).from(privateSettings).where(eq(privateSettings.id, 1));
+  const link = data?.google_calendar;
   const refreshToken = await getSecret("google_refresh_token");
   const connected = Boolean(refreshToken && link?.calendar_id);
-  return connected
-    ? { connected: true, email: link?.connected_email ?? null, calendarId: link?.calendar_id ?? null }
-    : { connected: false, email: link?.connected_email ?? null, calendarId: link?.calendar_id ?? null };
+  return { connected, email: link?.connected_email ?? null, calendarId: link?.calendar_id ?? null };
 }
 
 async function calendarId(): Promise<string | null> {
-  const { data } = await createAdminClient().from("private_settings").select("google_calendar").eq("id", 1).maybeSingle();
-  const link = (data?.google_calendar ?? null) as { calendar_id?: string | null } | null;
+  const [data] = await getDb().select({ google_calendar: privateSettings.google_calendar }).from(privateSettings).where(eq(privateSettings.id, 1));
+  const link = data?.google_calendar;
   return link?.calendar_id ?? null;
 }
 
@@ -114,18 +114,16 @@ export async function createConsultEvent(b: Booking): Promise<{ eventId: string;
   if (!res.ok) throw new Error(await readGoogleError(res));
   const json = (await res.json()) as GoogleEvent;
   if (!json.id) throw new Error("Google did not return an event id.");
-  await createAdminClient()
-    .from("bookings")
-    .update({ google_event_id: json.id, meeting_url: json.hangoutLink ?? null, calendar_status: "synced" })
-    .eq("id", b.id);
+  await getDb().update(bookings).set({ google_event_id: json.id, meeting_url: json.hangoutLink ?? null, calendar_status: "synced" })
+    .where(eq(bookings.id, b.id));
   return { eventId: json.id, meetUrl: json.hangoutLink ?? "" };
 }
 
 /** Updates the mirrored event; a missing event resolves and marks synced. */
 export async function updateConsultEvent(b: Booking): Promise<void> {
-  const db = createAdminClient();
+  const db = getDb();
   if (!b.google_event_id) {
-    await db.from("bookings").update({ calendar_status: "synced" }).eq("id", b.id);
+    await db.update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, b.id));
     return;
   }
   const [calId, accessToken] = await Promise.all([calendarId(), cachedAccessToken()]);
@@ -137,11 +135,11 @@ export async function updateConsultEvent(b: Booking): Promise<void> {
   );
   if (res.status === 404 || res.status === 410) {
     console.warn("google event missing; treating update as success", b.reference);
-    await db.from("bookings").update({ calendar_status: "synced" }).eq("id", b.id);
+    await db.update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, b.id));
     return;
   }
   if (!res.ok) throw new Error(await readGoogleError(res));
-  await db.from("bookings").update({ calendar_status: "synced" }).eq("id", b.id);
+  await db.update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, b.id));
 }
 
 /** Deletes the mirrored event; a missing event resolves silently. */
@@ -163,7 +161,7 @@ export async function deleteConsultEvent(b: Booking): Promise<void> {
 
 /** Flags a booking for retry. The row itself is the queue — no extra table. */
 export async function queueCalendarRetry(bookingId: string, reason: string): Promise<void> {
-  await createAdminClient().from("bookings").update({ calendar_status: "pending" }).eq("id", bookingId);
+  await getDb().update(bookings).set({ calendar_status: "pending" }).where(eq(bookings.id, bookingId));
   console.warn("calendar retry queued", bookingId, reason);
 }
 
@@ -172,14 +170,13 @@ export async function queueCalendarRetry(bookingId: string, reason: string): Pro
  * stops the rest. Returns the number of rows flipped to synced.
  */
 export async function processCalendarRetries(): Promise<number> {
-  const db = createAdminClient();
-  const { data } = await db.from("bookings").select("*").eq("calendar_status", "pending").limit(RETRY_LIMIT);
-  const rows = ((data ?? []) as Booking[]).slice(0, RETRY_LIMIT);
+  const db = getDb();
+  const rows = await db.select().from(bookings).where(eq(bookings.calendar_status, "pending")).limit(RETRY_LIMIT);
   let synced = 0;
   for (const row of rows) {
     try {
       if (row.status === "cancelled") {
-        await deleteConsultEvent(row);
+        await syncCancelledEvent(row);
       } else if (row.google_event_id) {
         await updateConsultEvent(row);
       } else {
@@ -195,18 +192,25 @@ export async function processCalendarRetries(): Promise<number> {
 
 /** Disconnects Google: secrets deleted, calendar unlinked, old events kept. */
 export async function disconnectGoogle(): Promise<void> {
-  await setSecret("google_refresh_token", "");
-  await setSecret("google_access_token", "");
-  await createAdminClient().from("private_settings").update({ google_calendar: null }).eq("id", 1);
+  await getDb().transaction(async (tx) => {
+    await setSecret("google_refresh_token", "", tx);
+    await setSecret("google_access_token", "", tx);
+    await tx.update(privateSettings).set({ google_calendar: null }).where(eq(privateSettings.id, 1));
+  });
 }
 
-/** Wires Task 4's reschedule/cancel ports to the sync functions. */
+async function syncCancelledEvent(booking: Booking) {
+  await deleteConsultEvent(booking);
+  await getDb().update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, booking.id));
+}
+
+/** Wires reschedule and cancel to the calendar sync. */
 export const calendarSyncHooks = {
   async onRescheduled(b: Booking): Promise<void> {
     await updateConsultEvent(b);
   },
   async onCancelled(b: Booking): Promise<void> {
-    await deleteConsultEvent(b);
+    if (b.calendar_status === "pending") await syncCancelledEvent(b);
   },
 };
 

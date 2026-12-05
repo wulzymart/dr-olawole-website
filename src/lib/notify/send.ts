@@ -1,6 +1,8 @@
 import "server-only";
 import { getSecret } from "../secrets";
-import { createAdminClient } from "../supabase/admin";
+import { eq } from "drizzle-orm";
+import { getDb } from "../db";
+import { siteSettings } from "../db/schema";
 import type { PrivateSettings } from "../types";
 
 type EmailDeliveryResult = { ok: true } | { ok: false; reason: string };
@@ -136,8 +138,12 @@ export async function notifyPatient(
 }
 
 export async function notifyDoctor(subject: string, text: string) {
-  const db = createAdminClient();
-  const { data } = await db.from("site_settings").select("contact_email").eq("id", 1).maybeSingle();
-  if (!data?.contact_email) return;
-  await sendEmail(data.contact_email, subject, `<p>${text.replace(/\n/g, "<br>")}</p>`, text).catch(() => {});
+  try {
+    const [data] = await getDb().select({ contact_email: siteSettings.contact_email })
+      .from(siteSettings).where(eq(siteSettings.id, 1));
+    if (!data?.contact_email) return;
+    await sendEmail(data.contact_email, subject, `<p>${text.replace(/\n/g, "<br>")}</p>`, text);
+  } catch {
+    console.error("Could not send doctor notification.");
+  }
 }

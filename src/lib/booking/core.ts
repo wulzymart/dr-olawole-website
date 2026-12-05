@@ -1,10 +1,13 @@
 import "server-only";
 import { DateTime } from "luxon";
 import { z } from "zod";
-import { createAdminClient } from "../supabase/admin";
-import { randomToken } from "../crypto";
+import { and, eq, gt, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
+import { getDb } from "../db";
+import { postgresCode } from "../db/errors";
+import { availabilityExceptions, availabilityRules, bookings, privateSettings, services, siteSettings } from "../db/schema";
+import { randomToken, safeEqual } from "../crypto";
 import { priceFor } from "../money";
-import { computeSlots, type Exception, type Rule } from "./slots";
+import { computeSlots } from "./slots";
 import { isGridZoned } from "./grid";
 import { getSecret } from "../secrets";
 import { notifyDoctor, notifyPatient } from "../notify/send";
@@ -13,20 +16,23 @@ import { tryClaimGuestBookingsForEmail } from "../patient-auth";
 import { paystackRefund } from "../payments/paystack";
 import { flutterwaveRefund } from "../payments/flutterwave";
 import { DEFAULT_SITE } from "../data";
-import type { Booking, Currency, PaymentMethod, PrivateSettings, RefundStatus, Service, SiteSettings } from "../types";
+import type { Booking, Currency, PaymentMethod, PrivateSettings, RefundStatus, Service } from "../types";
 
 export const LIVE_STATUSES = ["pending_payment", "awaiting_verification", "confirmed"] as const;
 
 export async function loadSettings() {
-  const db = createAdminClient();
-  const [{ data: site }, { data: priv }] = await Promise.all([
-    db.from("site_settings").select("*").eq("id", 1).maybeSingle(),
-    db.from("private_settings").select("*").eq("id", 1).maybeSingle(),
+  const db = getDb();
+  const [[site], [priv]] = await Promise.all([
+    db.select().from(siteSettings).where(eq(siteSettings.id, 1)),
+    db.select().from(privateSettings).where(eq(privateSettings.id, 1)),
   ]);
-  return {
-    site: { ...DEFAULT_SITE, ...(site ?? {}) } as SiteSettings,
-    priv: priv as PrivateSettings,
-  };
+  if (!priv) throw new Error("Booking settings are missing.");
+  return { site: { ...DEFAULT_SITE, ...site }, priv };
+}
+
+export async function expireStaleHolds(): Promise<number> {
+  const { rows } = await getDb().execute<{ expired: number }>(sql`select public.expire_stale_holds() as expired`);
+  return rows[0].expired;
 }
 
 /**
@@ -52,32 +58,27 @@ export async function enabledMethods(priv: PrivateSettings, currency: Currency) 
   return methods;
 }
 
-export async function availableSlots(service: Service, from: string, to: string, excludeBookingId?: string) {
-  const db = createAdminClient();
+export async function availableSlots(service: Pick<Service, "duration_minutes">, from: string, to: string, excludeBookingId?: string) {
+  const db = getDb();
   const { site, priv } = await loadSettings();
-  await db.rpc("expire_stale_holds");
+  await expireStaleHolds();
   const range = {
     from: DateTime.fromISO(from, { zone: site.timezone }).startOf("day").minus({ days: 1 }).toUTC().toISO()!,
     to: DateTime.fromISO(to, { zone: site.timezone }).endOf("day").plus({ days: 1 }).toUTC().toISO()!,
   };
-  const busyQuery = db
-    .from("bookings")
-    .select("start_at, end_at")
-    .in("status", [...LIVE_STATUSES])
-    .lt("start_at", range.to)
-    .gt("end_at", range.from);
-  // When moving a booking, its own current hold must not block the new time.
-  const busyFiltered = excludeBookingId ? busyQuery.neq("id", excludeBookingId) : busyQuery;
-  const [{ data: rules }, { data: exceptions }, { data: busy }] = await Promise.all([
-    db.from("availability_rules").select("weekday, start_time, end_time"),
-    db.from("availability_exceptions").select("on_date, is_closed, start_time, end_time").gte("on_date", from).lte("on_date", to),
-    busyFiltered,
+  const [rules, exceptions, busy] = await Promise.all([
+    db.select().from(availabilityRules),
+    db.select().from(availabilityExceptions)
+      .where(and(gte(availabilityExceptions.on_date, from), lte(availabilityExceptions.on_date, to))),
+    db.select({ start_at: bookings.start_at, end_at: bookings.end_at }).from(bookings)
+      .where(and(inArray(bookings.status, LIVE_STATUSES), lt(bookings.start_at, range.to),
+        gt(bookings.end_at, range.from), excludeBookingId ? ne(bookings.id, excludeBookingId) : undefined)),
   ]);
   return computeSlots({
     tz: site.timezone,
-    rules: (rules ?? []) as Rule[],
-    exceptions: (exceptions ?? []) as Exception[],
-    busy: busy ?? [],
+    rules,
+    exceptions,
+    busy,
     now: DateTime.now(),
     durationMinutes: service.duration_minutes,
     bufferMinutes: priv.buffer_minutes,
@@ -123,13 +124,11 @@ export type CreateResult =
   | { ok: false; error: string; field?: string };
 
 export async function createBooking(input: BookingInput, currency: Currency): Promise<CreateResult> {
-  const db = createAdminClient();
+  const db = getDb();
   const { site, priv } = await loadSettings();
-  await db.rpc("expire_stale_holds");
-
-  const { data: service } = await db.from("services").select("*").eq("id", input.serviceId).eq("is_active", true).maybeSingle();
-  if (!service) return { ok: false, error: "That consultation type is no longer available." };
-  const svc = service as Service;
+  const [svc] = await db.select().from(services)
+    .where(and(eq(services.id, input.serviceId), eq(services.is_active, true)));
+  if (!svc) return { ok: false, error: "That consultation type is no longer available." };
   if (!svc.modes.includes(input.mode)) return { ok: false, error: "That way of meeting is not offered for this consultation.", field: "mode" };
 
   // The slot must still be offered: re-derive it on the server, never trust the client.
@@ -155,7 +154,7 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
 
   const start = DateTime.fromISO(input.start).toUTC();
   const holdMinutes = priv.hold_minutes;
-  const row = {
+  const row: typeof bookings.$inferInsert = {
     reference: newReference(),
     access_token: randomToken(),
     service_id: svc.id,
@@ -183,14 +182,15 @@ export async function createBooking(input: BookingInput, currency: Currency): Pr
     meeting_url: null, // link-pending: the calendar sync mints the fresh Meet link, never the shared permanent one.
   };
 
-  const { data, error } = await db.from("bookings").insert(row).select("*").single();
-  if (error) {
-    // 23P01 = exclusion violation: someone else took the slot a moment ago.
-    if (error.code === "23P01") return { ok: false, error: "That time has just been taken. Please choose another.", field: "start" };
-    console.error("createBooking", error);
+  let booking: Booking;
+  try {
+    [booking] = await db.insert(bookings).values(row).returning();
+  } catch (error) {
+    const code = postgresCode(error);
+    if (code === "23P01") return { ok: false, error: "That time has just been taken. Please choose another.", field: "start" };
+    console.error("Could not insert booking", code);
     return { ok: false, error: "We could not save your booking. Please try again." };
   }
-  const booking = data as Booking;
   if (free) await afterConfirmed(booking);
   return { ok: true, booking, needsPayment: !free };
 }
@@ -219,9 +219,9 @@ export async function afterConfirmed(b: Booking) {
   } catch {
     // Best-effort: the booking stands, the retry queue picks it up.
   }
-  const db = createAdminClient();
-  const { data: fresh } = await db.from("bookings").select("*").eq("id", b.id).maybeSingle();
-  const current = (fresh as Booking | null) ?? b;
+  const db = getDb();
+  const [fresh] = await db.select().from(bookings).where(eq(bookings.id, b.id));
+  const current = fresh ?? b;
   const msg = confirmationMessage(current, site, current.meeting_url ?? "", priv.phone_instructions);
   await notifyPatient(
     priv,
@@ -256,61 +256,72 @@ export async function settlePayment(args: {
   paidCurrency: string;
   providerReference?: string | null;
 }) {
-  const db = createAdminClient();
-  const { data } = await db.from("bookings").select("*").eq("reference", args.reference).maybeSingle();
-  if (!data) return { ok: false as const, reason: "unknown reference" };
-  const b = data as Booking;
-  if (b.payment_status === "paid") return { ok: true as const, booking: b, already: true };
-  // Gateway-only: bank transfers confirm on the dashboard after the doctor
-  // sees the money arrive. Reject gateway settle attempts for them so a
-  // stray verify never flips a transfer booking to paid.
-  if (b.payment_method === "bank_transfer") {
-    return { ok: false as const, reason: "bank_transfer settles on the dashboard" };
-  }
+  const result = await getDb().transaction(async (tx) => {
+    const [booking] = await tx.select().from(bookings)
+      .where(eq(bookings.reference, args.reference)).for("update");
+    if (!booking) return { outcome: "rejected", reason: "unknown reference" } as const;
+    if (booking.payment_method === "bank_transfer") {
+      return { outcome: "rejected", reason: "bank_transfer settles on the dashboard" } as const;
+    }
+    if (booking.payment_method !== args.provider) {
+      return { outcome: "rejected", reason: "unexpected payment provider" } as const;
+    }
+    if (booking.payment_status === "paid" || booking.payment_status === "refunded") {
+      return { outcome: "already", booking } as const;
+    }
+    if (!Number.isSafeInteger(args.paidAmountMinor) || args.paidAmountMinor < booking.amount_minor ||
+      typeof args.paidCurrency !== "string" || args.paidCurrency.toUpperCase() !== booking.currency) {
+      await tx.update(bookings).set({ payment_status: "failed" }).where(eq(bookings.id, booking.id));
+      return { outcome: "rejected", reason: "amount or currency mismatch" } as const;
+    }
 
-  if (args.paidAmountMinor < b.amount_minor || args.paidCurrency.toUpperCase() !== b.currency) {
-    await db.from("bookings").update({ payment_status: "failed" }).eq("id", b.id);
-    return { ok: false as const, reason: "amount or currency mismatch" };
-  }
+    const payment = {
+      payment_status: "paid" as const,
+      payment_reference: args.providerReference || args.reference,
+      paid_at: new Date().toISOString(),
+      hold_expires_at: null,
+    };
+    if (booking.status !== "cancelled") {
+      try {
+        // The savepoint isolates an exclusion conflict while the outer
+        // transaction retains the booking lock and can still record payment.
+        const [updated] = await tx.transaction((savepoint) =>
+          savepoint.update(bookings).set({ ...payment, status: "confirmed" })
+            .where(eq(bookings.id, booking.id)).returning(),
+        );
+        return { outcome: "confirmed", booking: updated } as const;
+      } catch (error) {
+        if (postgresCode(error) !== "23P01") throw error;
+      }
+    }
 
-  const patch = {
-    status: "confirmed" as const,
-    payment_status: "paid" as const,
-    payment_method: args.provider,
-    // Provider transaction id when the verify call returned one; otherwise
-    // our reference stays the refund key.
-    payment_reference: args.providerReference || args.reference,
-    paid_at: new Date().toISOString(),
-    hold_expires_at: null,
-  };
-  const { data: updated, error } = await db.from("bookings").update(patch).eq("id", b.id).select("*").single();
+    const [updated] = await tx.update(bookings).set({
+      ...payment,
+      status: "cancelled",
+      cancelled_reason: booking.cancelled_reason ?? "Paid after the slot was released",
+      cancelled_at: booking.cancelled_at ?? payment.paid_at,
+    }).where(eq(bookings.id, booking.id)).returning();
+    return { outcome: "lost", booking: updated } as const;
+  });
 
-  if (error?.code === "23P01") {
-    // The hold lapsed and another patient took the slot. The money is real,
-    // so record it and alert the doctor to rebook or refund.
-    await db
-      .from("bookings")
-      .update({ payment_status: "paid", payment_reference: args.providerReference || args.reference, paid_at: patch.paid_at })
-      .eq("id", b.id);
+  if (result.outcome === "rejected") return { ok: false as const, reason: result.reason };
+  if (result.outcome === "already") return { ok: true as const, booking: result.booking, already: true };
+  const booking: Booking = result.booking;
+  if (result.outcome === "lost") {
     await notifyDoctor(
-      `Action needed: paid booking ${b.reference} lost its slot`,
-      `${b.patient_name} paid after the hold expired and the time was taken. Rebook them or refund. Contact: ${b.patient_email}, ${b.patient_phone}`,
+      `Action needed: paid booking ${booking.reference} lost its slot`,
+      `${booking.patient_name} paid after the slot was released. Rebook them or refund. Contact: ${booking.patient_email}, ${booking.patient_phone}`,
     );
     return { ok: false as const, reason: "slot lost after payment" };
   }
-  if (error || !updated) return { ok: false as const, reason: "could not update booking" };
-
-  await afterConfirmed(updated as Booking);
-  return { ok: true as const, booking: updated as Booking, already: false };
+  await afterConfirmed(booking);
+  return { ok: true as const, booking, already: false };
 }
 
-export async function getBookingByToken(reference: string, token: string) {
-  const { data } = await createAdminClient().from("bookings").select("*").eq("reference", reference).maybeSingle();
-  if (!data) return null;
-  const b = data as Booking;
-  // Constant-time comparison avoids leaking the token through timing.
-  const { safeEqual } = await import("../crypto");
-  return safeEqual(b.access_token, token) ? b : null;
+export async function getBookingByToken(reference: string, token: string): Promise<Booking | null> {
+  if (!reference || !token) return null;
+  const [booking] = await getDb().select().from(bookings).where(eq(bookings.reference, reference));
+  return booking && safeEqual(booking.access_token, token) ? booking : null;
 }
 
 /**
@@ -330,24 +341,19 @@ export function refundDueMinor(booking: Booking, actor: "patient" | "doctor"): n
  * outcome. The refund key is the provider transaction id stored at settle
  * (`payment_reference`), falling back to our reference for rows settled
  * before the transaction id was stored. Takes the booking's `payment_method`
- * (paystack or flutterwave) and never throws: a refused API call resolves
+ * (paystack or flutterwave). A refused API call resolves
  * `manual` with a doctor alert, while a validation error (wrong method,
  * zero amount, never paid) records `failed`. Free bookings resolve
  * `succeeded` with no gateway call — nothing was ever charged.
  */
 export async function executeRefund(booking: Booking, amountMinor: number): Promise<RefundStatus> {
-  const db = createAdminClient();
+  const db = getDb();
   const record = async (status: RefundStatus, paymentStatus: Booking["payment_status"], refundAmountMinor?: number | null) => {
-    await db
-      .from("bookings")
-      .update({
-        refund_status: status,
-        payment_status: paymentStatus,
-        // Keep the owed amount on the row so markRefunded / markManualRefundComplete
-        // reconcile by reference — a second click never double-refunds.
-        ...(refundAmountMinor === undefined ? {} : { refund_amount_minor: refundAmountMinor }),
-      })
-      .eq("id", booking.id);
+    await db.update(bookings).set({
+      refund_status: status,
+      payment_status: paymentStatus,
+      ...(refundAmountMinor === undefined ? {} : { refund_amount_minor: refundAmountMinor }),
+    }).where(eq(bookings.id, booking.id));
     return status;
   };
   if (booking.refund_status === "succeeded") return "succeeded";
@@ -394,16 +400,24 @@ function terminalError(): Error {
   return new Error("That booking can no longer be moved. Please create a new booking instead.");
 }
 
-async function loadBookingForRules(bookingId: string, actor: "patient" | "doctor", actorUserId?: string) {
-  const { data } = await createAdminClient().from("bookings").select("*").eq("id", bookingId).maybeSingle();
-  if (!data) throw notFoundError();
-  const booking = data as Booking;
-  if (actor === "patient" && booking.user_id !== actorUserId) throw notFoundError();
+function bookingScope(bookingId: string, actor: "patient" | "doctor", actorUserId?: string) {
+  return and(eq(bookings.id, bookingId),
+    actor === "patient" ? (actorUserId ? eq(bookings.user_id, actorUserId) : sql`false`) : undefined);
+}
+
+async function loadBookingForRules(bookingId: string, actor: "patient" | "doctor", actorUserId?: string): Promise<Booking> {
+  const [booking] = await getDb().select().from(bookings).where(bookingScope(bookingId, actor, actorUserId));
+  if (!booking) throw notFoundError();
   return booking;
 }
 
+function unchangedBooking(booking: Booking, actor: "patient" | "doctor", actorUserId?: string) {
+  return and(bookingScope(booking.id, actor, actorUserId), eq(bookings.status, booking.status),
+    eq(bookings.start_at, booking.start_at), eq(bookings.payment_status, booking.payment_status));
+}
+
 /** The new start must pass the same grid + slot-free checks as a fresh booking. */
-async function assertSlotFree(service: Service, booking: Booking, newStartIso: string) {
+async function assertSlotFree(service: Pick<Service, "duration_minutes">, booking: Booking, newStartIso: string) {
   const { site } = await loadSettings();
   if (!isGridZoned(newStartIso, site.timezone)) {
     throw new Error("Times step every 15 minutes. Please choose an offered time.");
@@ -446,14 +460,11 @@ export async function rescheduleBooking(args: {
     if (!RESCHEDULABLE_DOCTOR.includes(booking.status)) throw terminalError();
   }
 
-  const db = createAdminClient();
-  const serviceRow = booking.service_id
-    ? await db.from("services").select("*").eq("id", booking.service_id).maybeSingle()
-    : { data: null };
-  const service = (serviceRow.data ?? {
-    id: booking.service_id ?? "",
-    duration_minutes: booking.duration_minutes,
-  }) as Service;
+  const db = getDb();
+  const [serviceRow] = booking.service_id
+    ? await db.select({ duration_minutes: services.duration_minutes }).from(services).where(eq(services.id, booking.service_id))
+    : [];
+  const service = serviceRow ?? { duration_minutes: booking.duration_minutes };
   const { start, duration } = await assertSlotFree(service, booking, args.newStartIso);
 
   const patch = {
@@ -464,9 +475,15 @@ export async function rescheduleBooking(args: {
     // old slot. Centralised here so patient and doctor moves both reset.
     reminders_sent: {},
   };
-  const { data: updated, error } = await db.from("bookings").update(patch).eq("id", booking.id).select("*").single();
-  if (error || !updated) throw new Error("We could not move your booking. Please try again.");
-  const moved = updated as Booking;
+  let moved: Booking;
+  try {
+    [moved] = await db.update(bookings).set(patch)
+      .where(unchangedBooking(booking, args.actor, args.actorUserId)).returning();
+  } catch (error) {
+    if (postgresCode(error) === "23P01") throw new Error("That time has just been taken. Please choose another.");
+    throw new Error("We could not move your booking. Please try again.");
+  }
+  if (!moved) throw new Error("We could not move your booking. Please try again.");
 
   if (args.sync) {
     try {
@@ -489,6 +506,7 @@ export async function cancelBooking(args: {
   actor: "patient" | "doctor";
   actorUserId?: string;
   sync?: CalendarSyncHooks;
+  reason?: string;
 }): Promise<{ ok: true; refundMinor: number }> {
   const booking = await loadBookingForRules(args.bookingId, args.actor, args.actorUserId);
 
@@ -505,19 +523,22 @@ export async function cancelBooking(args: {
   const refundMinor = refundDueMinor(booking, args.actor);
   const patch = {
     status: "cancelled" as const,
-    cancelled_by: args.actor as Booking["cancelled_by"],
+    cancelled_by: args.actor,
+    cancelled_at: new Date().toISOString(),
+    ...(args.reason ? { cancelled_reason: args.reason } : {}),
+    ...(booking.google_event_id ? { calendar_status: "pending" as const } : {}),
     refund_amount_minor: refundMinor,
     refund_status: "none" as const,
     hold_expires_at: null,
   };
-  const { data: updated, error } = await createAdminClient()
-    .from("bookings")
-    .update(patch)
-    .eq("id", booking.id)
-    .select("*")
-    .single();
-  if (error || !updated) throw new Error("We could not cancel your booking. Please try again.");
-  const cancelled = updated as Booking;
+  let cancelled: Booking;
+  try {
+    [cancelled] = await getDb().update(bookings).set(patch)
+      .where(unchangedBooking(booking, args.actor, args.actorUserId)).returning();
+  } catch {
+    throw new Error("We could not cancel your booking. Please try again.");
+  }
+  if (!cancelled) throw new Error("We could not cancel your booking. Please try again.");
 
   if (args.sync) {
     try {
