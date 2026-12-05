@@ -1,11 +1,13 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, CalendarClock, ShieldCheck, Video } from "lucide-react";
+import { ArticleImage } from "@/components/site/article-image";
 import { Button } from "@/components/ui/button";
 import { Price } from "@/components/site/price";
 import { getPosts, getServices, getSite } from "@/lib/data";
 import { nextAvailable } from "@/lib/booking/next";
-import { siteUrl } from "@/lib/utils";
+import { absoluteSiteUrl, articlePath, serializeJsonLd, siteImageUrl, websiteMetadata } from "@/lib/site-metadata";
 
 const PROOF = [
   { k: "Training", v: "Resident Doctor, Family Medicine, Lagos University Teaching Hospital" },
@@ -13,6 +15,15 @@ const PROOF = [
   { k: "Recognition", v: "Doctor of the Year 2022, Solid Rock Hospital" },
   { k: "Life support", v: "BLS and ACLS certified, 2024" },
 ];
+
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getSite();
+  const title = `${site.doctor_name}, ${site.specialty}`;
+  return {
+    ...websiteMetadata(site, "/", title, site.seo_description || site.tagline),
+    title: { absolute: title },
+  };
+}
 
 export default async function HomePage() {
   const [site, services, posts] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 })]);
@@ -23,15 +34,15 @@ export default async function HomePage() {
     "@type": "Physician",
     name: site.doctor_name,
     medicalSpecialty: "Family medicine",
-    url: siteUrl(),
-    image: `${siteUrl()}${site.photo_url ?? "/images/doctor.jpg"}`,
+    url: absoluteSiteUrl("/"),
+    image: siteImageUrl(site),
     description: site.short_bio,
     availableService: services.map((s) => ({ "@type": "MedicalProcedure", name: s.name })),
   };
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }} />
 
       {/* Hero */}
       <section className="relative overflow-hidden">
@@ -202,18 +213,15 @@ export default async function HomePage() {
             </div>
             <div className="mt-14 grid gap-x-8 gap-y-12 md:grid-cols-3">
               {posts.map((p) => (
-                <Link key={p.id} href={`/articles/${p.slug}`} className="group block">
+                <Link key={p.id} href={articlePath(p.slug)} className="group block">
                   <div className="aspect-[4/3] overflow-hidden rounded-2xl bg-mint-100">
-                    {p.cover_url && (
-                      <Image
-                        src={p.cover_url}
-                        alt={p.cover_alt ?? ""}
-                        width={800}
-                        height={600}
-                        sizes="(min-width: 768px) 33vw, 100vw"
-                        className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                      />
-                    )}
+                    <ArticleImage
+                      post={p}
+                      width={800}
+                      height={600}
+                      sizes="(min-width: 768px) 33vw, 100vw"
+                      className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
                   </div>
                   {p.category && <p className="mt-5 text-sm font-semibold text-coral-700">{p.category}</p>}
                   <h3 className="mt-1.5 font-display text-2xl font-semibold leading-tight group-hover:underline">{p.title}</h3>

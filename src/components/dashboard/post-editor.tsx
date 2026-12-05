@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { MediaPicker } from "@/components/dashboard/media-library";
 import { RichEditor, type EditorValue } from "@/components/editor/rich-editor";
 import { deletePost, savePost } from "@/app/dashboard/actions";
+import { isArticleImageUrl } from "@/lib/article-urls";
 import { IMAGE_TYPES, type MediaItem } from "@/lib/media/types";
 import { uploadEditorialMedia } from "@/lib/upload";
 import type { Post } from "@/lib/types";
@@ -26,11 +27,15 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const [slug, setSlug] = useState(post?.slug ?? "");
   const [excerpt, setExcerpt] = useState(post?.excerpt ?? "");
   const [cover, setCover] = useState(post?.cover_url ?? "");
+  const [coverMediaId, setCoverMediaId] = useState(post?.cover_media_id ?? null);
   const [coverAlt, setCoverAlt] = useState(post?.cover_alt ?? "");
   const [category, setCategory] = useState(post?.category ?? "");
   const [tags, setTags] = useState((post?.tags ?? []).join(", "));
   const [seoTitle, setSeoTitle] = useState(post?.seo_title ?? "");
   const [seoDesc, setSeoDesc] = useState(post?.seo_description ?? "");
+  const [ogTitle, setOgTitle] = useState(post?.og_title ?? "");
+  const [ogDesc, setOgDesc] = useState(post?.og_description ?? "");
+  const [ogImage, setOgImage] = useState(post?.og_image_url ?? "");
   const [uploading, setUploading] = useState(false);
   const coverUpload = useRef<{ superseded: boolean }>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
@@ -46,14 +51,17 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
         excerpt,
         cover_url: cover || null,
         cover_alt: coverAlt || null,
+        cover_media_id: coverMediaId,
         content_html: body.current.html,
         content_json: body.current.json,
         category: category || null,
         tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
         seo_title: seoTitle || null,
         seo_description: seoDesc || null,
+        og_title: ogTitle || null,
+        og_description: ogDesc || null,
+        og_image_url: ogImage || null,
         status: next,
-        published_at: post?.published_at ?? null,
       });
       if (!r.ok) return void toast.error(r.error);
       toast.success(r.message ?? "Saved");
@@ -67,6 +75,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
 
   function setCoverFromMedia(item: MediaItem, useLibraryAlt = true) {
     setCover(item.url);
+    setCoverMediaId(item.id);
     if (useLibraryAlt) setCoverAlt(item.alt);
   }
 
@@ -117,6 +126,11 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           <Button variant="outline" disabled={pending} onClick={() => save("draft")}>
             {status === "published" ? "Unpublish and save as draft" : "Save draft"}
           </Button>
+          {id && (
+            <Link href={`/dashboard/articles/${id}/preview`} prefetch={false} className="text-center text-sm font-semibold text-coral-700 underline underline-offset-4">
+              Preview saved article
+            </Link>
+          )}
           {post && status === "published" && (
             <Link href={`/articles/${post.slug}`} target="_blank" className="text-center text-sm font-semibold text-coral-700 underline underline-offset-4">
               View on the site
@@ -143,7 +157,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
 
         <div className="grid gap-3 rounded-2xl border bg-card p-5">
           <p className="font-semibold">Cover image</p>
-          {cover ? (
+          {isArticleImageUrl(cover) ? (
             <div className="relative aspect-[16/10] overflow-hidden rounded-xl bg-mint-100">
               <Image src={cover} alt="" fill sizes="320px" className="object-cover" unoptimized />
             </div>
@@ -175,6 +189,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           <Field label="Or paste an image link" htmlFor="cover-url">
             <Input id="cover-url" value={cover} onChange={(e) => {
               if (coverUpload.current) coverUpload.current.superseded = true;
+              setCoverMediaId(null);
               setCover(e.target.value);
             }} placeholder="https://" inputMode="url" />
           </Field>
@@ -197,16 +212,25 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
         </div>
 
         <details className="rounded-2xl border bg-card p-5">
-          <summary className="cursor-pointer font-semibold">Search appearance</summary>
+          <summary className="cursor-pointer font-semibold">Search and sharing</summary>
           <div className="mt-4 grid gap-4">
-            <Field label="Web address ending" htmlFor="slug" hint="Leave empty to build it from the title.">
-              <Input id="slug" value={slug} onChange={(e) => setSlug(e.target.value)} maxLength={90} />
+            <Field label="Web address ending" htmlFor="slug" hint={id ? "This address stays fixed after the first save." : "Leave empty to build it from the title."}>
+              <Input id="slug" value={slug} readOnly={!!id} onChange={(e) => setSlug(e.target.value)} maxLength={90} />
             </Field>
             <Field label="Search title" htmlFor="seo-t">
               <Input id="seo-t" value={seoTitle} onChange={(e) => setSeoTitle(e.target.value)} maxLength={120} />
             </Field>
             <Field label="Search description" htmlFor="seo-d">
               <Textarea id="seo-d" rows={3} value={seoDesc} onChange={(e) => setSeoDesc(e.target.value)} maxLength={300} />
+            </Field>
+            <Field label="Social title" htmlFor="og-t" hint="Defaults to the search title or article title.">
+              <Input id="og-t" value={ogTitle} onChange={(e) => setOgTitle(e.target.value)} maxLength={120} />
+            </Field>
+            <Field label="Social description" htmlFor="og-d" hint="Defaults to the search description or summary.">
+              <Textarea id="og-d" rows={3} value={ogDesc} onChange={(e) => setOgDesc(e.target.value)} maxLength={300} />
+            </Field>
+            <Field label="Social image URL" htmlFor="og-image" hint="Defaults to the cover image.">
+              <Input id="og-image" value={ogImage} onChange={(e) => setOgImage(e.target.value)} placeholder="https://" inputMode="url" maxLength={600} />
             </Field>
           </div>
         </details>

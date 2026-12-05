@@ -84,6 +84,7 @@ export interface Post {
   title: string;
   excerpt: string;
   cover_url: string | null;
+  cover_media_id: string | null;
   cover_alt: string | null;
   content_html: string;
   content_json: unknown;
@@ -93,6 +94,9 @@ export interface Post {
   tags: string[];
   seo_title: string | null;
   seo_description: string | null;
+  og_title: string | null;
+  og_description: string | null;
+  og_image_url: string | null;
   reading_minutes: number;
   created_at: string;
   updated_at: string;

@@ -1,4 +1,5 @@
-import { Node, mergeAttributes } from "@tiptap/core";
+import { isEmbedFrame, isEmbedVideo } from "@/lib/embed";
+import { Node } from "@tiptap/core";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -30,15 +31,19 @@ export const VideoEmbed = Node.create({
         getAttrs: (el) => {
           const e = el as HTMLElement;
           const src = e.getAttribute("data-src") ?? "";
-          return src ? { src, kind: e.getAttribute("data-kind") === "video" ? "video" : "iframe" } : false;
+          const kind = e.getAttribute("data-kind") === "video" ? "video" : "iframe";
+          const valid = kind === "video" ? isEmbedVideo(src) : isEmbedFrame(src);
+          return valid ? { src, kind } : false;
         },
       },
     ];
   },
 
-  renderHTML({ node, HTMLAttributes }) {
+  renderHTML({ node }) {
     const { src, kind } = node.attrs as { src: string; kind: "iframe" | "video" };
-    const wrapper = mergeAttributes(HTMLAttributes, { "data-video-embed": "", "data-src": src, "data-kind": kind });
+    const valid = typeof src === "string" && (kind === "video" ? isEmbedVideo(src) : kind === "iframe" && isEmbedFrame(src));
+    if (!valid) return ["div"];
+    const wrapper = { "data-video-embed": "", "data-src": src, "data-kind": kind };
     if (kind === "video") return ["div", wrapper, ["video", { src, controls: "true", preload: "metadata", playsinline: "true" }]];
     return [
       "div",

@@ -18,16 +18,6 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(siteUrl()),
     title: { default: title, template: `%s | ${site.short_name}` },
-    description: site.seo_description ?? site.tagline,
-    openGraph: {
-      type: "website",
-      siteName: site.doctor_name,
-      title,
-      description: site.seo_description ?? site.tagline,
-      images: [{ url: site.photo_url ?? "/images/doctor.jpg" }],
-    },
-    twitter: { card: "summary_large_image" },
-    alternates: { canonical: "/" },
   };
 }
 

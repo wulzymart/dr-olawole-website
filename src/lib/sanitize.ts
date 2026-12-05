@@ -1,7 +1,6 @@
 import sanitizeHtml from "sanitize-html";
 
-const YT = /^https:\/\/(www\.)?(youtube-nocookie\.com|youtube\.com)\/embed\/[\w-]{6,}(\?[\w=&%.-]*)?$/;
-const VIMEO = /^https:\/\/player\.vimeo\.com\/video\/\d+(\?[\w=&%.-]*)?$/;
+import { isEmbedFrame, isEmbedVideo } from "./embed";
 
 /**
  * Allow-list sanitiser for article and note HTML. Article bodies are written
@@ -25,6 +24,7 @@ export function sanitizeRich(html: string): string {
       video: ["src", "controls", "preload", "poster", "playsinline"],
       source: ["src", "type"],
     },
+    allowProtocolRelative: false,
     allowedStyles: { "*": { "text-align": [/^(left|center|right|justify)$/] } },
     allowedSchemes: ["https", "http", "mailto", "tel"],
     allowedSchemesByTag: { img: ["https", "http"], iframe: ["https"], video: ["https"], source: ["https"] },
@@ -34,11 +34,17 @@ export function sanitizeRich(html: string): string {
         attribs: { ...attribs, rel: "noopener noreferrer nofollow", target: /^https?:/.test(attribs.href ?? "") ? "_blank" : "_self" },
       }),
       img: (tag, attribs) => ({ tagName: "img", attribs: { ...attribs, loading: "lazy" } }),
+      div: (tagName, attribs) => {
+        const src = attribs["data-src"] ?? "";
+        const kind = attribs["data-kind"];
+        const safe = kind === "video" ? isEmbedVideo(src) : kind === "iframe" && isEmbedFrame(src);
+        return { tagName, attribs: safe && "data-video-embed" in attribs ? attribs : {} };
+      },
     },
     exclusiveFilter: (frame) => {
       if (frame.tag === "iframe") {
         const src = frame.attribs.src ?? "";
-        return !(YT.test(src) || VIMEO.test(src)); // only known video hosts may be embedded
+        return !isEmbedFrame(src);
       }
       return false;
     },

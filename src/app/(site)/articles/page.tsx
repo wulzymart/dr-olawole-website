@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { ArticleImage } from "@/components/site/article-image";
 import Link from "next/link";
 import { DateTime } from "luxon";
-import { getCategories, getPosts } from "@/lib/data";
+import { getCategories, getPosts, getSite } from "@/lib/data";
+import { articlePath, websiteMetadata } from "@/lib/site-metadata";
 import { cn } from "@/lib/utils";
 
-export const metadata: Metadata = {
-  title: "Articles",
-  description: "Evidence-based health articles on prevention, long-term conditions, lifestyle and common myths.",
-  alternates: { canonical: "/articles" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return websiteMetadata(await getSite(), "/articles", "Articles",
+    "Evidence-based health articles on prevention, long-term conditions, lifestyle and common myths.");
+}
 
 export default async function ArticlesPage({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
   const { category } = await searchParams;
@@ -49,11 +49,9 @@ export default async function ArticlesPage({ searchParams }: { searchParams: Pro
       ) : (
         <>
           {lead && (
-            <Link href={`/articles/${lead.slug}`} className="group mt-14 grid gap-8 lg:grid-cols-[1.25fr_1fr] lg:items-center lg:gap-14">
+            <Link href={articlePath(lead.slug)} className="group mt-14 grid gap-8 lg:grid-cols-[1.25fr_1fr] lg:items-center lg:gap-14">
               <div className="aspect-[16/10] overflow-hidden rounded-3xl bg-mint-100">
-                {lead.cover_url && (
-                  <Image src={lead.cover_url} alt={lead.cover_alt ?? ""} width={1200} height={750} priority sizes="(min-width: 1024px) 55vw, 100vw" className="size-full object-cover transition-transform duration-700 group-hover:scale-[1.02]" />
-                )}
+                <ArticleImage post={lead} width={1200} height={750} preload sizes="(min-width: 1024px) 55vw, 100vw" className="size-full object-cover transition-transform duration-700 group-hover:scale-[1.02]" />
               </div>
               <div>
                 {lead.category && <p className="text-sm font-semibold text-coral-700">{lead.category}</p>}
@@ -65,11 +63,9 @@ export default async function ArticlesPage({ searchParams }: { searchParams: Pro
           )}
           <div className="mt-16 grid gap-x-8 gap-y-14 border-t border-border pt-14 md:grid-cols-2 lg:grid-cols-3">
             {rest.map((p) => (
-              <Link key={p.id} href={`/articles/${p.slug}`} className="group block">
+              <Link key={p.id} href={articlePath(p.slug)} className="group block">
                 <div className="aspect-[4/3] overflow-hidden rounded-2xl bg-mint-100">
-                  {p.cover_url && (
-                    <Image src={p.cover_url} alt={p.cover_alt ?? ""} width={800} height={600} sizes="(min-width: 1024px) 33vw, (min-width: 768px) 50vw, 100vw" className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
-                  )}
+                  <ArticleImage post={p} width={800} height={600} sizes="(min-width: 1024px) 33vw, (min-width: 768px) 50vw, 100vw" className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
                 </div>
                 {p.category && <p className="mt-5 text-sm font-semibold text-coral-700">{p.category}</p>}
                 <h3 className="mt-1.5 font-display text-2xl font-semibold leading-tight group-hover:underline">{p.title}</h3>

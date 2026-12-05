@@ -15,7 +15,10 @@ import { notifyPatient } from "@/lib/notify/send";
 import { REMINDER_OFFSETS } from "@/lib/notify/reminders";
 import { majorToMinor } from "@/lib/money";
 import { readingMinutes, slugify } from "@/lib/utils";
-import { sanitizeRich } from "@/lib/sanitize";
+import { sanitizeRich, toPlainText } from "@/lib/sanitize";
+import { readArticleDocument } from "@/lib/article-content";
+import { isArticleImageUrl } from "@/lib/article-urls";
+import { getEditorialMedia } from "@/lib/media/storage";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
@@ -429,12 +432,17 @@ export async function saveDateHours(raw: unknown): Promise<ActionResult> {
 /* ------------------------------------------------------------------ */
 /* Articles                                                            */
 /* ------------------------------------------------------------------ */
+const articleImageInput = z.string().trim().max(600)
+  .refine((value) => !value || isArticleImageUrl(value), "Enter an HTTPS image link or choose an image from the library.")
+  .nullish();
+
 const postSchema = z.object({
   id: z.uuid().optional(),
   title: z.string().trim().min(3, "Give the article a title").max(160),
   slug: z.string().trim().max(90).optional(),
   excerpt: z.string().trim().max(300),
-  cover_url: z.string().trim().max(600).nullable(),
+  cover_url: articleImageInput,
+  cover_media_id: z.uuid().nullish(),
   cover_alt: z.string().trim().max(200).nullable(),
   content_html: z.string().max(400_000),
   content_json: z.unknown(),
@@ -442,8 +450,10 @@ const postSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(40)).max(12),
   seo_title: z.string().trim().max(120).nullable(),
   seo_description: z.string().trim().max(300).nullable(),
+  og_title: z.string().trim().max(120).nullish(),
+  og_description: z.string().trim().max(300).nullish(),
+  og_image_url: articleImageInput,
   status: z.enum(["draft", "published"]),
-  published_at: z.string().nullable(),
 });
 
 export async function savePost(raw: unknown): Promise<ActionResult> {
@@ -451,44 +461,78 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
   const p = postSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const d = p.data;
-  if (d.status === "published" && !d.content_html.replace(/<[^>]*>/g, "").trim()) return fail("Write something before publishing.");
-
   const html = sanitizeRich(d.content_html);
-  let publishedAt: string | null = null;
-  if (d.status === "published") publishedAt = d.published_at ? new Date(d.published_at).toISOString() : new Date().toISOString();
+  const hasMedia = /<(?:img|iframe|video|source)\b[^>]*\bsrc="[^"]+"/.test(html);
+  if (d.status === "published" && !hasMedia && !toPlainText(html).replace(/&nbsp;/gi, "").trim()) {
+    return fail("Write something before publishing.");
+  }
+  let document;
+  try {
+    document = readArticleDocument(d.content_json);
+  } catch {
+    return fail("Check the article body for an unsupported image, link or video.");
+  }
+
+  const mediaId = (url: string | null | undefined) => {
+    if (!url?.startsWith("/")) return undefined;
+    return new URL(url, "https://local.invalid").pathname.match(/^\/media\/([^/]+)\/?$/)?.[1];
+  };
+  let coverItem;
+  let socialItem;
+  try {
+    const coverId = d.cover_media_id ?? mediaId(d.cover_url);
+    const socialId = mediaId(d.og_image_url);
+    if (coverId) {
+      coverItem = await getEditorialMedia(coverId, "image");
+      if (!coverItem) return fail("Choose a completed cover image from the media library.");
+    }
+    if (socialId) {
+      socialItem = coverItem?.id === socialId ? coverItem : await getEditorialMedia(socialId, "image");
+      if (!socialItem) return fail("Choose a completed image for social sharing.");
+    }
+  } catch {
+    return fail("Could not check the article images.");
+  }
 
   const row = {
     title: d.title,
     excerpt: d.excerpt,
-    cover_url: d.cover_url || null,
+    cover_url: coverItem?.url ?? (d.cover_url || null),
+    cover_media_id: coverItem?.id ?? null,
     cover_alt: d.cover_alt || null,
     content_html: html,
-    content_json: d.content_json ?? null,
+    content_json: document,
     category: d.category || null,
     tags: d.tags,
     seo_title: d.seo_title || null,
     seo_description: d.seo_description || null,
+    og_title: d.og_title || null,
+    og_description: d.og_description || null,
+    og_image_url: socialItem?.url ?? (d.og_image_url || null),
     status: d.status,
-    published_at: publishedAt,
     reading_minutes: readingMinutes(html),
   };
 
   let id = d.id;
   let slug = "";
+  const publishedAt = d.status === "published" ? sql`now()` : null;
   if (id) {
     try {
-      const [current] = await getDb().select({ slug: posts.slug }).from(posts).where(eq(posts.id, id));
-      slug = d.slug ? slugify(d.slug) : (current?.slug ?? slugify(d.title));
-      await getDb().update(posts).set({ ...row, slug }).where(eq(posts.id, id));
-    } catch (error) {
-      return fail(postgresCode(error) === "23505" ? "Another article already uses that web address." : "Could not save the article.");
+      const [saved] = await getDb().update(posts).set({
+        ...row,
+        published_at: d.status === "published" ? sql`coalesce(${posts.published_at}, now())` : null,
+      }).where(eq(posts.id, id)).returning({ slug: posts.slug });
+      if (!saved) return fail("This article could not be found.");
+      slug = saved.slug;
+    } catch {
+      return fail("Could not save the article.");
     }
   } else {
     const base = slugify(d.slug || d.title) || "article";
     for (let i = 0; i < 6 && !id; i++) {
       slug = i === 0 ? base : `${base}-${i + 1}`;
       try {
-        const [created] = await getDb().insert(posts).values({ ...row, slug }).returning({ id: posts.id });
+        const [created] = await getDb().insert(posts).values({ ...row, slug, published_at: publishedAt }).returning({ id: posts.id });
         id = created.id;
       } catch (error) {
         if (postgresCode(error) !== "23505") return fail("Could not save the article.");
@@ -496,6 +540,8 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
     }
     if (!id) return fail("That web address is taken. Edit it and try again.");
   }
+  revalidatePath("/dashboard/articles");
+  revalidatePath(`/dashboard/articles/${id}/preview`);
   revalidatePath("/articles");
   revalidatePath(`/articles/${slug}`);
   revalidatePath("/");

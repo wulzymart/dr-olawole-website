@@ -2,10 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
-import TextAlign from "@tiptap/extension-text-align";
 import CharacterCount from "@tiptap/extension-character-count";
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered,
@@ -18,7 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { VideoEmbed } from "./video-embed";
+import { articleExtensions } from "./article-extensions";
 import { toEmbedUrl } from "@/lib/embed";
 import { IMAGE_TYPES, VIDEO_TYPES, type MediaItem } from "@/lib/media/types";
 import { uploadEditorialMedia } from "@/lib/upload";
@@ -57,10 +54,7 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
   const editor = useEditor({
     immediatelyRender: false, // avoids a server/client mismatch in Next.js
     extensions: [
-      StarterKit.configure({ heading: { levels: [2, 3] }, link: { openOnClick: false, autolink: true, defaultProtocol: "https" } }),
-      Image.configure({ allowBase64: false }),
-      VideoEmbed,
-      TextAlign.configure({ types: ["heading", "paragraph"] }),
+      ...articleExtensions(),
       Placeholder.configure({ placeholder }),
       CharacterCount,
     ],
@@ -86,7 +80,11 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
         return false;
       },
     },
-    onUpdate: ({ editor }) => onChange({ html: editor.getHTML(), json: editor.getJSON() }),
+    onUpdate: ({ editor }) => {
+      // ProseMirror's attribute objects need plain prototypes for React server actions.
+      const json: unknown = JSON.parse(JSON.stringify(editor.getJSON()));
+      onChange({ html: editor.getHTML(), json });
+    },
   });
 
   const insertUpload = useCallback(
@@ -331,7 +329,7 @@ function VideoDialog({ open, onClose, editor, onUpload }: { open: boolean; onClo
           onSubmit={(e) => {
             e.preventDefault();
             const embed = toEmbedUrl(url);
-            if (!embed) return toast.error("That link is not supported. Use YouTube, Vimeo or a direct .mp4 link.");
+            if (!embed) return toast.error("That link is not supported. Use YouTube, Vimeo or a direct MP4 or WebM link.");
             editor.chain().focus().setVideoEmbed(embed).run();
             close();
           }}

@@ -4,12 +4,13 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { getSite } from "@/lib/data";
 import { sanitizeRich } from "@/lib/sanitize";
+import { websiteMetadata } from "@/lib/site-metadata";
 
-export const metadata: Metadata = {
-  title: "About",
-  description: "Background, training and approach of Dr Olawole Olawale Martins, a Resident Doctor in Family Medicine at LUTH.",
-  alternates: { canonical: "/about" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getSite();
+  return websiteMetadata(site, "/about", "About",
+    `Learn about the background, training and approach of ${site.doctor_name}, ${site.specialty}.`);
+}
 
 export default async function AboutPage() {
   const site = await getSite();

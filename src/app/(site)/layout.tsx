@@ -3,7 +3,7 @@ import { Footer } from "@/components/site/footer";
 import { CurrencyProvider } from "@/components/site/price";
 import { getSite } from "@/lib/data";
 
-export const revalidate = 300;
+export const dynamic = "force-dynamic";
 
 export default async function SiteLayout({ children }: { children: React.ReactNode }) {
   const site = await getSite();

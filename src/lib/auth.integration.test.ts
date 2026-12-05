@@ -7,6 +7,9 @@ import { eq, sql } from "drizzle-orm";
 import { DateTime } from "luxon";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import ArticlePage, { generateMetadata as articleMetadata } from "@/app/(site)/articles/[slug]/page";
+import ArticlePreview from "@/app/dashboard/articles/[id]/preview/page";
+import sitemap from "@/app/sitemap";
 import AccountLayout from "@/app/account/layout";
 import AccountPage from "@/app/account/page";
 import { signIn } from "@/app/login/actions";
@@ -15,7 +18,7 @@ import { POST as paystackWebhook } from "@/app/api/webhooks/paystack/route";
 import { GET as checkoutCallback } from "@/app/booking/callback/route";
 import { GET as maintenance } from "@/app/api/cron/maintenance/route";
 import { cancelAction } from "@/app/actions/booking";
-import { markRefunded, saveDateHours, saveWeeklyHours } from "@/app/dashboard/actions";
+import { markRefunded, saveDateHours, savePost, saveWeeklyHours } from "@/app/dashboard/actions";
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import BookingsPage from "@/app/dashboard/bookings/page";
@@ -31,7 +34,7 @@ import { initializeAdmin, getBootstrapAdmin } from "./auth-bootstrap";
 import { claimAdminSignIn, claimPatientAuth, claimVerificationEmail } from "./auth-attempt-limit";
 import { getAuth, signInAdminWithPassword } from "./better-auth";
 import { getDb } from "./db";
-import { account, admins, appConfig, authAttemptLimits, availabilityExceptions, availabilityRules, bookings, consultationRecords, integrationSecrets, paymentEvents, posts, privateSettings, services, siteSettings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
+import { account, admins, appConfig, authAttemptLimits, availabilityExceptions, availabilityRules, bookings, consultationRecords, integrationSecrets, media, paymentEvents, posts, privateSettings, services, siteSettings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
 import { notifyDoctor, notifyPatient, sendAuthEmail } from "./notify/send";
 import { getPatientBooking, getPatientBookings, getPatientProfile, linkGuestBookingsToUser, requirePatient, tryClaimGuestBookingsForEmail } from "./patient-auth";
 import { claimPasswordResetRequest } from "./password-reset-limit";
@@ -41,7 +44,10 @@ const requestHeaders = new Headers();
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
-vi.mock("next/navigation", () => ({ redirect: (path: string) => { throw new Error(`redirect ${path}`); } }));
+vi.mock("next/navigation", () => ({
+  redirect: (path: string) => { throw new Error(`redirect ${path}`); },
+  notFound: () => { throw new Error("not found"); },
+}));
 vi.mock("./notify/send", () => ({ sendAuthEmail: vi.fn(async () => ({ ok: true })), notifyDoctor: vi.fn(), notifyPatient: vi.fn() }));
 
 const exec = promisify(execFile);
@@ -187,6 +193,158 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     expect(await getPost("visible")).toMatchObject({ content_html: "<p>Public</p>" });
     expect(await getPost("scheduled")).toBeNull();
     expect(await getPost("draft")).toBeNull();
+    expect((await sitemap()).map(({ url }) => url)).toEqual([
+      `${origin}/`, `${origin}/about`, `${origin}/book`, `${origin}/articles`, `${origin}/articles/visible`,
+    ]);
+  });
+
+  const articleInput = {
+    title: "A new article",
+    slug: "a-chosen-address",
+    excerpt: "An article summary",
+    cover_url: null,
+    cover_alt: null,
+    content_html: "<p>Article body.</p>",
+    content_json: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Article body." }] }] },
+    category: "Prevention",
+    tags: ["health"],
+    seo_title: null,
+    seo_description: null,
+    status: "draft",
+    published_at: null,
+  };
+
+  it("publishes at the saved address and removes access when moved back to draft", async () => {
+    await expect(savePost(articleInput)).rejects.toThrow("redirect /login");
+    await initializeAdmin(getDb());
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const draft = await savePost(articleInput);
+    expect(draft).toMatchObject({ ok: true, slug: "a-chosen-address" });
+    if (!draft.ok) throw new Error(draft.error);
+    expect(await getPost("a-chosen-address")).toBeNull();
+    await expect(ArticlePage({ params: Promise.resolve({ slug: "a-chosen-address" }) })).rejects.toThrow("not found");
+    expect((await sitemap()).map(({ url }) => url)).not.toContain(`${origin}/articles/a-chosen-address`);
+
+    const published = await savePost({
+      ...articleInput, id: draft.id, status: "published", title: "Edited title", slug: "different-address",
+    });
+    expect(published).toMatchObject({ ok: true, slug: "a-chosen-address" });
+    const post = await getPost("a-chosen-address");
+    expect(post).toMatchObject({ title: "Edited title", content_html: "<p>Article body.</p>" });
+    expect(await getPost("different-address")).toBeNull();
+    expect((await sitemap()).map(({ url }) => url)).toContain(`${origin}/articles/a-chosen-address`);
+    expect((await getPosts({ category: "Prevention" })).map(({ slug }) => slug)).toEqual(["a-chosen-address"]);
+
+    await savePost({ ...articleInput, id: draft.id, status: "published", title: "Edited again" });
+    expect((await getPost("a-chosen-address"))?.published_at).toBe(post?.published_at);
+    await savePost({ ...articleInput, id: draft.id });
+    expect(await getPost("a-chosen-address")).toBeNull();
+    expect(await getPosts()).toEqual([]);
+  });
+
+  it("shows the saved draft preview to the administrator only", async () => {
+    const db = getDb();
+    await initializeAdmin(db);
+    const [post] = await db.insert(posts).values({
+      slug: "preview-only", title: "Private draft", content_html: "<p>Preview body.</p>",
+    }).returning();
+    const props = { params: Promise.resolve({ id: post.id }) };
+    await expect(ArticlePreview(props)).rejects.toThrow("redirect /login");
+    await getAuth().api.signUpEmail({ body: { name: "Patient", email: patientEmail, password: patientPassword } });
+    await db.update(user).set({ emailVerified: true }).where(eq(user.email, patientEmail));
+    requestHeaders.set("cookie", await authenticate(patientEmail, patientPassword));
+    await expect(ArticlePreview(props)).rejects.toThrow("redirect /login?error=not-admin");
+
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const html = renderToStaticMarkup(await ArticlePreview(props));
+    expect(html).toContain("<p>Preview body.</p>");
+    expect(html).not.toContain("application/ld+json");
+  });
+
+  it("stores completed featured images and social overrides and rejects pending images", async () => {
+    const db = getDb();
+    await initializeAdmin(db);
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const uploadedBy = (await getBootstrapAdmin())!.userId;
+    const complete = randomUUID();
+    const pending = randomUUID();
+    await db.insert(media).values([
+      { id: complete, object_key: `editorial/${complete}`, uploaded_by: uploadedBy, name: "cover.png",
+        content_type: "image/png", size: 100, completed_at: new Date().toISOString(), object_etag: "fixture-etag" },
+      { id: pending, object_key: `editorial/${pending}`, uploaded_by: uploadedBy, name: "pending.png",
+        content_type: "image/png", size: 100 },
+    ]);
+    expect(await savePost({ ...articleInput, cover_media_id: pending })).toMatchObject({ ok: false });
+    expect(await savePost({ ...articleInput, cover_url: `/media/${pending}` })).toMatchObject({ ok: false });
+    expect(await savePost({ ...articleInput, og_image_url: "//external.example/image.png" })).toMatchObject({ ok: false });
+
+    const result = await savePost({
+      ...articleInput, cover_media_id: complete, cover_alt: "Cover alt", status: "published",
+      og_title: "Share title", og_description: "Share description", og_image_url: "https://images.example/share.png",
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(await getPost("a-chosen-address")).toMatchObject({
+      cover_media_id: complete, cover_url: `/media/${complete}`, cover_alt: "Cover alt",
+      og_title: "Share title", og_description: "Share description", og_image_url: "https://images.example/share.png",
+    });
+    expect(await articleMetadata({ params: Promise.resolve({ slug: "a-chosen-address" }) })).toMatchObject({
+      title: "A new article",
+      description: "An article summary",
+      openGraph: {
+        title: "Share title", description: "Share description", images: [{ url: "https://images.example/share.png" }],
+      },
+      twitter: {
+        title: "Share title", description: "Share description", images: [{ url: "https://images.example/share.png" }],
+      },
+    });
+  });
+
+  it("validates article JSON and checks publication content after HTML cleaning", async () => {
+    await initializeAdmin(getDb());
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    expect(await savePost({ ...articleInput, content_json: { type: "unknown" } })).toMatchObject({ ok: false });
+    expect(await savePost({ ...articleInput, content_html: "<script>Removed text</script>", status: "published" }))
+      .toMatchObject({ ok: false });
+  });
+
+  it("round-trips an editor document with a YouTube embed and formatted text", async () => {
+    await initializeAdmin(getDb());
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const src = "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=40";
+    const content_json = {
+      type: "doc",
+      content: [
+        { type: "paragraph", attrs: { textAlign: "center" }, content: [{ type: "text", marks: [{ type: "bold" }], text: "Article body." }] },
+        { type: "videoEmbed", attrs: { src, kind: "iframe" } },
+        { type: "paragraph", attrs: { textAlign: null } },
+      ],
+    };
+    const content_html = `<p style="text-align: center"><strong>Article body.</strong></p><div data-video-embed="" data-src="${src}" data-kind="iframe"><iframe src="${src}"></iframe></div><p></p>`;
+    expect(await savePost({ ...articleInput, content_json, content_html, status: "published" })).toMatchObject({ ok: true });
+    const stored = await getPost("a-chosen-address");
+    expect(stored?.content_json).toEqual(content_json);
+    expect(stored?.content_html).toContain(`<iframe src="${src}">`);
+    expect(stored?.content_html).toContain("<strong>Article body.</strong>");
+  });
+
+  it("renders article titles as text and safely serializes article metadata", async () => {
+    const title = "<b>Health & family</b> </script>";
+    const props = { params: Promise.resolve({ slug: "health-family" }) };
+    await getDb().insert(posts).values({
+      slug: "health-family", title, excerpt: "Article excerpt", content_html: "<p>Body from PostgreSQL.</p>",
+      cover_url: "/images/doctor.jpg", status: "published", published_at: "2000-01-01T00:00:00Z",
+    });
+    expect(await articleMetadata(props)).toMatchObject({
+      title,
+      alternates: { canonical: `${origin}/articles/health-family` },
+      openGraph: { url: `${origin}/articles/health-family`, images: [{ url: `${origin}/images/doctor.jpg` }] },
+    });
+    const html = renderToStaticMarkup(await ArticlePage(props));
+    expect(html).toContain("&lt;b&gt;Health &amp; family&lt;/b&gt;");
+    expect(html).toContain("<p>Body from PostgreSQL.</p>");
+    const jsonLd = html.match(/<script type="application\/ld\+json">([^]*?)<\/script>/)?.[1];
+    expect(jsonLd).toBeTruthy();
+    expect(JSON.parse(jsonLd!)).toMatchObject({ headline: title, image: `${origin}/images/doctor.jpg` });
   });
 
   it("binds Google OAuth state to its owner and consumes it exactly once", async () => {

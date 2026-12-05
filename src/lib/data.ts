@@ -1,5 +1,6 @@
 import "server-only";
-import { and, desc, eq, lte } from "drizzle-orm";
+import { cache } from "react";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { posts, services, siteSettings } from "./db/schema";
 import type { Post, Service, SiteSettings } from "./types";
@@ -30,14 +31,14 @@ export const DEFAULT_SITE: SiteSettings = {
   timezone: "Africa/Lagos",
 };
 
-export async function getSite(): Promise<SiteSettings> {
+export const getSite = cache(async (): Promise<SiteSettings> => {
   try {
     const [data] = await getDb().select().from(siteSettings).where(eq(siteSettings.id, 1));
     return { ...DEFAULT_SITE, ...data };
   } catch {
     return DEFAULT_SITE;
   }
-}
+});
 
 export async function getServices(): Promise<Service[]> {
   try {
@@ -51,13 +52,14 @@ export async function getServices(): Promise<Service[]> {
 
 const postList = {
   id: posts.id, slug: posts.slug, title: posts.title, excerpt: posts.excerpt, cover_url: posts.cover_url,
-  cover_alt: posts.cover_alt, published_at: posts.published_at, category: posts.category, tags: posts.tags,
+  cover_media_id: posts.cover_media_id, cover_alt: posts.cover_alt, published_at: posts.published_at, category: posts.category, tags: posts.tags,
   reading_minutes: posts.reading_minutes, status: posts.status, seo_title: posts.seo_title,
-  seo_description: posts.seo_description, created_at: posts.created_at, updated_at: posts.updated_at,
+  seo_description: posts.seo_description, og_title: posts.og_title, og_description: posts.og_description,
+  og_image_url: posts.og_image_url, created_at: posts.created_at, updated_at: posts.updated_at,
 };
 
 function publishedPosts() {
-  return and(eq(posts.status, "published"), lte(posts.published_at, new Date().toISOString()));
+  return and(eq(posts.status, "published"), lte(posts.published_at, sql`now()`));
 }
 
 export async function getPosts(opts: { limit?: number; category?: string } = {}): Promise<Omit<Post, "content_html" | "content_json">[]> {
@@ -71,7 +73,7 @@ export async function getPosts(opts: { limit?: number; category?: string } = {})
   }
 }
 
-export async function getPost(slug: string): Promise<Post | null> {
+export const getPost = cache(async (slug: string): Promise<Post | null> => {
   try {
     const [post] = await getDb().select().from(posts)
       .where(and(eq(posts.slug, slug), publishedPosts()));
@@ -79,11 +81,16 @@ export async function getPost(slug: string): Promise<Post | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function getCategories() {
   const posts = await getPosts();
   const counts = new Map<string, number>();
   for (const p of posts) if (p.category) counts.set(p.category, (counts.get(p.category) ?? 0) + 1);
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+}
+
+export async function getPublishedArticlePaths() {
+  return getDb().select({ slug: posts.slug, updatedAt: posts.updated_at }).from(posts)
+    .where(publishedPosts()).orderBy(desc(posts.published_at));
 }

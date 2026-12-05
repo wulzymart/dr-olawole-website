@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
 import { BookingWizard } from "@/components/booking/booking-wizard";
 import { enabledMethods, loadSettings } from "@/lib/booking/core";
-import { getServices } from "@/lib/data";
+import { getServices, getSite } from "@/lib/data";
 import { getVisitorCurrency } from "@/lib/geo";
 import { getPatientProfile } from "@/lib/patient-auth";
 import { getSessionUser } from "@/lib/auth";
+import { websiteMetadata } from "@/lib/site-metadata";
 import type { PatientProfile } from "@/lib/types";
 
-export const metadata: Metadata = {
-  title: "Book a consultation",
-  description: "Choose a time and book an online consultation.",
-  alternates: { canonical: "/book" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getSite();
+  return websiteMetadata(site, "/book", "Book a consultation",
+    `Choose a time and book an online consultation with ${site.doctor_name}.`);
+}
 
 export default async function BookPage({ searchParams }: { searchParams: Promise<{ service?: string }> }) {
   const { service } = await searchParams;
