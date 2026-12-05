@@ -347,37 +347,46 @@ export function refundDueMinor(booking: Booking, actor: "patient" | "doctor"): n
  * `succeeded` with no gateway call — nothing was ever charged.
  */
 export async function executeRefund(booking: Booking, amountMinor: number): Promise<RefundStatus> {
+  if (booking.refund_status === "succeeded") return "succeeded";
+
   const db = getDb();
-  const record = async (status: RefundStatus, paymentStatus: Booking["payment_status"], refundAmountMinor?: number | null) => {
-    await db.update(bookings).set({
+  const record = async (status: RefundStatus, amount: number | null): Promise<RefundStatus> => {
+    // A webhook or an administrator can update this booking while the
+    // gateway request is in flight. Only replace the state we acted on.
+    const [updated] = await db.update(bookings).set({
       refund_status: status,
-      payment_status: paymentStatus,
-      ...(refundAmountMinor === undefined ? {} : { refund_amount_minor: refundAmountMinor }),
-    }).where(eq(bookings.id, booking.id));
+      refund_amount_minor: amount,
+      ...(status === "succeeded" && booking.amount_minor > 0 ? { payment_status: "refunded" as const } : {}),
+    }).where(and(eq(bookings.id, booking.id), eq(bookings.status, booking.status),
+      eq(bookings.payment_status, booking.payment_status), eq(bookings.refund_status, booking.refund_status)))
+      .returning({ status: bookings.refund_status });
+    if (!updated) {
+      const [current] = await db.select({ status: bookings.refund_status }).from(bookings).where(eq(bookings.id, booking.id));
+      return current?.status ?? "failed";
+    }
+    if (status === "manual") {
+      await notifyDoctor(
+        `Manual refund needed: ${booking.reference}`,
+        `${booking.patient_name} (${booking.patient_email}, ${booking.patient_phone}) is owed ${booking.currency} ${(
+          amountMinor / 100
+        ).toFixed(2)} for cancelled booking ${booking.reference}. The gateway refund did not go through — refund from your provider dashboard, then mark it complete.`,
+      );
+    }
     return status;
   };
-  if (booking.refund_status === "succeeded") return "succeeded";
-  if (booking.amount_minor === 0) {
-    return record("succeeded", booking.payment_status, 0);
-  }
+
+  if (booking.amount_minor === 0) return record("succeeded", 0);
   if (amountMinor <= 0 || booking.payment_status !== "paid") {
-    return record("failed", booking.payment_status, amountMinor > 0 ? amountMinor : booking.refund_amount_minor ?? null);
+    return record("failed", amountMinor > 0 ? amountMinor : booking.refund_amount_minor ?? null);
   }
   if (booking.payment_method !== "paystack" && booking.payment_method !== "flutterwave") {
-    return record("failed", booking.payment_status, amountMinor);
+    return record("failed", amountMinor);
   }
   const refund =
     booking.payment_method === "paystack"
       ? await paystackRefund({ reference: booking.payment_reference ?? booking.reference, amountMinor })
       : await flutterwaveRefund({ reference: booking.payment_reference ?? booking.reference, amountMinor });
-  if (refund.ok) return record("succeeded", "refunded", amountMinor);
-  await notifyDoctor(
-    `Manual refund needed: ${booking.reference}`,
-    `${booking.patient_name} (${booking.patient_email}, ${booking.patient_phone}) is owed ${booking.currency} ${(
-      amountMinor / 100
-    ).toFixed(2)} for cancelled booking ${booking.reference}. The gateway refund did not go through — refund from your provider dashboard, then mark it complete.`,
-  );
-  return record("manual", booking.payment_status, amountMinor);
+  return record(refund.ok ? "succeeded" : "manual", amountMinor);
 }
 
 export type CalendarSyncHooks = {

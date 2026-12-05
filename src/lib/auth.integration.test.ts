@@ -15,11 +15,13 @@ import { POST as paystackWebhook } from "@/app/api/webhooks/paystack/route";
 import { GET as checkoutCallback } from "@/app/booking/callback/route";
 import { GET as maintenance } from "@/app/api/cron/maintenance/route";
 import { cancelAction } from "@/app/actions/booking";
-import { saveDateHours, saveWeeklyHours } from "@/app/dashboard/actions";
+import { markRefunded, saveDateHours, saveWeeklyHours } from "@/app/dashboard/actions";
 import { NextRequest } from "next/server";
+import { renderToStaticMarkup } from "react-dom/server";
+import BookingsPage from "@/app/dashboard/bookings/page";
 import { GET as verifyEmail } from "@/app/api/auth/verify-email/route";
 import { requireAdmin } from "./auth";
-import { createBooking, getBookingByToken, settlePayment } from "./booking/core";
+import { createBooking, executeRefund, getBookingByToken, settlePayment } from "./booking/core";
 import { hmacSha512Hex } from "./crypto";
 import { getPost, getPosts, getServices } from "./data";
 import { consumeOAuthState, newOAuthState } from "./google/oauth";
@@ -37,6 +39,7 @@ import { exchangeRecoveryLink, issueRecoveryLink, resetAdminPassword, verifyReco
 
 const requestHeaders = new Headers();
 vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("next/navigation", () => ({ redirect: (path: string) => { throw new Error(`redirect ${path}`); } }));
 vi.mock("./notify/send", () => ({ sendAuthEmail: vi.fn(async () => ({ ok: true })), notifyDoctor: vi.fn(), notifyPatient: vi.fn() }));
@@ -256,6 +259,63 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     expect(notifyDoctor).toHaveBeenCalledTimes(1);
     const [saved] = await db.select().from(bookings).where(eq(bookings.reference, row.reference));
     expect(saved).toMatchObject({ payment_status: "paid", status: "cancelled", payment_reference: row.reference });
+  });
+
+  it("keeps a newly settled payment available for a dashboard refund after stale cancellation bookkeeping", async () => {
+    const db = getDb();
+    const [unpaid] = await db.insert(bookings).values({
+      ...bookingFixture("cancelled-before-payment", "2030-01-01T13:00:00Z", "2030-01-01T13:15:00Z"),
+      status: "cancelled", payment_status: "unpaid", payment_method: "paystack",
+    }).returning();
+
+    await expect(settlePayment({
+      reference: unpaid.reference, provider: "paystack", paidAmountMinor: 2000, paidCurrency: "NGN", providerReference: "late-tx",
+    })).resolves.toEqual({ ok: false, reason: "slot lost after payment" });
+    await executeRefund(unpaid, 2000);
+
+    const [current] = await db.select().from(bookings).where(eq(bookings.id, unpaid.id));
+    expect(current).toMatchObject({ payment_status: "paid", payment_reference: "late-tx", refund_status: "none" });
+
+    await initializeAdmin(db);
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+    const queue = await BookingsPage({ searchParams: Promise.resolve({ tab: "action" }) });
+    expect(renderToStaticMarkup(queue)).toContain(`/dashboard/bookings/${unpaid.id}`);
+    await expect(markRefunded(unpaid.id)).resolves.toMatchObject({ ok: true });
+    const [refunded] = await db.select().from(bookings).where(eq(bookings.id, unpaid.id));
+    expect(refunded).toMatchObject({ payment_status: "refunded", refund_status: "succeeded", refund_amount_minor: 2000 });
+  });
+
+  it("retains a dashboard refund completed while the automatic gateway refund was pending", async () => {
+    const db = getDb();
+    const [booking] = await db.insert(bookings).values({
+      ...bookingFixture("dashboard-refund-while-gateway-pending", "2030-01-01T13:00:00Z", "2030-01-01T13:15:00Z"),
+      status: "cancelled", payment_status: "paid", payment_method: "paystack", payment_reference: "paid-tx",
+    }).returning();
+    await setSecret("paystack_secret", "disposable-paystack-secret");
+    await initializeAdmin(db);
+    requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
+
+    const started = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => {
+      started.resolve();
+      return response.promise;
+    }));
+    const automatic = executeRefund(booking, 2000);
+    try {
+      await Promise.race([started.promise, automatic.then(() => {
+        throw new Error("Expected a gateway refund request.");
+      })]);
+      await expect(markRefunded(booking.id)).resolves.toMatchObject({ ok: true });
+    } finally {
+      response.resolve(Response.json({ status: false }));
+      await automatic;
+      vi.unstubAllGlobals();
+    }
+
+    const [current] = await db.select().from(bookings).where(eq(bookings.id, booking.id));
+    expect(current).toMatchObject({ payment_status: "refunded", refund_status: "succeeded", refund_amount_minor: 2000 });
+    expect(notifyDoctor).not.toHaveBeenCalled();
   });
 
   it("enforces consultation revisions and only exposes a published snapshot to its verified owner", async () => {
