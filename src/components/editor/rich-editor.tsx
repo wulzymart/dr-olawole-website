@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Extension } from "@tiptap/core";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import Placeholder from "@tiptap/extension-placeholder";
 import CharacterCount from "@tiptap/extension-character-count";
@@ -15,6 +16,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { captureSuggestionTarget, type EditorialAiContext } from "@/lib/editorial/ai-suggestion";
+import { AiSuggestionControl } from "./ai-suggestion-control";
+import { applyBodySuggestion, captureBodySelection, editorialSelectionPlugin, isBodySelectionCurrent } from "./ai-selection";
 import { articleExtensions } from "./article-extensions";
 import { isArticleLinkUrl } from "@/lib/article-urls";
 import { toEmbedUrl } from "@/lib/embed";
@@ -35,6 +39,7 @@ interface Props {
   className?: string;
   minHeight?: string;
   folder?: string;
+  editorialAi?: EditorialAiContext & { getRevision: () => number };
 }
 
 type Panel = null | "image" | "video" | "link";
@@ -48,7 +53,12 @@ function insertMedia(editor: Editor, item: MediaItem): boolean {
   return editor.chain().focus().setImage({ src: item.url, alt: item.alt }).run();
 }
 
-export function RichEditor({ initialHtml = "", initialJson, onChange, placeholder = "Start writing…", className, minHeight = "22rem", folder = "articles" }: Props) {
+const EditorialSelectionTracking = Extension.create({
+  name: "editorialSelectionTracking",
+  addProseMirrorPlugins: () => [editorialSelectionPlugin],
+});
+
+export function RichEditor({ initialHtml = "", initialJson, onChange, placeholder = "Start writing…", className, minHeight = "22rem", folder = "articles", editorialAi }: Props) {
   const [panel, setPanel] = useState<Panel>(null);
   const imageTrigger = useRef<HTMLButtonElement>(null);
 
@@ -58,6 +68,7 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
       ...articleExtensions(),
       Placeholder.configure({ placeholder }),
       CharacterCount,
+      ...(editorialAi ? [EditorialSelectionTracking] : []),
     ],
     content: (initialJson as object | null) ?? initialHtml,
     editorProps: {
@@ -144,6 +155,31 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
       <div className="px-5 py-6 sm:px-8">
         <EditorContent editor={editor} />
       </div>
+      {editorialAi && (
+        <div className="border-t border-border px-5 py-3 sm:px-8">
+          <AiSuggestionControl
+            label="Rewrite selected text"
+            invalidMessage="Select up to 1,400 characters of unformatted text in one paragraph or heading."
+            staleMessage="The text, selection or article context changed. Request a new rewrite."
+            getTarget={() => {
+              const selection = captureBodySelection(editor.state);
+              if (!selection) return null;
+              const { getRevision, ...context } = editorialAi;
+              return captureSuggestionTarget(
+                { ...context, field: "body", text: selection.text },
+                getRevision,
+                (text) => {
+                  const transaction = applyBodySuggestion(editor.state, selection, text);
+                  if (!transaction) return false;
+                  editor.view.dispatch(transaction);
+                  return true;
+                },
+                () => !editor.isDestroyed && isBodySelectionCurrent(editor.state, selection),
+              );
+            }}
+          />
+        </div>
+      )}
 
       <ImageDialog open={panel === "image"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} trigger={imageTrigger} />
       <VideoDialog open={panel === "video"} onClose={() => setPanel(null)} editor={editor} onUpload={insertUpload} />

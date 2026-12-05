@@ -14,8 +14,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { KeywordResearch } from "@/components/dashboard/keyword-research";
 import type { TargetKeyword } from "@/lib/seo/keyword-types";
 import { MediaPicker } from "@/components/dashboard/media-library";
+import { AiSuggestionControl } from "@/components/editor/ai-suggestion-control";
 import { RichEditor, type EditorValue } from "@/components/editor/rich-editor";
 import { deletePost, savePost } from "@/app/dashboard/actions";
+import { captureSuggestionTarget, editorialFieldLimits, type EditorialField } from "@/lib/editorial/ai-suggestion";
 import { isArticleImageUrl } from "@/lib/article-urls";
 import { IMAGE_TYPES, type MediaItem } from "@/lib/media/types";
 import { uploadEditorialMedia } from "@/lib/upload";
@@ -44,6 +46,29 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const body = useRef<EditorValue>({ html: post?.content_html ?? "", json: post?.content_json ?? null });
   const status = post?.status ?? "draft";
+  const editorialRevision = useRef(0);
+  const getEditorialRevision = () => editorialRevision.current;
+  const aiContext = { title, excerpt, targetKeyword };
+
+  function updateEditorialValue<T>(setValue: (value: T) => void, value: T) {
+    editorialRevision.current++;
+    setValue(value);
+  }
+
+  function suggest(field: EditorialField, label: string, text: string, setValue: (value: string) => void) {
+    return (
+      <AiSuggestionControl
+        label={label}
+        invalidMessage="Enter article text, a title or a summary first."
+        staleMessage="The article fields or target keyword changed. Request a new suggestion."
+        getTarget={() => text.trim() || title.trim() || excerpt.trim() ? captureSuggestionTarget(
+          { ...aiContext, field, text },
+          getEditorialRevision,
+          (value) => updateEditorialValue(setValue, value),
+        ) : null}
+      />
+    );
+  }
 
   function save(next: "draft" | "published") {
     start(async () => {
@@ -106,17 +131,19 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
         <input
           id="title"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => updateEditorialValue(setTitle, e.target.value)}
           placeholder="Article title"
-          maxLength={160}
+          maxLength={editorialFieldLimits.title}
           className="w-full border-0 border-b bg-transparent pb-3 font-display text-4xl font-semibold leading-tight outline-none placeholder:text-pine-900/30 focus-visible:border-pine-900"
         />
+        {suggest("title", "Suggest title", title, setTitle)}
         <RichEditor
           initialHtml={post?.content_html ?? ""}
           initialJson={post?.content_json}
           onChange={(v) => (body.current = v)}
           placeholder="Write your article. Use the toolbar to add headings, images and videos."
           folder="articles"
+          editorialAi={{ ...aiContext, getRevision: getEditorialRevision }}
         />
       </div>
 
@@ -203,7 +230,8 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
 
         <div className="grid gap-4 rounded-2xl border bg-card p-5">
           <Field label="Summary" htmlFor="excerpt" hint="Shown on article cards and in search results.">
-            <Textarea id="excerpt" rows={3} value={excerpt} onChange={(e) => setExcerpt(e.target.value)} maxLength={300} />
+            <Textarea id="excerpt" rows={3} value={excerpt} onChange={(e) => updateEditorialValue(setExcerpt, e.target.value)} maxLength={editorialFieldLimits.excerpt} />
+            {suggest("excerpt", "Suggest summary", excerpt, setExcerpt)}
           </Field>
           <Field label="Category" htmlFor="category">
             <Input id="category" list="cats" value={category} onChange={(e) => setCategory(e.target.value)} maxLength={60} />
@@ -214,7 +242,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           </Field>
         </div>
 
-        <KeywordResearch selected={targetKeyword} onSelect={setTargetKeyword} />
+        <KeywordResearch selected={targetKeyword} onSelect={(keyword) => updateEditorialValue(setTargetKeyword, keyword)} />
 
         <details className="rounded-2xl border bg-card p-5">
           <summary className="cursor-pointer font-semibold">Search and sharing</summary>
@@ -223,16 +251,20 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
               <Input id="slug" value={slug} readOnly={!!id} onChange={(e) => setSlug(e.target.value)} maxLength={90} />
             </Field>
             <Field label="Search title" htmlFor="seo-t">
-              <Input id="seo-t" value={seoTitle} onChange={(e) => setSeoTitle(e.target.value)} maxLength={120} />
+              <Input id="seo-t" value={seoTitle} onChange={(e) => updateEditorialValue(setSeoTitle, e.target.value)} maxLength={editorialFieldLimits.seoTitle} />
+              {suggest("seoTitle", "Suggest search title", seoTitle, setSeoTitle)}
             </Field>
             <Field label="Search description" htmlFor="seo-d">
-              <Textarea id="seo-d" rows={3} value={seoDesc} onChange={(e) => setSeoDesc(e.target.value)} maxLength={300} />
+              <Textarea id="seo-d" rows={3} value={seoDesc} onChange={(e) => updateEditorialValue(setSeoDesc, e.target.value)} maxLength={editorialFieldLimits.seoDescription} />
+              {suggest("seoDescription", "Suggest search description", seoDesc, setSeoDesc)}
             </Field>
             <Field label="Social title" htmlFor="og-t" hint="Defaults to the search title or article title.">
-              <Input id="og-t" value={ogTitle} onChange={(e) => setOgTitle(e.target.value)} maxLength={120} />
+              <Input id="og-t" value={ogTitle} onChange={(e) => updateEditorialValue(setOgTitle, e.target.value)} maxLength={editorialFieldLimits.socialTitle} />
+              {suggest("socialTitle", "Suggest social title", ogTitle, setOgTitle)}
             </Field>
             <Field label="Social description" htmlFor="og-d" hint="Defaults to the search description or summary.">
-              <Textarea id="og-d" rows={3} value={ogDesc} onChange={(e) => setOgDesc(e.target.value)} maxLength={300} />
+              <Textarea id="og-d" rows={3} value={ogDesc} onChange={(e) => updateEditorialValue(setOgDesc, e.target.value)} maxLength={editorialFieldLimits.socialDescription} />
+              {suggest("socialDescription", "Suggest social description", ogDesc, setOgDesc)}
             </Field>
             <Field label="Social image URL" htmlFor="og-image" hint="Defaults to the cover image.">
               <Input id="og-image" value={ogImage} onChange={(e) => setOgImage(e.target.value)} placeholder="https://" inputMode="url" maxLength={600} />

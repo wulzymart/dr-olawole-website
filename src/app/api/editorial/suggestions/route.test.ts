@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { POST } from "./route";
+
+const auth = vi.hoisted(() => ({ getSessionUser: vi.fn(), isBootstrapAdmin: vi.fn() }));
+vi.mock("@/lib/auth", () => auth);
+vi.mock("server-only", () => ({}));
+
+const origin = "https://editor.example.test";
+const input = { field: "title", text: "Current article title", title: "Current article title", excerpt: "", targetKeyword: null };
+const transport = vi.fn<typeof fetch>();
+
+function request(body: unknown = input, from: string | null = origin, contentType = "application/json") {
+  const headers = new Headers({ "content-type": contentType });
+  if (from !== null) headers.set("origin", from);
+  return new Request(`${origin}/api/editorial/suggestions`, { method: "POST", headers, body: JSON.stringify(body) });
+}
+
+beforeEach(() => {
+  auth.getSessionUser.mockResolvedValue({ id: "test-admin", emailVerified: true });
+  auth.isBootstrapAdmin.mockResolvedValue(true);
+  transport.mockReset().mockImplementation(async () => Response.json({
+    choices: [{ finish_reason: "stop", message: { role: "assistant", content: "A suggested headline" } }],
+  }));
+  vi.stubGlobal("fetch", transport);
+  vi.stubEnv("BETTER_AUTH_URL", origin);
+  vi.stubEnv("EDITORIAL_AI_PROVIDER", "openrouter");
+  vi.stubEnv("EDITORIAL_AI_PROTOCOL", "chat");
+  vi.stubEnv("OPENROUTER_API_KEY", "local-fixture");
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+it("requires a signed-in, verified bootstrap administrator before forwarding editorial text", async () => {
+  auth.getSessionUser.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "test-admin", emailVerified: false });
+  auth.isBootstrapAdmin.mockResolvedValueOnce(false);
+  expect((await POST(request())).status).toBe(401);
+  expect((await POST(request())).status).toBe(403);
+  expect((await POST(request())).status).toBe(403);
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it("rejects other and omitted origins, non-JSON requests and unallowlisted payloads", async () => {
+  expect((await POST(request(input, "https://other.example.test"))).status).toBe(403);
+  expect((await POST(request(input, null))).status).toBe(403);
+  expect((await POST(request(input, origin, "text/plain"))).status).toBe(415);
+  expect((await POST(request({ ...input, consultation: "private message" }))).status).toBe(400);
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it("returns a plain-text suggestion with no caching for a genuine editor request", async () => {
+  const response = await POST(request());
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ suggestion: "A suggested headline" });
+  expect(transport).toHaveBeenCalledTimes(1);
+});

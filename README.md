@@ -43,6 +43,9 @@ cp .env.example .env.local
 | `PASSWORD` | First-run password for that account. It is used only during initial bootstrap. |
 | `RESEND_API_KEY` | Server-only Resend API key used for patient verification and administrator recovery email. |
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
+| `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | Optional server-only DataForSEO API access credentials for live keyword research. |
+| `EDITORIAL_AI_PROVIDER`, `EDITORIAL_AI_PROTOCOL`, `EDITORIAL_AI_MODEL` | Optional server-only provider, API protocol and model selection for article suggestions. See the defaults below. |
+| `OPENCODE_ZEN_API_KEY`, `OPENCODE_GO_API_KEY`, `OPENROUTER_API_KEY` | Server-only credentials. Set the key for the selected editorial AI provider. |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
 
 `.env*` is ignored by git; `.env.example` is the only committed environment file. Never commit real credentials.
@@ -80,6 +83,20 @@ Set `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` in the application’s server e
 Open **Research keywords** in the article editor and choose a country and language. **Check saved results** reads PostgreSQL. **Fetch live results (paid)** requests fresh DataForSEO Labs results and replaces the cached report for that phrase and market when it succeeds. The editor flags reports older than 14 days. During a provider outage, the editor lists the markets with saved results and keeps those results available. Selecting a keyword sets the target for the current editor session.
 
 DataForSEO Labs supplies related keywords and organic difficulty alongside Google Ads search volume and advertiser competition. The editor displays the original country, source and data dates where available. [Related Keywords API](https://docs.dataforseo.com/v3/dataforseo_labs/google/related_keywords/live/) · [Supported countries and languages](https://docs.dataforseo.com/v3/dataforseo_labs/locations_and_languages/)
+
+## Editorial AI suggestions
+
+Dashboard → Settings → Publishing shows the selected provider and whether it is configured. Set `EDITORIAL_AI_PROVIDER` and the corresponding key in the application’s server environment. Requests may incur usage charges. Leave the provider empty to disable suggestions.
+
+| Provider | Key | Default Chat Completions model | Default Responses model |
+| --- | --- | --- | --- |
+| `opencode-zen` | `OPENCODE_ZEN_API_KEY` | `glm-5.3-flash` | `gpt-5.4-mini` |
+| `opencode-go` | `OPENCODE_GO_API_KEY` | `glm-5.3-flash` | `gpt-6-luna` |
+| `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-4o-mini` | — |
+
+The default protocol is `chat`. Choose `responses` for an OpenCode model that uses that API. Use `EDITORIAL_AI_MODEL` to select another model offered by the configured provider and protocol. The app uses OpenCode’s current Console and Go endpoints and OpenRouter Chat Completions. [OpenCode Inference API](https://opencode.ai/docs/console/api/inference/) · [Console models](https://opencode.ai/docs/console/models/) · [OpenCode Go](https://opencode.ai/docs/console/go/) · [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+
+The article editor offers suggestions for titles, summaries, search and social copy, and selected body text. A request sends the relevant article text and the selected keyword’s country and language, if available, to the configured provider. Body rewrites require unformatted text within one text block. Accepting a suggestion updates the editor. Saving or publishing persists it.
 
 ## Consultation records
 
@@ -145,8 +162,9 @@ npm start
 1. Start the PostgreSQL and RustFS services or provision reachable managed equivalents. The object credentials need access to the configured bucket and permission to create it on first startup.
 2. Verify the sending domain in Resend.
 3. Set the production secrets and site URLs, including `DATABASE_URL`, the S3 settings, `BETTER_AUTH_URL` and `NEXT_PUBLIC_SITE_URL`.
-4. Install from the lockfile, run `npm run build` and start the Node.js application with `npm start`. Startup exits with an initialization error before serving requests if a required step fails.
+4. Install the pinned dependencies with `bun install --frozen-lockfile`, build with `bun run build`, and start the Node.js application with `npm start`. The lockfile pins Next.js 16.4.6 and Better Auth 1.7.29. The supplied Compose file pins PostgreSQL 18.7 and RustFS 1.0.7 by image digest. Startup exits with an initialization error before serving requests if a required step fails.
 5. Sign in with the configured email and initial password.
 6. Exercise one password reset, then remove `PASSWORD` if you no longer need the first-run value.
+7. If publishing providers are configured, verify their settings, research a keyword, save and preview a draft, and publish when ready.
 
 `npm run test:deployment` uses a disposable Docker Compose project to exercise a fresh deployment, interrupted initialization and persistent volumes.

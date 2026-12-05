@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
+import { editorialAiStatus } from "@/lib/editorial/ai";
 import { isKeywordResearchConfigured } from "@/lib/seo/dataforseo";
 import { secretStatus } from "@/lib/secrets";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -17,7 +18,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Settings" description="Your profile, booking rules, payments, reminders and publishing." />
-      <SettingsTabs initialTab={tab ?? "profile"} site={site} priv={priv} secrets={secrets} webhookBase={webhookBase} publishing={{ keywordResearchConfigured: isKeywordResearchConfigured() }} />
+      <SettingsTabs initialTab={tab ?? "profile"} site={site} priv={priv} secrets={secrets} webhookBase={webhookBase} publishing={{ keywordResearchConfigured: isKeywordResearchConfigured(), editorialAi: editorialAiStatus() }} />
     </>
   );
 }
