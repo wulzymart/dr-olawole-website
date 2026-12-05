@@ -11,7 +11,8 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("@/lib/better-auth", () => ({ getAuth: () => ({ api: { signInEmail: signInWithPassword } }) }));
+vi.mock("@/lib/auth-attempt-limit", () => ({ claimAuthAttempt: async () => true }));
+vi.mock("@/lib/better-auth", () => ({ signInAdminWithPassword: (...args: unknown[]) => signInWithPassword(...args) }));
 vi.mock("@/lib/auth-bootstrap", () => ({ getBootstrapAdmin: vi.fn() }));
 
 const initial: LoginState = { ok: false, message: "" };
@@ -71,10 +72,7 @@ describe("signIn", () => {
       message: "Email or password is incorrect.",
     });
 
-    expect(signInWithPassword).toHaveBeenCalledWith({ headers: expect.any(Headers), body: {
-      email: "admin@example.com",
-      password: "wrong-password",
-    } });
+    expect(signInWithPassword).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", "admin@example.com", "wrong-password", expect.any(Headers));
     expect(redirect).not.toHaveBeenCalled();
   });
 
@@ -82,10 +80,7 @@ describe("signIn", () => {
     await expect(signIn(initial, form(" ADMIN@Example.com ", "correct-password"))).rejects.toThrow("NEXT_REDIRECT");
 
     expect(getBootstrapAdmin).toHaveBeenCalledOnce();
-    expect(signInWithPassword).toHaveBeenCalledWith({ headers: expect.any(Headers), body: {
-      email: "admin@example.com",
-      password: "correct-password",
-    } });
+    expect(signInWithPassword).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", "admin@example.com", "correct-password", expect.any(Headers));
     expect(redirect).toHaveBeenCalledWith("/dashboard");
   });
 });

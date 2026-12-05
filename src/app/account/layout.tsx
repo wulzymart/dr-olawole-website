@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LogOut } from "lucide-react";
-import { requirePatient } from "@/lib/patient-auth";
 import { getSite } from "@/lib/data";
 import { initials } from "@/lib/utils";
-import { endSession } from "@/lib/auth";
+import { endSession, getSessionUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 
 export const metadata: Metadata = { title: "My appointments", robots: { index: false, follow: false } };
@@ -17,7 +16,9 @@ async function signOut() {
 }
 
 export default async function AccountLayout({ children }: { children: React.ReactNode }) {
-  const { user } = await requirePatient();
+  const user = await getSessionUser();
+  // Each page enforces its own destination-aware patient guard.
+  if (!user?.emailVerified) return children;
   const site = await getSite();
 
   return (

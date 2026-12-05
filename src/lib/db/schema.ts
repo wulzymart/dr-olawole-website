@@ -369,3 +369,9 @@ export const seedVersions = pgTable("seed_versions", {
   version: integer().primaryKey(),
   applied_at: isoTimestamp().notNull().default(sql`now()`),
 });
+
+export const authAttemptLimits = pgTable("auth_attempt_limits", {
+  key: text().primaryKey(),
+  attempts: integer().notNull(),
+  expires_at: isoTimestamp().notNull(),
+}, (t) => [index("auth_attempt_limits_expiry_idx").on(t.expires_at)]);

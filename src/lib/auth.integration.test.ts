@@ -2,16 +2,21 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { Client } from "pg";
 import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { signUpPatient } from "@/app/(site)/signup/actions";
+import AccountLayout from "@/app/account/layout";
+import AccountPage from "@/app/account/page";
+import { signIn } from "@/app/login/actions";
+import { signInPatient, signUpPatient } from "@/app/(site)/signup/actions";
 import { GET as verifyEmail } from "@/app/api/auth/verify-email/route";
 import { requireAdmin } from "./auth";
 import { initializeAdmin, getBootstrapAdmin } from "./auth-bootstrap";
-import { getAuth } from "./better-auth";
+import { claimAuthAttempt } from "./auth-attempt-limit";
+import { getAuth, signInAdminWithPassword } from "./better-auth";
 import { getDb } from "./db";
-import { account, admins, appConfig, bookings, passwordResetGrants, passwordResetRequests, user } from "./db/schema";
+import { account, admins, appConfig, authAttemptLimits, bookings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
 import { sendAuthEmail } from "./notify/send";
 import { getPatientBooking, getPatientBookings, getPatientProfile, linkGuestBookingsToUser, requirePatient, tryClaimGuestBookingsForEmail } from "./patient-auth";
 import { claimPasswordResetRequest } from "./password-reset-limit";
@@ -64,7 +69,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     vi.stubEnv("USEREMAIL", adminEmail);
     vi.stubEnv("PASSWORD", adminPassword);
     requestHeaders.delete("cookie");
-    await getDb().execute(sql`TRUNCATE TABLE "user", app_config, bookings CASCADE`);
+    await getDb().execute(sql`TRUNCATE TABLE "user", app_config, bookings, auth_attempt_limits CASCADE`);
   });
 
   afterAll(async () => {
@@ -112,7 +117,12 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     expect(new URL(link).pathname).toBe("/api/auth/verify-email");
     const verified = await verifyEmail(new Request(link));
     expect(verified.status).toBe(302);
-    expect(verified.headers.get("location")).toContain("/signup?next=");
+    const landing = new URL(verified.headers.get("location")!, origin);
+    expect(landing.pathname).toBe("/account");
+    expect(landing.searchParams.get("next")).toBe("/account/bookings");
+    expect(await AccountLayout({ children: "child" })).toBe("child");
+    await expect(AccountPage({ searchParams: Promise.resolve({ next: landing.searchParams.get("next")! }) }))
+      .rejects.toThrow("redirect /signup?next=%2Faccount%2Fbookings");
     const patientCookie = await authenticate(patientEmail, patientPassword);
     requestHeaders.set("cookie", patientCookie);
     expect((await requirePatient()).user.id).toBe(patient.id);
@@ -166,6 +176,78 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     await authenticate(adminEmail, newPassword);
     vi.stubEnv("USEREMAIL", "changed@example.test");
     await expect(initializeAdmin(getDb())).rejects.toThrow("does not match");
+  });
+
+  it("revokes an old-password session whose insertion overlaps a reset", async () => {
+    await initializeAdmin(getDb());
+    const admin = (await getBootstrapAdmin())!;
+    const grant = (await exchangeRecoveryLink(await issueRecoveryLink(admin.userId)))!;
+    const blocker = new Client({ connectionString: process.env.DATABASE_URL });
+    await blocker.connect();
+    const waitForQuery = async (pattern: string) => {
+      await expect.poll(async () => {
+        const result = await getDb().execute<{ blocked: boolean }>(sql`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+          AND wait_event_type = 'Lock' AND query ILIKE ${pattern}
+        ) AS blocked`);
+        return result.rows[0].blocked;
+      }, { timeout: 4000, interval: 25 }).toBe(true);
+    };
+    let login: ReturnType<typeof signInAdminWithPassword> | undefined;
+    let reset: ReturnType<typeof resetAdminPassword> | undefined;
+    try {
+      await blocker.query(`CREATE FUNCTION pause_session_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(392287); RETURN NEW; END $$;
+        CREATE TRIGGER pause_session_insert BEFORE INSERT ON "session" FOR EACH ROW EXECUTE FUNCTION pause_session_insert();
+        SELECT pg_advisory_lock(392287)`);
+      login = signInAdminWithPassword(admin.userId, adminEmail, adminPassword, new Headers());
+      await waitForQuery('insert into "session"%');
+      reset = resetAdminPassword(grant, "replacement fixture password");
+      await waitForQuery('update "account"%');
+      await blocker.query("SELECT pg_advisory_unlock(392287)");
+      expect((await login).token).toBeTruthy();
+      expect(await reset).toBe(true);
+      expect(await getDb().select().from(session)).toHaveLength(0);
+      await expect(signInAdminWithPassword(admin.userId, adminEmail, adminPassword, new Headers())).rejects.toThrow();
+      expect(await authenticate(adminEmail, "replacement fixture password")).toBeTruthy();
+    } finally {
+      await blocker.end();
+      await Promise.allSettled([login, reset]);
+      await getDb().execute(sql`DROP FUNCTION IF EXISTS pause_session_insert() CASCADE`);
+    }
+  }, 15_000);
+
+  it("shares login quotas across both forms, bounds signup mail, and restores expired budgets", async () => {
+    await initializeAdmin(getDb());
+    const form = new FormData();
+    form.set("email", patientEmail);
+    form.set("name", "Ada");
+    form.set("password", patientPassword);
+    const initial = { ok: false as const, message: "" };
+    const signup = await signUpPatient(initial, form);
+    expect(signup).toMatchObject({ ok: true });
+    expect(signup.message).not.toContain("We sent");
+    expect(await signUpPatient(initial, form)).toEqual(signup);
+    expect(vi.mocked(sendAuthEmail)).toHaveBeenCalledTimes(1);
+    // Correct-password attempts on an unverified address may request verification mail again.
+    await signInPatient(initial, form);
+    expect(vi.mocked(sendAuthEmail)).toHaveBeenCalledTimes(1);
+    await signUpPatient(initial, form);
+    expect(await signUpPatient(initial, form)).toMatchObject({ ok: false, message: expect.stringContaining("Too many") });
+    form.set("email", patientEmail.toUpperCase());
+    await Promise.all(Array.from({ length: 4 }, () => signIn(initial, form)));
+    expect(await signInPatient(initial, form)).toMatchObject({ ok: false, message: expect.stringContaining("Too many") });
+    const allowed = await Promise.all(Array.from({ length: 8 }, () => claimAuthAttempt("login", adminEmail)));
+    expect(allowed.filter(Boolean)).toHaveLength(5);
+    await getDb().update(authAttemptLimits).set({ attempts: 100 }).where(eq(authAttemptLimits.key, "signup:site"));
+    expect(await claimAuthAttempt("signup", "different@example.test")).toBe(false);
+    await getDb().update(authAttemptLimits).set({ expires_at: sql`now() - interval '1 minute'` });
+    expect(await claimAuthAttempt("signup", "different@example.test")).toBe(true);
+    expect(await claimAuthAttempt("login", adminEmail)).toBe(true);
+
+    form.set("email", "mail-failure@example.test");
+    vi.mocked(sendAuthEmail).mockResolvedValueOnce({ ok: false, reason: "Email provider unavailable." });
+    expect(await signUpPatient(initial, form)).toEqual(signup);
   });
 
   it("exposes no public password or account mutation through the verification handler", async () => {

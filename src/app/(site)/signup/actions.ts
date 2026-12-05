@@ -3,6 +3,7 @@
 import { APIError } from "better-auth/api";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { claimAuthAttempt } from "@/lib/auth-attempt-limit";
 import { getBootstrapAdmin } from "@/lib/auth-bootstrap";
 import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { getAuth } from "@/lib/better-auth";
@@ -20,18 +21,19 @@ export async function signUpPatient(_: PatientAuthState, formData: FormData): Pr
   const name = String(formData.get("name") ?? "").trim().slice(0, 120);
   const checked = validatePatientSignup(String(formData.get("email") ?? ""), String(formData.get("password") ?? ""));
   if (!checked.ok) return { ok: false, message: checked.message };
+  if (!await claimAuthAttempt("signup", checked.email)) return { ok: false, message: "Too many sign-up attempts. Please try again later." };
 
   const admin = await getBootstrapAdmin();
   if (!admin) return { ok: false, message: "Sign-up is temporarily unavailable. Please try again shortly." };
   if (checked.email === normaliseEmail(admin.email)) return { ok: false, message: "That email is already registered. Please sign in instead." };
   try {
     await getAuth().api.signUpEmail({ headers: await headers(), body: {
-      name, email: checked.email, password: checked.password, callbackURL: `/signup?next=${encodeURIComponent(next)}`,
+      name, email: checked.email, password: checked.password, callbackURL: `/account?next=${encodeURIComponent(next)}`,
     } });
   } catch {
     return { ok: false, message: "We could not create your account. Please try again." };
   }
-  return { ok: true, message: `We sent a confirmation link to ${checked.email}. Click it to verify your address, then sign in below.` };
+  return { ok: true, message: "Check your inbox for a verification link. If you already verified your address, sign in below." };
 }
 
 export async function signInPatient(_: PatientAuthState, formData: FormData): Promise<PatientAuthState> {
@@ -40,6 +42,7 @@ export async function signInPatient(_: PatientAuthState, formData: FormData): Pr
   const password = String(formData.get("password") ?? "");
   if (!isValidEmail(email)) return { ok: false, message: "Enter a valid email address." };
   if (!password) return { ok: false, message: "Enter your password." };
+  if (!await claimAuthAttempt("login", email)) return { ok: false, message: "Too many sign-in attempts. Please try again later." };
 
   const admin = await getBootstrapAdmin();
   if (!admin) return { ok: false, message: "Sign-in is temporarily unavailable. Please try again shortly." };
@@ -47,7 +50,7 @@ export async function signInPatient(_: PatientAuthState, formData: FormData): Pr
   let result;
   try {
     result = await getAuth().api.signInEmail({ headers: await headers(), body: {
-      email, password, callbackURL: `/signup?next=${encodeURIComponent(next)}`,
+      email, password, callbackURL: `/account?next=${encodeURIComponent(next)}`,
     } });
   } catch (error) {
     if (error instanceof APIError && error.body?.code === "EMAIL_NOT_VERIFIED") {

@@ -107,6 +107,8 @@ Administrator passwords require at least 12 characters and at most 72 UTF-8 byte
 
 The administrator signs in at `/login`. Patients register and sign in at `/signup`. A verification link confirms ownership of the patient email before login or claiming matching guest appointments. Google authorization connects the administrator's calendar.
 
+The two login forms share a PostgreSQL limit of five attempts per address per ten minutes. Signup allows three attempts per address per hour. Verification mail is limited to one message per address per minute. Site-wide limits also bound requests across addresses. Email verification returns patients to the account page and carries their requested destination through sign-in.
+
 1. The administrator requests a reset at `/forgot-password`. Valid email addresses receive the same response. Only the bootstrapped administrator receives a link.
 2. PostgreSQL limits matching requests to one per 60 seconds and five per rolling 24 hours across instances.
 3. The emailed link expires in 15 minutes and can be exchanged once at `/auth/callback` for an HTTP-only cookie scoped to `/reset-password`. A new reset link invalidates preceding links and cookies.
