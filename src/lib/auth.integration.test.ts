@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Client } from "pg";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { DateTime } from "luxon";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +38,7 @@ import { getDb } from "./db";
 import { account, admins, appConfig, authAttemptLimits, availabilityExceptions, availabilityRules, bookings, consultationRecords, integrationSecrets, keywordResearchCache, media, paymentEvents, posts, privateSettings, services, siteSettings, passwordResetGrants, passwordResetRequests, session, user } from "./db/schema";
 import { notifyDoctor, notifyPatient, sendAuthEmail } from "./notify/send";
 import { getPatientBooking, getPatientBookings, getPatientProfile, linkGuestBookingsToUser, requirePatient, tryClaimGuestBookingsForEmail } from "./patient-auth";
+import { packCountryCode } from "./seo/free-provider";
 import { claimPasswordResetRequest } from "./password-reset-limit";
 import { exchangeRecoveryLink, issueRecoveryLink, resetAdminPassword, verifyRecoveryGrant } from "./recovery-grant";
 
@@ -830,13 +831,13 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     const query = "sleep quality";
     const url = `${origin}/api/seo/keywords`;
     await getDb().insert(keywordResearchCache).values({ ...target, query, target, keywords: [] });
-    const provider = vi.fn<(url: string) => Promise<Response>>(async () => new Response(null, { status: 503 }));
-    vi.stubEnv("DATAFORSEO_LOGIN", "fixture-keyword-login");
-    vi.stubEnv("DATAFORSEO_PASSWORD", "fixture-keyword-password");
+    const provider = vi.fn<(url: string) => Promise<Response>>(async () => new Response(null, { status: 500 }));
+    vi.stubEnv("KEYWORD_SIDECAR_URL", "http://sidecar.test");
+    vi.stubEnv("KEYWORD_SIDECAR_TOKEN", "test-token");
     vi.stubGlobal("fetch", provider);
     try {
       for (const configured of [true, false]) {
-        if (!configured) vi.stubEnv("DATAFORSEO_PASSWORD", "");
+        if (!configured) vi.stubEnv("KEYWORD_SIDECAR_URL", "");
         const catalogue = await getKeywordResearch(new Request(url));
         expect(catalogue.status).toBe(200);
         expect(await catalogue.json()).toMatchObject({
@@ -852,7 +853,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
         }));
         expect(refresh.status).toBe(configured ? 502 : 503);
       }
-      expect(provider.mock.calls.every(([url]) => String(url).endsWith("/locations_and_languages"))).toBe(true);
+      expect(provider.mock.calls.every(([url]) => String(url).includes("/catalogue"))).toBe(true);
     } finally {
       await getDb().delete(keywordResearchCache).where(eq(keywordResearchCache.query, query));
       vi.unstubAllGlobals();
@@ -860,100 +861,135 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
   });
 
   it("protects paid keyword refresh and isolates cached metrics for the same phrase by country", async () => {
-    vi.stubEnv("DATAFORSEO_LOGIN", "fixture-keyword-login");
-    vi.stubEnv("DATAFORSEO_PASSWORD", "fixture-keyword-password");
+    vi.stubEnv("KEYWORD_SIDECAR_URL", "http://sidecar.test");
+    vi.stubEnv("KEYWORD_SIDECAR_TOKEN", "test-token");
+    const NG = packCountryCode("NG");
+    const US = packCountryCode("US");
     const keywordUrl = `${origin}/api/seo/keywords`;
     const refresh = (countryCode: number, requestOrigin = origin, languageCode = "en") => refreshKeywordResearch(new Request(keywordUrl, {
       method: "POST",
       headers: { origin: requestOrigin, "content-type": "application/json" },
       body: JSON.stringify({ query: "  Sleep   Health  ", countryCode, languageCode }),
     }));
-    const cached = (countryCode: number) => getKeywordResearch(new Request(
-      `${keywordUrl}?query=SLEEP+health&countryCode=${countryCode}&languageCode=en`,
+    const cached = (countryCode: number, query = "SLEEP health") => getKeywordResearch(new Request(
+      `${keywordUrl}?query=${encodeURIComponent(query)}&countryCode=${countryCode}&languageCode=en`,
     ));
-    const providerReply = (result: unknown, status = 20000) => Response.json({
-      status_code: 20000, tasks: [{ status_code: status, result }],
-    });
-    const country = (location_code: number, location_name: string, country_iso_code: string) => ({
-      location_code, location_name, country_iso_code, location_type: "Country",
-      available_languages: [{ available_sources: ["google"], language_code: "en", language_name: "English" }],
-    });
-    let paidRequests = 0;
-    let providerStatus = 20000;
-    let providerResult: "valid" | "null" | "empty" | "invalid" = "valid";
+    const catalogue = {
+      countries: [
+        { name: "Nigeria", code: "NG", iso: "NGA", languages: [{ code: "en", name: "English" }] },
+        { name: "United States", code: "US", iso: "USA", languages: [{ code: "en", name: "English" }] },
+      ],
+    };
+    let ideasCalls = 0;
+    let ideasMode: "ok" | "http500" | "rateLimited" | "empty" = "ok";
+    const authorizations: Array<string | null> = [];
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/locations_and_languages")) {
-        return providerReply([country(2840, "United States", "US"), country(2566, "Nigeria", "NG")]);
+      if (String(url).includes("/catalogue")) return Response.json(catalogue);
+      if (String(url).includes("/ideas")) {
+        authorizations.push(new Headers(init.headers).get("authorization"));
+        ideasCalls += 1;
+        if (ideasCalls === 1) {
+          started.resolve();
+          await finish.promise;
+        }
+        if (ideasMode === "http500") return new Response(null, { status: 500 });
+        if (ideasMode === "rateLimited") return new Response(null, { status: 429 });
+        if (ideasMode === "empty") return Response.json({ ideas: [] });
+        const gl = new URL(String(url)).searchParams.get("gl");
+        return Response.json({
+          ideas: gl === "US"
+            ? [{ keyword: "sleep health" }, { keyword: "sleep health tips" }]
+            : [{ keyword: "sleep health" }],
+        });
       }
-      paidRequests += 1;
-      if (paidRequests === 1) {
-        started.resolve();
-        await finish.promise;
+      if (String(url).includes("/trends")) {
+        authorizations.push(new Headers(init.headers).get("authorization"));
+        const params = new URL(String(url)).searchParams;
+        const interest = params.get("geo") === "US" ? 77 : 62;
+        return Response.json({
+          interest: [
+            { keyword: "sleep health", interest, rising: ["sleep hygiene"] },
+            { keyword: "sleep health tips", interest: 41, rising: [] },
+          ],
+        });
       }
-      const [{ location_code, keyword, language_code }] = JSON.parse(String(init.body));
-      if (providerResult === "null") return providerReply(null, providerStatus);
-      if (providerResult === "empty") return providerReply([]);
-      if (providerResult === "invalid") return providerReply([{
-        location_code, language_code, seed_keyword: keyword, items_count: 2, total_count: 2,
-        seed_keyword_data: null,
-        items: [null, { keyword_data: { location_code: 999, language_code, keyword } }],
-      }]);
-      return providerReply([{
-        location_code, language_code, seed_keyword: keyword, items: [],
-        seed_keyword_data: { location_code, language_code, keyword,
-          keyword_info: { search_volume: location_code === 2566 ? 0 : 700 } },
-      }], providerStatus);
+      throw new Error(`unexpected sidecar fetch: ${url}`);
     }));
 
     try {
-      expect((await refresh(2566)).status).toBe(401);
+      expect((await refresh(NG)).status).toBe(401);
       await initializeAdmin(getDb());
       requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
 
-      expect((await refresh(2566, "https://outside.example")).status).toBe(403);
-      expect((await refresh(2566, origin, "fr")).status).toBe(400);
-      expect(await (await cached(2566)).json()).toBeNull();
-      expect(paidRequests).toBe(0);
+      // A legacy DataForSEO-era row stays readable through GET with its saved metrics.
+      await getDb().insert(keywordResearchCache).values({
+        countryCode: 2566, languageCode: "en", query: "sleep health",
+        target: { country: "Nigeria", countryCode: 2566, language: "English", languageCode: "en" },
+        keywords: [{
+          keyword: "sleep health", monthlySearches: 700, organicDifficulty: 12,
+          advertiserCompetition: 0.4, competitionLevel: "MEDIUM", adsUpdatedAt: null,
+          reportingPeriod: null, trendInterest: null, rising: null,
+        }],
+      });
+      expect(await (await cached(2566)).json()).toMatchObject({
+        provider: "FreeSuggest", keywords: [{ keyword: "sleep health", monthlySearches: 700 }],
+      });
 
-      const first = refresh(2566);
+      expect((await refresh(NG, "https://outside.example")).status).toBe(403);
+      expect((await refresh(NG, origin, "fr")).status).toBe(400);
+      expect(await (await cached(NG)).json()).toBeNull();
+      expect(ideasCalls).toBe(0);
+
+      const first = refresh(NG);
       await Promise.race([started.promise, first.then(() => { throw new Error("Provider was not called"); })]);
-      const duplicate = await refresh(2566);
+      const duplicate = await refresh(NG);
       finish.resolve();
       expect(duplicate.status).toBe(409);
       expect(await (await first).json()).toMatchObject({
-        provider: "DataForSEO", target: { country: "Nigeria", language: "English" },
-        keywords: [{ keyword: "sleep health", monthlySearches: 0, organicDifficulty: null }],
+        provider: "FreeSuggest", target: { country: "Nigeria", language: "English" },
+        keywords: [{ keyword: "sleep health", monthlySearches: null, trendInterest: 62 }],
       });
-      expect(await (await refresh(2840)).json()).toMatchObject({
+      expect(authorizations.length).toBeGreaterThan(0);
+      expect(new Set(authorizations)).toEqual(new Set(["Bearer test-token"]));
+      expect(await (await refresh(US)).json()).toMatchObject({
         target: { country: "United States", language: "English" },
-        keywords: [{ keyword: "sleep health", monthlySearches: 700 }],
+        keywords: [
+          { keyword: "sleep health", monthlySearches: null, trendInterest: 77 },
+          { keyword: "sleep health tips", monthlySearches: null, trendInterest: 41 },
+        ],
       });
-      expect(await (await cached(2566)).json()).toMatchObject({ keywords: [{ monthlySearches: 0 }] });
-      expect(await (await cached(2840)).json()).toMatchObject({ keywords: [{ monthlySearches: 700 }] });
-      expect(paidRequests).toBe(2);
+      expect(await (await cached(NG)).json()).toMatchObject({
+        keywords: [{ keyword: "sleep health", monthlySearches: null, trendInterest: 62 }],
+      });
+      expect(await (await cached(US)).json()).toMatchObject({
+        keywords: [{ trendInterest: 77 }, { trendInterest: 41 }],
+      });
+      expect(ideasCalls).toBe(2);
 
-      const original = await (await cached(2566)).json();
-      for (const result of ["null", "empty", "invalid"] as const) {
-        providerResult = result;
-        expect((await refresh(2566)).status).toBe(502);
-        expect(await (await cached(2566)).json()).toEqual(original);
-      }
+      const original = await (await cached(NG)).json();
+      ideasMode = "http500";
+      expect((await refresh(NG)).status).toBe(502);
+      expect(await (await cached(NG)).json()).toEqual(original);
+      ideasMode = "rateLimited";
+      expect((await refresh(NG)).status).toBe(429);
+      expect(await (await cached(NG)).json()).toEqual(original);
 
-      providerResult = "null";
-      providerStatus = 40203;
-      expect((await refresh(2566)).status).toBe(429);
-      expect(await (await cached(2566)).json()).toEqual(original);
-
-      providerStatus = 40102;
-      const emptyReport = await refresh(2566);
+      ideasMode = "empty";
+      const emptyReport = await refresh(NG);
       expect(emptyReport.status).toBe(200);
-      expect(await emptyReport.json()).toMatchObject({ keywords: [] });
-      expect(await (await cached(2566)).json()).toMatchObject({ keywords: [] });
-      expect(paidRequests).toBe(7);
+      expect(await emptyReport.json()).toMatchObject({ provider: "FreeSuggest", keywords: [] });
+      expect(await (await cached(NG)).json()).toMatchObject({ keywords: [] });
+      expect(ideasCalls).toBe(5);
+
+      await getDb().update(keywordResearchCache)
+        .set({ fetchedAt: sql`now() - interval '15 days'` })
+        .where(and(eq(keywordResearchCache.countryCode, NG), eq(keywordResearchCache.query, "sleep health")));
+      expect(await (await cached(NG)).json()).toMatchObject({ stale: true, keywords: [] });
     } finally {
       finish.resolve();
+      await getDb().delete(keywordResearchCache).where(eq(keywordResearchCache.query, "sleep health"));
       vi.unstubAllGlobals();
     }
   });
