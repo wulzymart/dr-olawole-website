@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { saveDateHours } from "@/app/dashboard/actions";
 import { buildTimelineRows, type DaySummary } from "@/lib/booking/calendar";
+import type { DaySource, ScheduleBlock } from "@/lib/booking/slots";
 import { cn } from "@/lib/utils";
 
 function spanLabel(windows: DaySummary["windows"]) {
@@ -17,7 +18,57 @@ function spanLabel(windows: DaySummary["windows"]) {
   return windows.map((w) => `${w.start_time}–${w.end_time}`).join(", ");
 }
 
-function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
+/**
+ * Human label for which schedule layer currently applies on a date.
+ * `DaySource`: day > week > month > weekly; `none` = closed/unset.
+ */
+export function sourceLabel(source: DaySource): string {
+  switch (source) {
+    case "day":
+      return "Applies now: this-day";
+    case "week":
+      return "Applies now: week schedule";
+    case "month":
+      return "Applies now: month schedule";
+    case "weekly":
+      return "Applies now: recurring weekly";
+    case "none":
+    default:
+      return "Applies now: closed";
+  }
+}
+
+/** Deterministic same-scope tiebreak: narrower range -> newer -> higher id. */
+function blockCmp(a: ScheduleBlock, b: ScheduleBlock): number {
+  const span = (x: ScheduleBlock) =>
+    DateTime.fromISO(x.end_date, { zone: "utc" }).startOf("day")
+      .diff(DateTime.fromISO(x.start_date, { zone: "utc" }).startOf("day"), "days").days;
+  const spanDiff = span(a) - span(b);
+  if (spanDiff !== 0) return spanDiff;
+  const ta = Date.parse(a.created_at);
+  const tb = Date.parse(b.created_at);
+  const aBad = Number.isNaN(ta);
+  const bBad = Number.isNaN(tb);
+  if (aBad !== bBad) return aBad ? 1 : -1;
+  if (!aBad && !bBad && ta !== tb) return ta < tb ? 1 : -1;
+  if (a.id !== b.id) return a.id < b.id ? 1 : -1;
+  return 0;
+}
+
+/**
+ * The winning schedule block for `date` at `scope`, mirroring `resolveDayWindows`
+ * (covering block with an explicit entry for `date`; tiebreak narrower->newer->id).
+ */
+export function appliedBlock(date: string, scope: "week" | "month", blocks: ScheduleBlock[]): ScheduleBlock | null {
+  const withEntry = blocks.filter(
+    (b) => b.scope === scope && b.start_date <= date && date <= b.end_date && b.days.some((d) => d.on_date === date),
+  );
+  if (withEntry.length === 0) return null;
+  withEntry.sort(blockCmp);
+  return withEntry[0] ?? null;
+}
+
+function DayDetail({ day, tz, blocks }: { day: DaySummary; tz: string; blocks: ScheduleBlock[] }) {
   const [pending, start] = useTransition();
   const [closed, setClosed] = useState(day.windows.length === 0);
   const [windows, setWindows] = useState(
@@ -32,8 +83,17 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
       r.ok ? toast.success(r.message ?? "Saved") : toast.error(r.error);
     });
 
+  // Which schedule layer currently applies; saving a day below overrides it.
+  const block =
+    day.source === "week" || day.source === "month" ? appliedBlock(day.date, day.source, blocks) : null;
+  const blockLabel = block?.label?.trim() ? block.label.trim() : null;
+
   return (
     <div className="border-t bg-white p-4 sm:p-5">
+      <p className="mb-3 text-xs font-semibold text-pine-900" title={blockLabel ?? undefined}>
+        {sourceLabel(day.source)}
+        {blockLabel ? <span className="font-normal text-muted-foreground"> · {blockLabel}</span> : null}
+      </p>
       {day.windows.length === 0 && day.bookings.length === 0 ? (
         <p className="text-sm text-muted-foreground">Closed. Set hours below to open this date.</p>
       ) : (
@@ -83,7 +143,9 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
               <Button type="button" variant="ghost" size="sm" className="w-fit" onClick={() => setWindows((all) => [...all, { start_time: "18:00", end_time: "20:00" }])}>
                 <Plus /> Add another window
               </Button>
-              <p className="text-xs text-muted-foreground">Times snap to 15 minutes. Replaces your weekly hours on this date only.</p>
+              <p className="text-xs text-muted-foreground">
+                Times snap to 15 minutes. Saving this day overrides any week schedule, month schedule, or recurring weekly hours for this date only.
+              </p>
             </div>
           )}
           <Button type="submit" className="w-fit" disabled={pending}>
@@ -96,7 +158,20 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
   );
 }
 
-export function ScheduleCalendar({ days, tz, monthLabel, month }: { days: DaySummary[]; tz: string; monthLabel: string; month: string }) {
+export function ScheduleCalendar({
+  days,
+  tz,
+  monthLabel,
+  month,
+  blocks = [],
+}: {
+  days: DaySummary[];
+  tz: string;
+  monthLabel: string;
+  month: string;
+  /** Week/month schedule blocks layered above weekly hours (for source labelling). */
+  blocks?: ScheduleBlock[];
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const prev = DateTime.fromISO(`${month}-01`, { zone: tz }).minus({ months: 1 }).toFormat("yyyy-MM");
   const next = DateTime.fromISO(`${month}-01`, { zone: tz }).plus({ months: 1 }).toFormat("yyyy-MM");
@@ -151,7 +226,7 @@ export function ScheduleCalendar({ days, tz, monthLabel, month }: { days: DaySum
                   {d.windows.length === 0 ? "Closed" : `${booked}/${booked + free}`}
                 </span>
               </button>
-              {expanded && <DayDetail day={d} tz={tz} />}
+              {expanded && <DayDetail day={d} tz={tz} blocks={blocks} />}
             </div>
           );
         })}
