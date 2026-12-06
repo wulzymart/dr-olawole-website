@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getBookingByToken, settlePayment } from "@/lib/booking/core";
 import { paystackVerify } from "@/lib/payments/paystack";
 import { flutterwaveVerifyByReference } from "@/lib/payments/flutterwave";
-import { siteUrl } from "@/lib/utils";
+import { siteUrl } from "@/lib/site-url";
 
 /**
  * The patient lands here after paying. We never trust the redirect: the

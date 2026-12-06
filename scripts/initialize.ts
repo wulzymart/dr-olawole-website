@@ -5,9 +5,11 @@ import { loadEnvConfig } from "@next/env";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
-import { initializeAdmin } from "../src/lib/auth-bootstrap";
+import { BootstrapConfigurationError, initializeAdmin } from "../src/lib/auth-bootstrap";
+import { getBetterAuthConfig } from "../src/lib/better-auth-config";
 import { createDb, getDatabaseUrl } from "../src/lib/db";
 import { seedVersions } from "../src/lib/db/schema";
+import { siteUrl } from "../src/lib/site-url";
 import { createObjectStorage, ensureMediaBucket } from "../src/lib/storage/s3";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle/", import.meta.url));
@@ -32,6 +34,8 @@ function errorLabel(error: unknown): string {
 }
 
 export async function initializeDeployment(): Promise<void> {
+  getBetterAuthConfig();
+  siteUrl();
   const databaseUrl = getDatabaseUrl();
   const storage = createObjectStorage();
   const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000 });
@@ -63,7 +67,10 @@ export async function initializeDeployment(): Promise<void> {
       throw connectionError;
     }
   } catch (error) {
-    throw new Error(`Deployment initialization failed while ${stage} (${errorLabel(error)}).`, { cause: error });
+    const message = error instanceof BootstrapConfigurationError
+      ? `Deployment initialization failed while ${stage}. ${error.message}`
+      : `Deployment initialization failed while ${stage} (${errorLabel(error)}).`;
+    throw new Error(message, { cause: error });
   } finally {
     storage.client.destroy();
     await client.end();

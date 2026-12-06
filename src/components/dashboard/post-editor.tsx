@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -42,7 +42,17 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   const [ogDesc, setOgDesc] = useState(post?.og_description ?? "");
   const [ogImage, setOgImage] = useState(post?.og_image_url ?? "");
   const [uploading, setUploading] = useState(false);
-  const coverUpload = useRef<{ superseded: boolean }>(null);
+  const coverUpload = useRef<{ finish: () => void }>(null);
+  const pendingMedia = useRef(new Set<symbol>());
+  const [waitingForMedia, setWaitingForMedia] = useState(false);
+  const beginMediaInsertion = useCallback(() => {
+    const intent = Symbol();
+    pendingMedia.current.add(intent);
+    setWaitingForMedia(true);
+    return () => {
+      if (pendingMedia.current.delete(intent)) setWaitingForMedia(pendingMedia.current.size > 0);
+    };
+  }, []);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const body = useRef<EditorValue>({ html: post?.content_html ?? "", json: post?.content_json ?? null });
   const status = post?.status ?? "draft";
@@ -76,6 +86,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
   }
 
   function save(next: "draft" | "published") {
+    if (pendingMedia.current.size > 0) return;
     start(async () => {
       const r = await savePost({
         id,
@@ -112,20 +123,26 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
     if (useLibraryAlt) setCoverAlt(item.alt);
   }
 
+  function cancelCoverInsertion() {
+    coverUpload.current?.finish();
+    coverUpload.current = null;
+    setUploading(false);
+  }
+
   async function onCover(file: File | undefined) {
-    if (!file || coverUpload.current) return;
-    const intent = { superseded: false };
+    if (!file) return;
+    const intent = { finish: beginMediaInsertion() };
+    coverUpload.current?.finish();
     coverUpload.current = intent;
     setUploading(true);
     try {
       const item = await uploadEditorialMedia(file, { alt: coverAlt, kind: "image" });
-      if (intent.superseded) toast.success("Saved to the media library");
+      if (coverUpload.current !== intent) toast.success("Saved to the media library");
       else setCoverFromMedia(item, false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
-      coverUpload.current = null;
-      setUploading(false);
+      if (coverUpload.current === intent) cancelCoverInsertion();
     }
   }
 
@@ -146,6 +163,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           initialHtml={post?.content_html ?? ""}
           initialJson={post?.content_json}
           onChange={(v) => (body.current = v)}
+          onMediaInsertionStart={beginMediaInsertion}
           placeholder="Write your article. Use the toolbar to add headings, images and videos."
           folder="articles"
           editorialAi={{ ...aiContext, getRevision: getEditorialRevision, getSessionId: getEditorialSessionId }}
@@ -155,12 +173,13 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
       <aside className="grid content-start gap-6" aria-label="Article settings">
         <div className="grid gap-3 rounded-2xl border bg-card p-5">
           <p className="text-sm font-semibold text-muted-foreground">{status === "published" ? "Published" : "Draft"}</p>
-          <Button disabled={pending} onClick={() => save("published")}>
+          <Button disabled={pending || waitingForMedia} onClick={() => save("published")}>
             {pending ? <Loader2 className="animate-spin" /> : null} {status === "published" ? "Update article" : "Publish"}
           </Button>
-          <Button variant="outline" disabled={pending} onClick={() => save("draft")}>
+          <Button variant="outline" disabled={pending || waitingForMedia} onClick={() => save("draft")}>
             {status === "published" ? "Unpublish and save as draft" : "Save draft"}
           </Button>
+          {waitingForMedia && <p role="status" className="text-sm text-muted-foreground">Wait for the selected media to finish uploading.</p>}
           {id && (
             <Link href={`/dashboard/articles/${id}/preview`} prefetch={false} className="text-center text-sm font-semibold text-coral-700 underline underline-offset-4">
               Preview saved article
@@ -199,8 +218,8 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           ) : null}
           <label className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full border px-4 text-sm font-semibold hover:bg-mint-50">
             {uploading ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
-            {cover ? "Replace image" : "Upload image"}
-            <input type="file" accept={IMAGE_TYPES.join(",")} className="sr-only" disabled={uploading} onChange={(e) => {
+            {cover || uploading ? "Replace image" : "Upload image"}
+            <input type="file" accept={IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => {
               const file = e.currentTarget.files?.[0];
               e.currentTarget.value = "";
               void onCover(file);
@@ -208,7 +227,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           </label>
           <Dialog open={coverPickerOpen} onOpenChange={setCoverPickerOpen}>
             <DialogTrigger asChild>
-              <Button type="button" variant="outline" disabled={uploading}><Images /> Choose from media library</Button>
+              <Button type="button" variant="outline"><Images /> Choose from media library</Button>
             </DialogTrigger>
             <DialogContent className="max-w-3xl">
               <DialogHeader>
@@ -216,6 +235,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
                 <DialogDescription>Search your media library and select an image for this article.</DialogDescription>
               </DialogHeader>
               <MediaPicker onSelect={(item) => {
+                cancelCoverInsertion();
                 setCoverFromMedia(item);
                 setCoverPickerOpen(false);
               }} />
@@ -223,7 +243,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
           </Dialog>
           <Field label="Or paste an image link" htmlFor="cover-url">
             <Input id="cover-url" value={cover} onChange={(e) => {
-              if (coverUpload.current) coverUpload.current.superseded = true;
+              cancelCoverInsertion();
               setCoverMediaId(null);
               setCover(e.target.value);
             }} placeholder="https://" inputMode="url" />

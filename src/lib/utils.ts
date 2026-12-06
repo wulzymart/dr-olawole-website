@@ -24,10 +24,6 @@ export function readingMinutes(html: string) {
   return Math.max(1, Math.round(words / 200));
 }
 
-export function siteUrl() {
-  return (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
-}
-
 export function initials(name: string) {
   return name
     .replace(/^(dr|prof)\.?\s+/i, "")

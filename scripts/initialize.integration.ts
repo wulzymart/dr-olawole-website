@@ -181,6 +181,35 @@ async function verifyEditorialMedia() {
   }
 }
 
+async function verifyStartupConfiguration(env: NodeJS.ProcessEnv) {
+  const invalidAuthSettings = [
+    [{ BETTER_AUTH_SECRET: "short-private-secret" }, /BETTER_AUTH_SECRET.*at least 32 characters/],
+    [{ BETTER_AUTH_URL: "" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
+    [{ BETTER_AUTH_URL: "file:///private-location" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
+    [{ BETTER_AUTH_URL: "https://user:private-password@site.example/" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
+    [{ BETTER_AUTH_URL: "https://site.example/private-path/.." }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
+    [{ BETTER_AUTH_URL: "https://site.example/?" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
+    [{ BETTER_AUTH_URL: "https://site.example/#" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
+  ] as const;
+  const rejectStartup = (overrides: Partial<NodeJS.ProcessEnv>, message: RegExp) => assert.rejects(
+    run("npm", ["start", "--", "--port", "0"], { env: { ...env, ...overrides }, timeout: 10_000 }),
+    (error: unknown) => {
+      if (!(error instanceof Error) || !("stderr" in error) || !("stdout" in error) || !("code" in error)) return false;
+      assert.equal(error.code, 1);
+      assert.match(String(error.stderr), message);
+      assert.doesNotMatch(String(error.stderr), /private-|integration-password|integration-secret/);
+      assert.doesNotMatch(String(error.stdout), /Starting|Ready in/);
+      return true;
+    },
+  );
+  for (const [overrides, message] of invalidAuthSettings) {
+    // Auth validation must run before a database or object storage connection.
+    await rejectStartup({ ...overrides, DATABASE_URL: "postgresql://private-password@127.0.0.1:1/private-db" }, message);
+  }
+  await rejectStartup({ SITE_URL: "https://site.example/private-path" }, /SITE_URL.*HTTP\(S\) origin/);
+  await rejectStartup({ USEREMAIL: "private-email@example.com" }, /USEREMAIL.*bootstrapped administrator/);
+}
+
 async function main() {
   const temp = await mkdtemp(join(tmpdir(), "olawole-integration-"));
   const envFile = join(temp, "compose.env");
@@ -218,12 +247,14 @@ async function main() {
       S3_ACCESS_KEY_ID: storageCredentials.accessKeyId,
       S3_SECRET_ACCESS_KEY: storageCredentials.secretAccessKey,
       S3_FORCE_PATH_STYLE: "true",
+      SITE_URL: "",
       BETTER_AUTH_SECRET: "disposable-integration-better-auth-secret",
       BETTER_AUTH_URL: "http://localhost:3000",
       USEREMAIL: "integration-admin@example.com",
       PASSWORD: "disposable-integration-password",
     };
     await Promise.all([initialize(env), initialize(env)]);
+    await verifyStartupConfiguration(env);
     const { stderr } = await run(process.execPath, [
       "--conditions=react-server", "--import", "tsx", "scripts/initialize.integration.ts", "--verify-idle-pool",
     ], { env, timeout: 15_000 });
@@ -298,7 +329,7 @@ async function main() {
       await restartedDb.end();
       restartedStorage.destroy();
     }
-    console.log("Deployment integration passed (concurrent startup, seed edits, interrupted startup, idle connection recovery, editorial media, storage and database persistence).");
+    console.log("Deployment integration passed (concurrent startup, startup validation, seed edits, interrupted startup, idle connection recovery, editorial media, storage and database persistence).");
   } finally {
     try {
       await compose("down", "--volumes");

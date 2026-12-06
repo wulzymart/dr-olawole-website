@@ -92,7 +92,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.stubEnv("SETTINGS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
-    vi.stubEnv("NEXT_PUBLIC_SITE_URL", origin);
+    vi.stubEnv("SITE_URL", "");
     vi.stubEnv("CRON_SECRET", "disposable-cron-secret");
     vi.stubEnv("CONSULTATION_ENCRYPTION_ACTIVE_KEY_ID", "fixture");
     vi.stubEnv("CONSULTATION_ENCRYPTION_KEYS", JSON.stringify({ fixture: Buffer.alloc(32, 5).toString("base64") }));

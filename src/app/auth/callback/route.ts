@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { RECOVERY_GRANT_COOKIE, RECOVERY_GRANT_TTL_SECONDS, exchangeRecoveryLink } from "@/lib/recovery-grant";
-import { siteUrl } from "@/lib/utils";
+import { siteUrl } from "@/lib/site-url";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");

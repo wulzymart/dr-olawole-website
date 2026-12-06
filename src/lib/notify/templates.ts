@@ -2,7 +2,7 @@ import { DateTime } from "luxon";
 import { formatMoney } from "../money";
 import { buildIcs } from "../booking/calendar";
 import { MODE_LABEL, type Booking, type SiteSettings } from "../types";
-import { siteUrl } from "../utils";
+import { siteUrl } from "../site-url";
 
 export function whenText(startIso: string, tz: string) {
   return DateTime.fromISO(startIso).setZone(tz).toFormat("cccc d LLLL yyyy, h:mm a") + ` (${tz.replace("_", " ")})`;

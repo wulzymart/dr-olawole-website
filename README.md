@@ -26,14 +26,14 @@ cp .env.example .env.local
 
 | Variable | Purpose |
 | --- | --- |
-| `NEXT_PUBLIC_SITE_URL` | Canonical public origin used in recovery links. Use the production URL in production, with no path. |
+| `SITE_URL` | Optional canonical HTTP(S) origin for site metadata, recovery links and callbacks. Set it on the running server when the canonical origin differs from `BETTER_AUTH_URL`. |
 | `DATABASE_URL` | Server-only PostgreSQL connection string. Use a direct connection or a session-mode pool. The application role needs to own the tables and run the migrations. |
 | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` | Compose database identity and credentials. Match these in `DATABASE_URL` and percent-encode any reserved characters there. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | Server-side S3 API URL, region and private media bucket. The region defaults to `us-east-1`. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Server-only credentials for the media bucket. Compose also uses them to configure RustFS. |
 | `S3_FORCE_PATH_STYLE` | Defaults to `true` for the supplied RustFS service. Set it to `false` for a service configured for virtual-hosted bucket addressing. |
 | `POSTGRES_BIND_HOST`, `POSTGRES_PORT`, `S3_BIND_HOST`, `S3_PORT` | Optional Compose host bindings. The services default to loopback on ports 5432 and 9000. |
-| `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` | Public authentication origin and server-only signing secret. Use the production site origin and generate the secret with `openssl rand -base64 32`. |
+| `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` | Runtime HTTP(S) authentication origin and server-only signing secret of at least 32 characters. Generate the secret with `openssl rand -base64 32`. |
 | `AUTH_TRUSTED_IP_HEADER` | Optional name of a single-IP header overwritten by the trusted ingress proxy. See password sign-in below. |
 | `SETTINGS_ENCRYPTION_KEY` | 32-byte base64 key used to encrypt dashboard-managed integration secrets. Generate with `openssl rand -base64 32`. |
 | `CONSULTATION_CLINICIAN_USER_ID` | Optional Better Auth UUID pin for the clinician. By default the bootstrapped administrator is the clinician. |
@@ -163,10 +163,12 @@ npm start
 
 1. Start the PostgreSQL and RustFS services or provision reachable managed equivalents. The object credentials need access to the configured bucket and permission to create it on first startup.
 2. Verify the sending domain in Resend.
-3. Set the production secrets and site URLs, including `DATABASE_URL`, the S3 settings, `BETTER_AUTH_URL` and `NEXT_PUBLIC_SITE_URL`.
+3. Set the production secrets and site URLs, including `DATABASE_URL`, the S3 settings, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and, when needed, `SITE_URL`.
 4. Install the pinned dependencies with `bun install --frozen-lockfile`, build with `bun run build`, and start the Node.js application with `npm start`. The lockfile pins Next.js 16.4.6 and Better Auth 1.7.29. The supplied Compose file pins PostgreSQL 18.7 and RustFS 1.0.7 by image digest. Startup exits with an initialization error before serving requests if a required step fails.
 5. Sign in with the configured email and initial password.
 6. Exercise one password reset, then remove `PASSWORD` if you no longer need the first-run value.
 7. If publishing providers are configured, verify their settings, research a keyword, save and preview a draft, and publish when ready.
+
+Both runtime origins accept an optional trailing slash. Use only the scheme, hostname and optional port. The app resolves site links from `SITE_URL`, then `BETTER_AUTH_URL`, then a valid legacy `NEXT_PUBLIC_SITE_URL`, and finally `http://localhost:3000`. Next.js can freeze the legacy public variable during build. Set the runtime variables on each deployment to reuse a built artifact across origins.
 
 `npm run test:deployment` uses a disposable Docker Compose project to exercise a fresh deployment, interrupted initialization and persistent volumes.

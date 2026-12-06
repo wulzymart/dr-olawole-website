@@ -4,6 +4,7 @@ import { claimVerificationEmail } from "./auth-attempt-limit";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { nextCookies } from "better-auth/next-js";
+import { getBetterAuthConfig } from "./better-auth-config";
 import { getDb } from "./db";
 import { account, session, user, verification } from "./db/schema";
 import { ensurePatientProfile } from "./patient-profile";
@@ -13,9 +14,7 @@ type Database = ReturnType<typeof getDb>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 function createAuth(db: Database | Transaction = getDb()) {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  const baseURL = process.env.BETTER_AUTH_URL;
-  if (!secret || secret.length < 32 || !baseURL) throw new Error("Set BETTER_AUTH_URL and a BETTER_AUTH_SECRET of at least 32 characters.");
+  const { secret, baseURL } = getBetterAuthConfig();
   return betterAuth({
     baseURL,
     secret,

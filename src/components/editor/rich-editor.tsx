@@ -37,6 +37,7 @@ interface Props {
   initialHtml?: string;
   initialJson?: unknown;
   onChange: (v: EditorValue) => void;
+  onMediaInsertionStart?: () => () => void;
   placeholder?: string;
   className?: string;
   minHeight?: string;
@@ -46,7 +47,7 @@ interface Props {
 
 type Panel = null | "image" | "video" | "link";
 type InsertMedia = (item: MediaItem) => boolean;
-type EditorUpload = (file: File, alt: string, insert: InsertMedia) => Promise<void>;
+type EditorUpload = (file: File, alt: string, insert: InsertMedia, signal: AbortSignal) => Promise<void>;
 
 function insertMedia(editor: Editor, item: MediaItem): boolean {
   if (item.type.startsWith("video/")) {
@@ -60,7 +61,7 @@ const EditorialSelectionTracking = Extension.create({
   addProseMirrorPlugins: () => [editorialSelectionPlugin],
 });
 
-export function RichEditor({ initialHtml = "", initialJson, onChange, placeholder = "Start writing…", className, minHeight = "22rem", folder = "articles", editorialAi }: Props) {
+export function RichEditor({ initialHtml = "", initialJson, onChange, onMediaInsertionStart, placeholder = "Start writing…", className, minHeight = "22rem", folder = "articles", editorialAi }: Props) {
   const [panel, setPanel] = useState<Panel>(null);
   const imageTrigger = useRef<HTMLButtonElement>(null);
 
@@ -102,19 +103,24 @@ export function RichEditor({ initialHtml = "", initialJson, onChange, placeholde
   });
 
   const insertUpload = useCallback(
-    async (file: File, alt = "", insert?: InsertMedia) => {
+    async (file: File, alt = "", insert?: InsertMedia, signal?: AbortSignal) => {
       if (!editor) return;
+      const finishInsertion = onMediaInsertionStart?.();
+      if (finishInsertion) signal?.addEventListener("abort", finishInsertion, { once: true });
       const id = toast.loading(`Uploading ${file.name}…`);
       try {
         const kind = folder === "profile" || folder === "covers" ? "image" : undefined;
         const item = await uploadEditorialMedia(file, { alt, kind });
-        const inserted = !editor.isDestroyed && (insert ? insert(item) : insertMedia(editor, item));
+        const inserted = !signal?.aborted && !editor.isDestroyed && (insert ? insert(item) : insertMedia(editor, item));
         toast.success(inserted ? "Media inserted" : "Saved to the media library", { id });
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Upload failed", { id });
+      } finally {
+        if (finishInsertion) signal?.removeEventListener("abort", finishInsertion);
+        finishInsertion?.();
       }
     },
-    [editor, folder],
+    [editor, folder, onMediaInsertionStart],
   );
 
   const transactionState = useEditorState({
@@ -271,7 +277,7 @@ function useDialogUpload(onUpload: EditorUpload) {
     current.current = intent;
     setBusy(true);
     try {
-      await onUpload(file, alt, (item) => !intent.signal.aborted && insert(item));
+      await onUpload(file, alt, insert, intent.signal);
     } finally {
       if (current.current === intent) stopInsertion();
     }

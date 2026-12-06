@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { Post, SiteSettings } from "./types";
 import { coverImageUrl, isArticleImageUrl } from "./article-urls";
-import { siteUrl } from "./utils";
+import { siteUrl } from "./site-url";
 
 export const INDEXABLE_SITE_PATHS = ["/", "/about", "/book", "/articles"] as const;
 

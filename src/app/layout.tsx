@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import "@fontsource-variable/fraunces/opsz.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { getSite } from "@/lib/data";
-import { siteUrl } from "@/lib/utils";
+import { siteUrl } from "@/lib/site-url";
 
 export const viewport: Viewport = {
   themeColor: "#0b3b3c",
@@ -13,6 +14,7 @@ export const viewport: Viewport = {
 };
 
 export async function generateMetadata(): Promise<Metadata> {
+  await connection();
   const site = await getSite();
   const title = `${site.doctor_name}, ${site.specialty}`;
   return {

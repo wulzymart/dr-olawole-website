@@ -5,7 +5,7 @@ import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { sendAuthEmail } from "@/lib/notify/send";
 import { claimPasswordResetRequest } from "@/lib/password-reset-limit";
 import { issueRecoveryLink } from "@/lib/recovery-grant";
-import { siteUrl } from "@/lib/utils";
+import { siteUrl } from "@/lib/site-url";
 
 export type ForgotPasswordState = { ok: boolean; message: string };
 

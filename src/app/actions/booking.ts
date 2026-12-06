@@ -21,7 +21,7 @@ import { paystackInitialize } from "@/lib/payments/paystack";
 import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
 import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
 import { notifyDoctor, notifyPatient } from "@/lib/notify/send";
-import { siteUrl } from "@/lib/utils";
+import { siteUrl } from "@/lib/site-url";
 import type { PaymentMethod } from "@/lib/types";
 
 const range = z.object({

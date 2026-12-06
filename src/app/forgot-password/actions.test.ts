@@ -28,7 +28,8 @@ describe("sendPasswordReset", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://site.example");
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://build.example");
+    vi.stubEnv("SITE_URL", "https://site.example");
     vi.mocked(getBootstrapAdmin).mockResolvedValue({
       userId: "11111111-1111-4111-8111-111111111111",
       email: adminEmail,
