@@ -171,4 +171,6 @@ npm start
 
 Both runtime origins accept an optional trailing slash. Use only the scheme, hostname and optional port. The app resolves site links from `SITE_URL`, then `BETTER_AUTH_URL`, then a valid legacy `NEXT_PUBLIC_SITE_URL`, and finally `http://localhost:3000`. Next.js can freeze the legacy public variable during build. Set the runtime variables on each deployment to reuse a built artifact across origins.
 
+Register the Google Calendar OAuth redirect URI using the `BETTER_AUTH_URL` origin and `/api/auth/google/callback`. For a split deployment with `SITE_URL=https://clinic.example` and `BETTER_AUTH_URL=https://dashboard.example`, register `https://dashboard.example/api/auth/google/callback`. Google returns the administrator to the host that receives the dashboard session cookie.
+
 `npm run test:deployment` uses a disposable Docker Compose project to exercise a fresh deployment, interrupted initialization and persistent volumes.

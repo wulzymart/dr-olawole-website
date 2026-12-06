@@ -1,10 +1,10 @@
 import "server-only";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { getBetterAuthOrigin } from "../better-auth-config";
 import { getDb } from "../db";
 import { googleOauthStates } from "../db/schema";
 import { randomToken } from "../crypto";
 import { getSecret } from "../secrets";
-import { siteUrl } from "../site-url";
 
 /**
  * Google OAuth for the doctor's Calendar connection. The patient never sees
@@ -23,7 +23,7 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
 
 function redirectUri() {
-  return `${siteUrl()}/api/auth/google/callback`;
+  return `${getBetterAuthOrigin()}/api/auth/google/callback`;
 }
 
 /** Creates a fresh 10-minute state and prunes any states that expired. */

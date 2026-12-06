@@ -184,6 +184,7 @@ async function verifyEditorialMedia() {
 async function verifyStartupConfiguration(env: NodeJS.ProcessEnv) {
   const invalidAuthSettings = [
     [{ BETTER_AUTH_SECRET: "short-private-secret" }, /BETTER_AUTH_SECRET.*at least 32 characters/],
+    [{ BETTER_AUTH_SECRET: "better-auth-secret-12345678901234567890" }, /BETTER_AUTH_SECRET.*built-in development secret/],
     [{ BETTER_AUTH_URL: "" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
     [{ BETTER_AUTH_URL: "file:///private-location" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
     [{ BETTER_AUTH_URL: "https://user:private-password@site.example/" }, /BETTER_AUTH_URL.*HTTP\(S\) origin/],
@@ -197,7 +198,11 @@ async function verifyStartupConfiguration(env: NodeJS.ProcessEnv) {
       if (!(error instanceof Error) || !("stderr" in error) || !("stdout" in error) || !("code" in error)) return false;
       assert.equal(error.code, 1);
       assert.match(String(error.stderr), message);
-      assert.doesNotMatch(String(error.stderr), /private-|integration-password|integration-secret/);
+      const output = `${error.stdout}\n${error.stderr}`;
+      assert.doesNotMatch(output, /private-|integration-password|integration-secret/);
+      if (overrides.BETTER_AUTH_SECRET) {
+        assert.ok(!output.includes(overrides.BETTER_AUTH_SECRET), "Startup logs omit the configured secret");
+      }
       assert.doesNotMatch(String(error.stdout), /Starting|Ready in/);
       return true;
     },
