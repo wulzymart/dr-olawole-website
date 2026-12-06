@@ -860,7 +860,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     }
   });
 
-  it("protects paid keyword refresh and isolates cached metrics for the same phrase by country", async () => {
+  it("protects live keyword refresh and isolates cached metrics for the same phrase by country", async () => {
     vi.stubEnv("KEYWORD_SIDECAR_URL", "http://sidecar.test");
     vi.stubEnv("KEYWORD_SIDECAR_TOKEN", "test-token");
     const NG = packCountryCode("NG");
@@ -886,7 +886,10 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-      if (String(url).includes("/catalogue")) return Response.json(catalogue);
+      if (String(url).includes("/catalogue")) {
+        authorizations.push(new Headers(init.headers).get("authorization"));
+        return Response.json(catalogue);
+      }
       if (String(url).includes("/ideas")) {
         authorizations.push(new Headers(init.headers).get("authorization"));
         ideasCalls += 1;

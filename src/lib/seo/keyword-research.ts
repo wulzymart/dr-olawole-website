@@ -78,7 +78,7 @@ export async function refreshKeywordReport(lookup: KeywordLookup) {
   if (!country || !language) throw new KeywordResearchError(400, "Choose a supported country and language.");
 
   return getDb().transaction(async (tx) => {
-    // One paid call per cache key can run at a time, including across app instances.
+    // One live call per cache key can run at a time, including across app instances.
     const key = JSON.stringify(["keyword_research", lookup.countryCode, lookup.languageCode, lookup.query]);
     const { rows: [lock] } = await tx.execute<{ acquired: boolean }>(
       sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as acquired`,

@@ -77,3 +77,19 @@ test("GET /ideas with an empty seed returns 400", async () => {
   );
   assert.equal(bad.status, 400);
 });
+
+test("GET /ideas with an overlong seed returns 400", async () => {
+  const bad = await fetch(
+    `http://127.0.0.1:8002/ideas?seed=${"a".repeat(81)}&gl=NG&hl=en`,
+    { headers: { Authorization: "Bearer test-token" } },
+  );
+  assert.equal(bad.status, 400);
+});
+
+test("GET /ideas with a control-character seed returns 400", async () => {
+  const bad = await fetch(
+    "http://127.0.0.1:8002/ideas?seed=sleep%01health&gl=NG&hl=en",
+    { headers: { Authorization: "Bearer test-token" } },
+  );
+  assert.equal(bad.status, 400);
+});

@@ -64,6 +64,17 @@ function validGlHl(gl: string, hl: string): boolean {
   return country?.languages.some((l) => l.code === hl) ?? false;
 }
 
+export const MAX_SEED_LENGTH = 80;
+
+export function normalizeSeed(value: string): string {
+  return value.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+function validSeed(seed: string): boolean {
+  if (seed.length === 0 || seed.length > MAX_SEED_LENGTH) return false;
+  return !/\p{Cc}/u.test(seed);
+}
+
 export function start(port: number, opts: { token?: string; cacheDir: string }): void {
   fs.mkdirSync(opts.cacheDir, { recursive: true });
   const token = opts.token ?? configuredToken();
@@ -82,14 +93,14 @@ export function start(port: number, opts: { token?: string; cacheDir: string }):
       return;
     }
     if (req.method === "GET" && url.pathname === "/ideas") {
-      const seed = url.searchParams.get("seed") ?? "";
+      const seed = normalizeSeed(url.searchParams.get("seed") ?? "");
       const gl = url.searchParams.get("gl") ?? "";
       const hl = url.searchParams.get("hl") ?? "";
       const limit = Math.min(
         Math.max(Number(url.searchParams.get("limit") ?? "30") || 30, 1),
         100,
       );
-      if (!seed.trim() || !validGlHl(gl, hl)) {
+      if (!validSeed(seed) || !validGlHl(gl, hl)) {
         json(res, 400, { error: "Invalid seed, gl, or hl" });
         return;
       }
@@ -122,7 +133,11 @@ export function start(port: number, opts: { token?: string; cacheDir: string }):
         codes.add(country.code);
         if (country.iso) codes.add(country.iso);
       }
-      if (keywords.length === 0 || !isValidTrendsGeo(geo, codes)) {
+      if (
+        keywords.length === 0 ||
+        keywords.some((k) => k.length > MAX_SEED_LENGTH || /\p{Cc}/u.test(k)) ||
+        !isValidTrendsGeo(geo, codes)
+      ) {
         json(res, 400, { error: "Invalid keywords or geo" });
         return;
       }

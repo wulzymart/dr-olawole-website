@@ -94,3 +94,11 @@ test("GET /trends with an unknown geo returns 400", async () => {
   );
   assert.equal(bad.status, 400);
 });
+
+test("GET /trends with an overlong keyword returns 400", async () => {
+  const bad = await fetch(
+    `http://127.0.0.1:8003/trends?keywords=${"a".repeat(81)}&geo=NG&hl=en`,
+    { headers: { Authorization: "Bearer test-token" } },
+  );
+  assert.equal(bad.status, 400);
+});
