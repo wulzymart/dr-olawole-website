@@ -116,7 +116,7 @@ function widgetUrl(
   return `${base}?${params.toString()}`;
 }
 
-function averageInterest(timeline: unknown, index: number): number | null {
+export function averageInterest(timeline: unknown, index: number): number | null {
   if (!Array.isArray(timeline) || timeline.length === 0) return null;
   let sum = 0;
   let count = 0;
@@ -132,7 +132,7 @@ function averageInterest(timeline: unknown, index: number): number | null {
   return Math.max(0, Math.min(100, Math.round(sum / count)));
 }
 
-function topRising(rankedList: unknown): string[] {
+export function topRising(rankedList: unknown): string[] {
   if (!Array.isArray(rankedList)) return [];
   // rankedList[0] = top queries, rankedList[1] = rising queries.
   const rising = rankedList[1] as { rankedKeyword?: unknown } | undefined;
@@ -257,12 +257,7 @@ export async function fetchTrends(
     }
   });
   keywords.forEach((keyword, i) => {
-    risingByKeyword.set(
-      keyword,
-      risingSets.length === keywords.length
-        ? (risingSets[i] as string[])
-        : (risingSets[0] ?? []),
-    );
+    risingByKeyword.set(keyword, risingSets[i] ?? []);
   });
 
   const result: TrendInterest[] = keywords.map((keyword, i) => ({
