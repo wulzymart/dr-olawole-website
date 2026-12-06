@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchIdeas, UpstreamBusy } from "./ideas.js";
+import {
+  fetchTrends,
+  isValidTrendsGeo,
+  MAX_TREND_KEYWORDS,
+  normalizeKeyword as normalizeTrendKeyword,
+} from "./trends.js";
 
 export interface KeywordLanguage {
   code: string;
@@ -96,6 +102,39 @@ export function start(port: number, opts: { token?: string; cacheDir: string }):
             json(res, 503, { error: err.message });
           } else {
             json(res, 500, { error: "Ideas lookup failed" });
+          }
+        }
+      })().catch(() => {
+        // Client went away mid-request; nothing left to write.
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/trends") {
+      const keywords = (url.searchParams.get("keywords") ?? "")
+        .split(",")
+        .map((k) => normalizeTrendKeyword(k))
+        .filter((k) => k.length > 0)
+        .slice(0, MAX_TREND_KEYWORDS);
+      const geo = url.searchParams.get("geo") ?? "";
+      const hl = url.searchParams.get("hl") ?? "en";
+      const codes = new Set<string>();
+      for (const country of CATALOGUE) {
+        codes.add(country.code);
+        if (country.iso) codes.add(country.iso);
+      }
+      if (keywords.length === 0 || !isValidTrendsGeo(geo, codes)) {
+        json(res, 400, { error: "Invalid keywords or geo" });
+        return;
+      }
+      void (async () => {
+        try {
+          const interest = await fetchTrends(keywords, geo, hl);
+          json(res, 200, { geo, interest });
+        } catch (err) {
+          if (err instanceof UpstreamBusy) {
+            json(res, 503, { error: err.message });
+          } else {
+            json(res, 500, { error: "Trends lookup failed" });
           }
         }
       })().catch(() => {
