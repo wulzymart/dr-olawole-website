@@ -48,10 +48,15 @@ export async function getKeywordCatalogue(): Promise<KeywordCatalogue> {
 }
 
 function reportFrom(row: typeof keywordResearchCache.$inferSelect): KeywordReport {
+  // The cache has no provider column, so infer it from stored content: legacy
+  // DataForSEO rows carry paid metrics (volume/difficulty) that FreeSuggest never writes.
+  const legacy = row.keywords.some(
+    (keyword) => keyword.monthlySearches != null || keyword.organicDifficulty != null,
+  );
   return {
     target: row.target,
     keywords: row.keywords,
-    provider: KEYWORD_PROVIDER,
+    provider: legacy ? "DataForSEO" : KEYWORD_PROVIDER,
     fetchedAt: row.fetchedAt,
     stale: Date.now() - Date.parse(row.fetchedAt) >= 14 * day,
   };

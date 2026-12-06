@@ -39,7 +39,7 @@ export type KeywordMetrics = {
 export type KeywordReport = {
   target: KeywordMarket;
   keywords: KeywordMetrics[];
-  provider: typeof KEYWORD_PROVIDER;
+  provider: typeof KEYWORD_PROVIDER | "DataForSEO";
   fetchedAt: string;
   stale: boolean;
 };

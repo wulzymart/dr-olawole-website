@@ -934,7 +934,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
         }],
       });
       expect(await (await cached(2566)).json()).toMatchObject({
-        provider: "FreeSuggest", keywords: [{ keyword: "sleep health", monthlySearches: 700 }],
+        provider: "DataForSEO", keywords: [{ keyword: "sleep health", monthlySearches: 700 }],
       });
 
       expect((await refresh(NG, "https://outside.example")).status).toBe(403);
