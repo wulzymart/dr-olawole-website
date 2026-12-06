@@ -18,14 +18,18 @@ vi.mock("@/lib/booking/core", () => ({
 
 // A recorded-transaction db double. `existing` seeds schedule_blocks rows.
 type Event = { kind: "execute" | "select" | "update" | "insert" | "delete"; table?: unknown; arg?: unknown };
-function makeDb(existing: unknown[] = []) {
+function makeDb(existing: unknown[] = [], updateReturning: unknown[] = [{ id: "11111111-1111-4111-8111-111111111111" }]) {
   const events: Event[] = [];
   const tx = {
     execute: vi.fn(async (q: unknown) => { events.push({ kind: "execute", arg: q }); return {}; }),
     select: vi.fn(() => ({ from: vi.fn(async () => existing) })),
     update: vi.fn((table: unknown) => ({
       set: vi.fn((patch: Record<string, unknown>) => ({
-        where: vi.fn(async () => { events.push({ kind: "update", table, arg: patch }); return {}; }),
+        where: vi.fn(() => {
+          events.push({ kind: "update", table, arg: patch });
+          const done = Promise.resolve(undefined);
+          return Object.assign(done, { returning: vi.fn(async () => updateReturning) });
+        }),
       })),
     })),
     insert: vi.fn((table: unknown) => ({
@@ -266,6 +270,42 @@ describe("saveScheduleBlock atomicity", () => {
     const dayInsert = db.events.find((e) => e.kind === "insert" && e.table === scheduleBlockDays);
     expect((dayInsert!.arg as Record<string, unknown>).note).toBe("staff meeting");
   });
+
+  // Finding 1: update on a valid uuid that isn't present must not silently no-op.
+  it("rejects update on a nonexistent id without inserts/deletes", async () => {
+    holder.db = makeDb([], []); // no existing block; update returns empty
+    const r = await saveScheduleBlock(validWeek({ id: BLOCK_ID, days: [] }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toBe("Could not save that schedule.");
+    const db = holder.db!;
+    expect(db.events.some((e) => e.kind === "insert" || e.kind === "delete")).toBe(false);
+    expect(db.events.some((e) => e.kind === "insert" && e.table === scheduleBlocks)).toBe(false);
+    expect(db.events.some((e) => e.kind === "delete" && e.table === scheduleBlockDays)).toBe(false);
+  });
+
+  // Finding 2: revalidatePath + ok are after the try/catch; called only on success.
+  it("calls revalidatePath on success", async () => {
+    const r = await saveScheduleBlock(validWeek());
+    expect(r.ok).toBe(true);
+    expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/dashboard/schedule");
+  });
+
+  it("does not call revalidatePath on failure", async () => {
+    holder.db!.transaction.mockRejectedValueOnce(new Error("db"));
+    const r = await saveScheduleBlock(validWeek());
+    expect(r.ok).toBe(false);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("returns ok after revalidatePath", async () => {
+    const order: string[] = [];
+    mocks.revalidatePath.mockImplementation(() => { order.push("revalidatePath"); });
+    const r = await saveScheduleBlock(validWeek());
+    order.push("resolved");
+    expect(r.ok).toBe(true);
+    expect(order).toEqual(["revalidatePath", "resolved"]);
+  });
 });
 
 // ---- delete --------------------------------------------------------------
@@ -284,5 +324,12 @@ describe("deleteScheduleBlock", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("redirect"));
     await expect(deleteScheduleBlock(BLOCK_ID)).rejects.toThrow();
     expect(holder.db!.dbDelete).not.toHaveBeenCalled();
+  });
+
+  it("does not call revalidatePath on failure", async () => {
+    holder.db!.dbDelete.mockRejectedValueOnce(new Error("db"));
+    const r = await deleteScheduleBlock(BLOCK_ID);
+    expect(r.ok).toBe(false);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 });

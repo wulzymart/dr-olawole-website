@@ -807,6 +807,8 @@ const SCHEDULE_BLOCKS_LOCK = sql`select pg_advisory_xact_lock(hashtextextended('
 
 class ScheduleBlockOverlapError extends Error {}
 
+class ScheduleBlockNotFoundError extends Error {}
+
 /**
  * Creates or replaces a week/month schedule block atomically: under a single
  * transaction + advisory lock, reject same-scope overlap, upsert the block
@@ -826,8 +828,9 @@ export async function saveScheduleBlock(raw: unknown): Promise<ActionResult> {
 
   const label = d.label ? d.label : null;
 
+  let id: string;
   try {
-    const id = await getDb().transaction(async (tx) => {
+    id = await getDb().transaction(async (tx) => {
       await tx.execute(SCHEDULE_BLOCKS_LOCK);
 
       const existing = await tx
@@ -837,9 +840,11 @@ export async function saveScheduleBlock(raw: unknown): Promise<ActionResult> {
 
       let blockId = d.id;
       if (blockId) {
-        await tx.update(scheduleBlocks)
+        const updated = await tx.update(scheduleBlocks)
           .set({ scope: d.scope, start_date: d.start_date, end_date: d.end_date, label, updated_at: sql`now()` })
-          .where(eq(scheduleBlocks.id, blockId));
+          .where(eq(scheduleBlocks.id, blockId))
+          .returning({ id: scheduleBlocks.id });
+        if (updated.length === 0) throw new ScheduleBlockNotFoundError();
       } else {
         const [created] = await tx.insert(scheduleBlocks)
           .values({ scope: d.scope, start_date: d.start_date, end_date: d.end_date, label })
@@ -862,13 +867,14 @@ export async function saveScheduleBlock(raw: unknown): Promise<ActionResult> {
 
       return blockId;
     });
-
-    revalidatePath("/dashboard/schedule");
-    return ok(d.id ? "Schedule block saved" : "Schedule block added", { id });
   } catch (e) {
     if (e instanceof ScheduleBlockOverlapError) return fail("Schedule blocks cannot overlap.");
+    if (e instanceof ScheduleBlockNotFoundError) return fail("Could not save that schedule.");
     return fail("Could not save the schedule block.");
   }
+
+  revalidatePath("/dashboard/schedule");
+  return ok(d.id ? "Schedule block saved" : "Schedule block added", { id });
 }
 
 /** Deletes a schedule block; its days and windows are removed by ON DELETE CASCADE. */
