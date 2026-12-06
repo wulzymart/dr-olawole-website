@@ -1,5 +1,5 @@
 export const MAX_KEYWORD_LENGTH = 80;
-export const KEYWORD_PROVIDER = "DataForSEO" as const;
+export const KEYWORD_PROVIDER = "FreeSuggest" as const;
 
 export type KeywordLanguage = { code: string; name: string };
 
@@ -32,6 +32,8 @@ export type KeywordMetrics = {
   competitionLevel: "LOW" | "MEDIUM" | "HIGH" | null;
   adsUpdatedAt: string | null;
   reportingPeriod: { from: string; to: string } | null;
+  trendInterest?: number | null;
+  rising?: string[] | null;
 };
 
 export type KeywordReport = {

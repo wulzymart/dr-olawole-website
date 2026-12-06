@@ -2,7 +2,7 @@ import "server-only";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { keywordResearchCache } from "@/lib/db/schema";
-import { fetchKeywordCountries, fetchRelatedKeywords, isKeywordResearchConfigured, KeywordResearchError } from "./dataforseo";
+import { fetchKeywordCountries, fetchRelatedKeywords, isKeywordResearchConfigured, KeywordResearchError } from "./free-provider";
 import { KEYWORD_PROVIDER, type KeywordCatalogue, type KeywordCountry, type KeywordReport } from "./keyword-types";
 
 export type KeywordLookup = { countryCode: number; languageCode: string; query: string };
@@ -13,7 +13,7 @@ let catalogue: { countries: KeywordCountry[]; expiresAt: number } | undefined;
 async function getCurrentCountries() {
   if (isKeywordResearchConfigured() && catalogue && catalogue.expiresAt > Date.now()) return catalogue.countries;
   const countries = await fetchKeywordCountries();
-  if (countries.length === 0) throw new KeywordResearchError(502, "DataForSEO did not return any supported countries.");
+  if (countries.length === 0) throw new KeywordResearchError(502, "The free keyword service did not return any supported countries.");
   catalogue = { countries, expiresAt: Date.now() + day };
   return countries;
 }

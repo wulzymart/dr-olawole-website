@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { editorialAiStatus } from "@/lib/editorial/ai";
-import { isKeywordResearchConfigured } from "@/lib/seo/dataforseo";
+import { isKeywordResearchConfigured } from "@/lib/seo/free-provider";
 import { secretStatus } from "@/lib/secrets";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { SettingsTabs } from "@/components/dashboard/settings-tabs";

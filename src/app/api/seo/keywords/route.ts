@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
-import { KeywordResearchError } from "@/lib/seo/dataforseo";
+import { KeywordResearchError } from "@/lib/seo/free-provider";
 import { getKeywordCatalogue, readKeywordReport, refreshKeywordReport } from "@/lib/seo/keyword-research";
 import { MAX_KEYWORD_LENGTH, normalizeKeyword } from "@/lib/seo/keyword-types";
 
