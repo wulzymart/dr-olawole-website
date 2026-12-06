@@ -44,7 +44,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   return withResearchAdmin(async () => {
     if (request.headers.get("origin") !== new URL(process.env.BETTER_AUTH_URL ?? request.url).origin) {
-      return json({ error: "Start paid lookups from the article editor." }, 403);
+      return json({ error: "Start live lookups from the article editor." }, 403);
     }
     if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
       return json({ error: "Send the lookup as JSON." }, 415);

@@ -43,7 +43,7 @@ cp .env.example .env.local
 | `PASSWORD` | First-run password for that account. It is used only during initial bootstrap. |
 | `RESEND_API_KEY` | Server-only Resend API key used for patient verification and administrator recovery email. |
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
-| `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | Optional server-only DataForSEO API access credentials for live keyword research. |
+| `KEYWORD_SIDECAR_URL`, `KEYWORD_SIDECAR_TOKEN` | Optional server-only free keyword sidecar base URL and bearer token for live keyword research. The token is optional. |
 | `EDITORIAL_AI_PROVIDER`, `EDITORIAL_AI_PROTOCOL`, `EDITORIAL_AI_MODEL` | Optional server-only provider, API protocol and model selection for article suggestions. See the defaults below. |
 | `OPENCODE_ZEN_API_KEY`, `OPENCODE_GO_API_KEY`, `OPENROUTER_API_KEY` | Server-only credentials. Set the key for the selected editorial AI provider. |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
@@ -78,11 +78,15 @@ The bucket stays private. Completed files are served through stable public websi
 
 ## Keyword research
 
-Set `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` in the application’s server environment using the credentials from the DataForSEO API Access page. Dashboard → Settings → Publishing shows whether both are configured.
+Set `KEYWORD_SIDECAR_URL` and optionally `KEYWORD_SIDECAR_TOKEN` in the application’s server environment. Dashboard → Settings → Publishing shows whether the sidecar is configured.
 
-Open **Research keywords** in the article editor and choose a country and language. **Check saved results** reads PostgreSQL. **Fetch live results (paid)** requests fresh DataForSEO Labs results and replaces the cached report for that phrase and market when it succeeds. The editor flags reports older than 14 days. During a provider outage, the editor lists the markets with saved results and keeps those results available. Selecting a keyword sets the target for the current editor session.
+Run the free keyword sidecar alongside the app. It serves `GET /catalogue`, `GET /ideas` and `GET /trends` backed by search autocomplete and Trends data. Keep it on a private network and proxy it through the application: the Next.js route `/api/seo/keywords` calls the sidecar server-side, so the token never reaches the browser. Requests carry `Authorization: Bearer <token>` only when `KEYWORD_SIDECAR_TOKEN` is set.
 
-DataForSEO Labs supplies related keywords and organic difficulty alongside Google Ads search volume and advertiser competition. The editor displays the original country, source and data dates where available. [Related Keywords API](https://docs.dataforseo.com/v3/dataforseo_labs/google/related_keywords/live/) · [Supported countries and languages](https://docs.dataforseo.com/v3/dataforseo_labs/locations_and_languages/)
+Open **Research keywords** in the article editor and choose a country and language. **Check saved results** reads PostgreSQL. **Fetch live results (free)** requests fresh ideas from the sidecar and replaces the cached report for that phrase and market when it succeeds. The editor flags reports older than 14 days. During a sidecar outage, the editor lists the markets with saved results and keeps those results available. Selecting a keyword sets the target for the current editor session.
+
+Ideas come from autocomplete with relative Trends interest (0–100) and rising queries where available. There is no exact search volume, organic difficulty or ad competition; a dash indicates missing data. The editor displays the original country, source and data dates where available.
+
+On Vercel, add `KEYWORD_SIDECAR_URL` (and `KEYWORD_SIDECAR_TOKEN` when the sidecar requires one) under Project → Settings → Environment Variables for the Production and Preview environments, then redeploy. Point the URL at a publicly reachable sidecar or a tunnel to the private sidecar host.
 
 ## Editorial AI suggestions
 

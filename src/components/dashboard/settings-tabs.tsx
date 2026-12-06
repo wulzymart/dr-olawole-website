@@ -32,9 +32,9 @@ export function SettingsTabs(p: {
       <TabsContent value="integrations"><NotificationsForm priv={p.priv} secrets={p.secrets} refresh={refresh} /></TabsContent>
       <TabsContent value="publishing" className="space-y-4">
         <section className="grid gap-2 rounded-2xl border bg-card p-5" aria-labelledby="keyword-settings-title">
-          <h2 id="keyword-settings-title" className="font-semibold">DataForSEO keyword research</h2>
+          <h2 id="keyword-settings-title" className="font-semibold">Free keyword research</h2>
           <p className="text-sm text-muted-foreground">
-            {p.publishing.keywordResearchConfigured ? "API credentials configured in the server environment." : "Set DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in the server environment to enable live keyword research."}
+            {p.publishing.keywordResearchConfigured ? "Sidecar configured in the server environment." : "Set KEYWORD_SIDECAR_URL (+ optional KEYWORD_SIDECAR_TOKEN) in the server environment."}
           </p>
         </section>
         <section className="grid gap-2 rounded-2xl border bg-card p-5" aria-labelledby="editorial-ai-settings-title">

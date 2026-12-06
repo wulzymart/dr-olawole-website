@@ -72,16 +72,16 @@ export function KeywordResearch({ selected, onSelect }: {
     }
   }
 
-  async function lookup(paid: boolean) {
+  async function lookup(live: boolean) {
     const normalized = normalizeKeyword(query);
-    if (!normalized || countryCode == null || !languageCode || (paid && notice) || requestRunning.current) return;
+    if (!normalized || countryCode == null || !languageCode || (live && notice) || requestRunning.current) return;
     requestRunning.current = true;
     setBusy(true);
     setError("");
-    setStatus(paid ? "Fetching keyword data…" : "Checking saved keyword data…");
+    setStatus(live ? "Fetching free keyword data…" : "Checking saved keyword data…");
     const payload = { query: normalized, countryCode, languageCode };
     try {
-      const result = paid
+      const result = live
         ? await request<KeywordReport>(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -89,7 +89,7 @@ export function KeywordResearch({ selected, onSelect }: {
         })
         : await request<KeywordReport | null>(`${endpoint}?${new URLSearchParams({ ...payload, countryCode: String(countryCode) })}`);
 
-      setReport(result ? { query: normalized, result, fromCache: !paid } : undefined);
+      setReport(result ? { query: normalized, result, fromCache: !live } : undefined);
       setStatus(result ? "" : "No saved results for this keyword and market.");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Keyword research failed.");
@@ -147,7 +147,7 @@ export function KeywordResearch({ selected, onSelect }: {
               </fieldset>
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" variant="outline" disabled={busy || !query.trim()}>Check saved results</Button>
-                <Button type="button" disabled={busy || Boolean(notice) || !query.trim()} onClick={() => void lookup(true)}>Fetch live results (paid)</Button>
+                <Button type="button" disabled={busy || Boolean(notice) || !query.trim()} onClick={() => void lookup(true)}>Fetch live results (free)</Button>
               </div>
             </form>
           )}
@@ -206,10 +206,12 @@ function KeywordResults({ report, onSelect }: {
                   <TableRow key={item.keyword}>
                     <TableCell className="max-w-64 break-words font-medium">
                       {item.keyword}
-                      {(item.reportingPeriod || item.adsUpdatedAt) && (
+                      {(item.reportingPeriod || item.adsUpdatedAt || item.trendInterest != null || (item.rising?.length ?? 0) > 0) && (
                         <div className="mt-1 text-xs font-normal text-muted-foreground">
                           {item.reportingPeriod && <p>Volume period {item.reportingPeriod.from} to {item.reportingPeriod.to}</p>}
                           {item.adsUpdatedAt && <p>Ads data updated {dateFormat.format(new Date(item.adsUpdatedAt))}</p>}
+                          {item.trendInterest != null && <p>Trend interest {item.trendInterest}/100</p>}
+                          {(item.rising?.length ?? 0) > 0 && <p>Rising: {item.rising!.join(", ")}</p>}
                         </div>
                       )}
                     </TableCell>
@@ -229,7 +231,7 @@ function KeywordResults({ report, onSelect }: {
               </TableBody>
             </Table>
           </div>
-          <p className="text-xs text-muted-foreground">Search volume and ad competition use Google Ads data. DataForSEO Labs scores organic difficulty from 0 to 100. Ad competition ranges from 0 to 1. A dash indicates missing data.</p>
+          <p className="text-xs text-muted-foreground">Ideas from autocomplete + relative Trends interest (0-100). No exact volume. Dash = no data.</p>
         </>
       ) : <p className="text-sm text-muted-foreground">The provider returned no keywords for this market.</p>}
     </section>
