@@ -34,6 +34,27 @@ services:
       timeout: 3s
       retries: 20
 
+  keyword-sidecar:
+    build: ./keyword-sidecar
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      CACHE_DIR: /data
+      KEYWORD_SIDECAR_TOKEN: ${KEYWORD_SIDECAR_TOKEN:?Set KEYWORD_SIDECAR_TOKEN}
+    volumes:
+      - keyword_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
 volumes:
   postgres_data:
   rustfs_data:
+  keyword_data:
+
+# Prod: TLS proxy maps https://keywords.<domain> -> keyword-sidecar:8000.
+# No ports are published; the sidecar is reachable only inside the compose
+# network (and via the proxy). The bearer token is server-only.
