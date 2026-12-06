@@ -1,6 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +11,8 @@ const TOKEN = "test-token";
 const base = `http://127.0.0.1:${PORT}`;
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const entry = path.join(dir, "..", "src", "index.ts");
+const root = path.join(dir, "..");
+const entry = path.join(root, "dist", "index.js");
 
 let child: ChildProcess | undefined;
 let cacheDir = "";
@@ -33,6 +34,14 @@ async function waitForHealth(timeoutMs = 15000): Promise<void> {
 }
 
 before(async () => {
+  execFileSync(path.join(root, "node_modules", ".bin", "tsc"), [], {
+    cwd: root,
+    stdio: "pipe",
+  });
+  fs.copyFileSync(
+    path.join(root, "src", "catalogue.json"),
+    path.join(root, "dist", "catalogue.json"),
+  );
   cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "keyword-sidecar-test-"));
   child = spawn(process.execPath, [entry], {
     env: {

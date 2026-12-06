@@ -2,6 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fetchIdeas, UpstreamBusy } from "./ideas.js";
 
 export interface KeywordLanguage {
   code: string;
@@ -52,6 +53,11 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+function validGlHl(gl: string, hl: string): boolean {
+  const country = CATALOGUE.find((c) => c.code === gl);
+  return country?.languages.some((l) => l.code === hl) ?? false;
+}
+
 export function start(port: number, opts: { token?: string; cacheDir: string }): void {
   fs.mkdirSync(opts.cacheDir, { recursive: true });
   const token = opts.token ?? configuredToken();
@@ -67,6 +73,34 @@ export function start(port: number, opts: { token?: string; cacheDir: string }):
     }
     if (req.method === "GET" && url.pathname === "/catalogue") {
       json(res, 200, { countries: CATALOGUE });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/ideas") {
+      const seed = url.searchParams.get("seed") ?? "";
+      const gl = url.searchParams.get("gl") ?? "";
+      const hl = url.searchParams.get("hl") ?? "";
+      const limit = Math.min(
+        Math.max(Number(url.searchParams.get("limit") ?? "30") || 30, 1),
+        100,
+      );
+      if (!seed.trim() || !validGlHl(gl, hl)) {
+        json(res, 400, { error: "Invalid seed, gl, or hl" });
+        return;
+      }
+      void (async () => {
+        try {
+          const ideas = await fetchIdeas(seed, gl, hl, limit);
+          json(res, 200, { seed, gl, hl, ideas });
+        } catch (err) {
+          if (err instanceof UpstreamBusy) {
+            json(res, 503, { error: err.message });
+          } else {
+            json(res, 500, { error: "Ideas lookup failed" });
+          }
+        }
+      })().catch(() => {
+        // Client went away mid-request; nothing left to write.
+      });
       return;
     }
     json(res, 404, { error: "Not found" });
