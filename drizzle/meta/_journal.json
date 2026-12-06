@@ -43,6 +43,13 @@
       "when": 1796495644146,
       "tag": "0005_keyword_research_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796581013531,
+      "tag": "0006_schedule_blocks",
+      "breakpoints": true
     }
   ]
 }
