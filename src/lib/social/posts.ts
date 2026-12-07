@@ -49,6 +49,9 @@ const WORKER_LAST_RUN_KEY = "social_worker_last_run";
 
 type AccountRow = Pick<typeof socialAccounts.$inferSelect, "id" | "platform" | "provider">;
 
+/** The pool or an open transaction: both expose the same query builders. */
+type DbHandle = Pick<ReturnType<typeof getDb>, "select" | "insert">;
+
 interface ResolvedTarget {
   platform: Platform;
   kind: TargetDraft["kind"];
@@ -60,8 +63,8 @@ interface ResolvedTarget {
   options: Record<string, unknown>;
 }
 
-async function resolveTargets(targets: TargetDraft[]): Promise<ResolvedTarget[]> {
-  const accounts: AccountRow[] = await getDb()
+async function resolveTargets(db: DbHandle, targets: TargetDraft[]): Promise<ResolvedTarget[]> {
+  const accounts: AccountRow[] = await db
     .select({ id: socialAccounts.id, platform: socialAccounts.platform, provider: socialAccounts.provider })
     .from(socialAccounts);
   return resolveTargetAccounts(targets, accounts).map((target) => ({
@@ -71,17 +74,17 @@ async function resolveTargets(targets: TargetDraft[]): Promise<ResolvedTarget[]>
 }
 
 /** Inserts the media rows for one post, keeping one row per media id. */
-async function insertPostMedia(postId: string, targets: { mediaIds: string[] }[]): Promise<void> {
+async function insertPostMedia(db: DbHandle, postId: string, targets: { mediaIds: string[] }[]): Promise<void> {
   const mediaIds = [...new Set(targets.flatMap((target) => target.mediaIds))];
   if (mediaIds.length === 0) return;
-  await getDb().insert(socialPostMedia).values(
+  await db.insert(socialPostMedia).values(
     mediaIds.map((mediaId, position) => ({ post_id: postId, media_id: mediaId, position })),
   );
 }
 
 export async function createPost(input: PostInput, source: PostSource = "dashboard"): Promise<{ id: string }> {
   const data = postInput.parse(input);
-  const targets = await resolveTargets(data.targets);
+  const targets = await resolveTargets(getDb(), data.targets);
   const scheduledAt = data.scheduledAt;
   const status: "scheduled" | "draft" = scheduledAt ? "scheduled" : "draft";
 
@@ -107,7 +110,7 @@ export async function createPost(input: PostInput, source: PostSource = "dashboa
     scheduled_at: scheduledAt,
     provider: target.provider,
   })));
-  await insertPostMedia(post.id, targets);
+  await insertPostMedia(getDb(), post.id, targets);
 
   return { id: post.id };
 }
@@ -156,7 +159,7 @@ export async function updatePost(id: string, input: PostPatchInput): Promise<voi
     }
 
     if (data.targets !== undefined) {
-      const targets = await resolveTargets(data.targets);
+      const targets = await resolveTargets(tx, data.targets);
       const scheduledAt = data.scheduledAt !== undefined ? data.scheduledAt : existing.scheduled_at;
       const targetStatus: "scheduled" | "draft" = scheduledAt ? "scheduled" : "draft";
       await tx.delete(socialPostTargets).where(eq(socialPostTargets.post_id, id));
@@ -173,7 +176,7 @@ export async function updatePost(id: string, input: PostPatchInput): Promise<voi
         scheduled_at: scheduledAt,
         provider: target.provider,
       })));
-      await insertPostMedia(id, targets);
+      await insertPostMedia(tx, id, targets);
     }
   });
 

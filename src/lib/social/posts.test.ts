@@ -28,30 +28,36 @@ interface DbOptions {
 }
 
 function mockDb(options: DbOptions = {}) {
-  const inserts: { table: string; values: unknown }[] = [];
+  const inserts: { table: string; values: unknown; scope: "pool" | "tx" }[] = [];
   const deletes: string[] = [];
+  const updates: Record<string, unknown>[] = [];
+  const selects: { table: string; scope: "pool" | "tx" }[] = [];
   const update = stubUpdate((patch) => {
     updates.push(patch);
     return [];
   });
-  const updates: Record<string, unknown>[] = [];
 
-  const db = {
+  // The transaction handle is deliberately a different object from the pool
+  // handle, and every query records which one it ran on.
+  const handle = (scope: "pool" | "tx") => ({
     select: () => ({
-      from: (table: Table) => stubRows(() => {
-        switch (getTableName(table)) {
-          case "social_accounts": return options.accounts ?? [];
-          case "social_post_targets": return options.targets ?? [];
-          case "social_posts": return options.post ? [options.post] : [];
-          case "social_schedule_slots": return options.slots ?? [];
-          case "site_settings": return [{ timezone: "Africa/Lagos" }];
-          default: return [];
-        }
-      }),
+      from: (table: Table) => {
+        selects.push({ table: getTableName(table), scope });
+        return stubRows(() => {
+          switch (getTableName(table)) {
+            case "social_accounts": return options.accounts ?? [];
+            case "social_post_targets": return options.targets ?? [];
+            case "social_posts": return options.post ? [options.post] : [];
+            case "social_schedule_slots": return options.slots ?? [];
+            case "site_settings": return [{ timezone: "Africa/Lagos" }];
+            default: return [];
+          }
+        });
+      },
     }),
     insert: (table: Table) => ({
       values: (values: unknown) => {
-        inserts.push({ table: getTableName(table), values });
+        inserts.push({ table: getTableName(table), values, scope });
         return Object.assign(Promise.resolve([]), {
           returning: async () => (getTableName(table) === "social_posts" ? [{ id: "post-1" }] : []),
         });
@@ -61,10 +67,15 @@ function mockDb(options: DbOptions = {}) {
     delete: (table: Table) => ({
       where: async () => { deletes.push(getTableName(table)); },
     }),
-    transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db),
-  };
-  vi.mocked(getDb).mockReturnValue(db as never);
-  return { inserts, updates, deletes };
+  });
+
+  const db = handle("pool");
+  const tx = handle("tx");
+  vi.mocked(getDb).mockReturnValue({
+    ...db,
+    transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(tx),
+  } as never);
+  return { inserts, updates, deletes, selects };
 }
 
 beforeEach(() => {
@@ -215,6 +226,24 @@ it("does not replace targets while one is publishing", async () => {
     .rejects.toMatchObject({ name: "StudioError", status: 409 });
   expect(deletes).toEqual([]);
   expect(inserts).toEqual([]);
+});
+
+it("runs the target lookup and media insert on the update transaction", async () => {
+  const mediaId = "11111111-1111-4111-8111-111111111111";
+  const { inserts, selects } = mockDb({
+    post: { id: "post-1", scheduled_at: null },
+    accounts: [ACCOUNT],
+  });
+
+  await updatePost("post-1", postPatchInput.parse({
+    targets: [{ platform: "x", kind: "post", mediaIds: [mediaId] }],
+  }));
+
+  expect(selects.find((entry) => entry.table === "social_accounts")?.scope).toBe("tx");
+  const media = inserts.filter((entry) => entry.table === "social_post_media");
+  expect(media).toHaveLength(1);
+  expect(media[0].scope).toBe("tx");
+  expect(media[0].values).toEqual([{ post_id: "post-1", media_id: mediaId, position: 0 }]);
 });
 
 it("does not delete a post while one is publishing", async () => {
