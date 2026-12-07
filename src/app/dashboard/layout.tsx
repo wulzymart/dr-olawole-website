@@ -35,7 +35,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <ExternalLink className="size-5" />
           </Link>
         </div>
-        <div className="px-3 pb-3 lg:flex-1 lg:px-0 lg:pb-0">
+        <div className="px-3 pb-3 lg:min-h-0 lg:flex-1 lg:px-0 lg:pb-0">
           <DashboardNav badge={count} />
         </div>
         <div className="hidden border-t border-white/10 pt-4 lg:block">
