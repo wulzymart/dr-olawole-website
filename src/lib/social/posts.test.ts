@@ -1,0 +1,144 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { getTableName, type Table } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { stubRows, stubUpdate } from "@/lib/db/test-query";
+import { postInput } from "./inputs";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
+
+import { cancelPost, createPost, enqueueTargets, recomputePostStatus, StudioError } from "./posts";
+
+const ACCOUNT = { id: "a1", platform: "x", provider: "composio" };
+
+interface DbOptions {
+  accounts?: unknown[];
+  targets?: unknown[];
+  post?: unknown;
+  slots?: unknown[];
+}
+
+function mockDb(options: DbOptions = {}) {
+  const inserts: { table: string; values: unknown }[] = [];
+  const update = stubUpdate((patch) => {
+    updates.push(patch);
+    return [];
+  });
+  const updates: Record<string, unknown>[] = [];
+
+  const db = {
+    select: () => ({
+      from: (table: Table) => stubRows(() => {
+        switch (getTableName(table)) {
+          case "social_accounts": return options.accounts ?? [];
+          case "social_post_targets": return options.targets ?? [];
+          case "social_posts": return options.post ? [options.post] : [];
+          case "social_schedule_slots": return options.slots ?? [];
+          case "site_settings": return [{ timezone: "Africa/Lagos" }];
+          default: return [];
+        }
+      }),
+    }),
+    insert: (table: Table) => ({
+      values: (values: unknown) => {
+        inserts.push({ table: getTableName(table), values });
+        return Object.assign(Promise.resolve([]), {
+          returning: async () => (getTableName(table) === "social_posts" ? [{ id: "post-1" }] : []),
+        });
+      },
+    }),
+    update: () => ({ set: update }),
+    delete: () => ({ where: async () => undefined }),
+  };
+  vi.mocked(getDb).mockReturnValue(db as never);
+  return { inserts, updates };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+it("creates a draft post with resolved accounts and one media row per id", async () => {
+  const { inserts, updates } = mockDb({ accounts: [ACCOUNT] });
+  const input = postInput.parse({
+    body: "Hello",
+    targets: [
+      { platform: "x", kind: "post", mediaIds: ["11111111-1111-4111-8111-111111111111"] },
+      { platform: "x", kind: "thread", mediaIds: ["11111111-1111-4111-8111-111111111111"] },
+    ],
+  });
+
+  await expect(createPost(input, "dashboard")).resolves.toEqual({ id: "post-1" });
+
+  const post = inserts.find((entry) => entry.table === "social_posts")!.values as Record<string, unknown>;
+  expect(post).toMatchObject({ status: "draft", source: "dashboard", scheduled_at: null });
+
+  const targets = inserts.find((entry) => entry.table === "social_post_targets")!.values as Record<string, unknown>[];
+  expect(targets).toHaveLength(2);
+  expect(targets.every((target) => target.account_id === "a1" && target.status === "draft")).toBe(true);
+
+  const media = inserts.find((entry) => entry.table === "social_post_media")!.values as Record<string, unknown>[];
+  expect(media).toEqual([{ post_id: "post-1", media_id: "11111111-1111-4111-8111-111111111111", position: 0 }]);
+
+  // Creation does not touch the master status a second time.
+  expect(updates).toEqual([]);
+});
+
+it("schedules the post and its targets when a time is given", async () => {
+  const { inserts } = mockDb({ accounts: [ACCOUNT] });
+  const scheduledAt = "2026-12-08T09:00:00.000Z";
+  await createPost(postInput.parse({
+    body: "Hello",
+    scheduledAt,
+    targets: [{ platform: "x", kind: "post" }],
+  }));
+
+  const post = inserts.find((entry) => entry.table === "social_posts")!.values as Record<string, unknown>;
+  expect(post).toMatchObject({ status: "scheduled", scheduled_at: scheduledAt });
+  const [target] = inserts.find((entry) => entry.table === "social_post_targets")!.values as Record<string, unknown>[];
+  expect(target).toMatchObject({ status: "scheduled", scheduled_at: scheduledAt });
+});
+
+it("recomputes the master status from the target rows", async () => {
+  const { updates } = mockDb({ targets: [{ status: "published" }, { status: "failed" }] });
+
+  await expect(recomputePostStatus("post-1")).resolves.toBe("partially_published");
+  expect(updates).toEqual([{ status: "partially_published" }]);
+});
+
+it("cancels every non-terminal target and recomputes", async () => {
+  const { updates } = mockDb({ targets: [{ status: "cancelled" }] });
+
+  await cancelPost("post-1");
+
+  expect(updates[0]).toEqual({ status: "cancelled" });
+  expect(updates[1]).toEqual({ status: "cancelled" }); // recompute keeps the cancellation visible
+});
+
+it("assigns the next queue slot and returns the earliest time", async () => {
+  const { updates } = mockDb({
+    post: { id: "post-1", scheduled_at: null },
+    targets: [{ id: "t1", platform: "x", account_id: "a1", scheduled_at: null, status: "draft" }],
+    slots: [{ weekday: 3, time: "09:00", platform: null, account_id: null, capacity: 1, active: true }],
+  });
+
+  const at = await enqueueTargets("post-1");
+
+  expect(at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
+  expect(updates[0]).toMatchObject({ status: "scheduled", scheduled_at: at });
+  expect(updates[1]).toMatchObject({ status: "scheduled", scheduled_at: at });
+});
+
+it("refuses to enqueue when no slot is free", async () => {
+  mockDb({
+    post: { id: "post-1", scheduled_at: null },
+    targets: [{ id: "t1", platform: "x", account_id: "a1", scheduled_at: null, status: "draft" }],
+    slots: [],
+  });
+
+  await expect(enqueueTargets("post-1")).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
+    message: "No queue slot is available.",
+  } satisfies Partial<StudioError>);
+});
