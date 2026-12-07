@@ -15,6 +15,7 @@ export const SECRET_KEYS = {
   google_client_secret: { label: "Google OAuth client secret", group: "google", placeholder: "GOCSPX-..." },
   google_refresh_token: { label: "Google refresh token (set automatically on connect)", group: "google", placeholder: "Stored automatically — never paste here" },
   google_access_token: { label: "Google access token cache (set automatically)", group: "google", placeholder: "Stored automatically — never paste here" },
+  composio_api_key: { label: "Composio API key", group: "social", placeholder: "Your Composio API key" },
 } as const;
 
 export type SecretKey = keyof typeof SECRET_KEYS;
