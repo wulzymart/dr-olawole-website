@@ -48,6 +48,14 @@ export function groupPostsByDay(posts: DayPost[], timezone: string): Record<stri
 }
 
 /**
+ * The posts with no scheduled time. The day and list views show them in their
+ * own "Unscheduled" section instead of letting them disappear.
+ */
+export function unscheduledPosts<T extends DayPost>(posts: T[]): T[] {
+  return posts.filter((post) => !post.scheduled_at);
+}
+
+/**
  * The local start and end of the range a view shows. Day is one local day;
  * week and month both start on Monday, matching the grid in the calendar
  * component.

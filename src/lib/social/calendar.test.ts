@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dropTime, groupPostsByDay, queueForDay, visibleRange } from "./calendar";
+import { dropTime, groupPostsByDay, queueForDay, unscheduledPosts, visibleRange } from "./calendar";
 import type { Slot } from "./queue";
 
 it("groups by local day, not UTC day", () => {
@@ -18,6 +18,17 @@ it("keeps insertion order inside a day and skips invalid times", () => {
     { id: "bad", scheduled_at: "not-a-time" },
     { id: "a", scheduled_at: "2026-12-08T08:00:00.000Z" },
   ], "Africa/Lagos")).toEqual({ "2026-12-08": [{ id: "b" }, { id: "a" }] });
+});
+
+it("keeps unscheduled posts apart for their own section", () => {
+  expect(unscheduledPosts([
+    { id: "a", scheduled_at: null },
+    { id: "b", scheduled_at: "2026-12-08T09:00:00.000Z" },
+    { id: "c", scheduled_at: null },
+  ])).toEqual([
+    { id: "a", scheduled_at: null },
+    { id: "c", scheduled_at: null },
+  ]);
 });
 
 it("splits the visible month and week in the site timezone", () => {

@@ -48,9 +48,13 @@ export default async function SocialCalendarPage({
   const { from, to } = visibleRange(anchor, view, timezone);
   const db = getDb();
   const period = usagePeriod(new Date());
+  // The month grid stays a dated grid; the day and list views also surface
+  // drafts that have no time at all.
+  const showUnscheduled = view === "day" || view === "list";
 
-  const [posts, accounts, slotRows, occupiedRows, configRows, usageRows, failedTargets] = await Promise.all([
+  const [posts, unscheduled, accounts, slotRows, occupiedRows, configRows, usageRows, failedTargets] = await Promise.all([
     listPosts({ from: from.toUTC().toISO()!, to: to.toUTC().toISO()! }),
+    showUnscheduled ? listPosts({ unscheduled: true }) : Promise.resolve([]),
     listAccounts(),
     db.select().from(socialScheduleSlots)
       .orderBy(asc(socialScheduleSlots.weekday), asc(socialScheduleSlots.time)),
@@ -66,7 +70,12 @@ export default async function SocialCalendarPage({
     db.$count(socialPostTargets, eq(socialPostTargets.status, "failed")),
   ]);
 
-  const postIds = posts.map((post) => post.id);
+  const calendarSource = [...posts];
+  for (const post of unscheduled) {
+    if (!calendarSource.some((entry) => entry.id === post.id)) calendarSource.push(post);
+  }
+
+  const postIds = calendarSource.map((post) => post.id);
   const targetRows = postIds.length
     ? await db.select().from(socialPostTargets)
         .where(inArray(socialPostTargets.post_id, postIds))
@@ -87,7 +96,7 @@ export default async function SocialCalendarPage({
     targetsByPost.set(target.post_id, targets);
   }
 
-  const calendarPosts: CalendarPost[] = posts.map((post) => ({
+  const calendarPosts: CalendarPost[] = calendarSource.map((post) => ({
     id: post.id,
     title: post.title,
     body: post.body,

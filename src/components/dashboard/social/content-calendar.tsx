@@ -16,6 +16,7 @@ import {
   dropTime,
   groupPostsByDay,
   queueForDay,
+  unscheduledPosts,
   type CalendarPost,
   type CalendarView,
   type DayQueueSlot,
@@ -159,6 +160,7 @@ export function ContentCalendar({
     (platform === ALL || post.targets.some((target) => target.platform === platform))
     && (status === ALL || post.status === status));
   const byDay = groupPostsByDay(filtered, timezone);
+  const unscheduled = unscheduledPosts(filtered);
   const postById = new Map(filtered.map((post) => [post.id, post]));
   const dayPosts = (day: string): CalendarPost[] =>
     (byDay[day] ?? []).flatMap((entry) => {
@@ -361,6 +363,19 @@ export function ContentCalendar({
               </div>
             </section>
           ))}
+          {unscheduled.length > 0 && (
+            <section aria-label="Unscheduled posts" className="grid gap-2">
+              <h3 className="flex items-center gap-2 font-display text-sm font-semibold">
+                Unscheduled <Badge variant="muted">{unscheduled.length}</Badge>
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Drafts with no time yet. Open one to schedule it.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {unscheduled.map((post) => <PostCard key={post.id} post={post} timezone={timezone} />)}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
