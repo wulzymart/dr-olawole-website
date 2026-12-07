@@ -44,8 +44,6 @@ cp .env.example .env.local
 | `RESEND_API_KEY` | Server-only Resend API key used for patient verification and administrator recovery email. |
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
 | `KEYWORD_SIDECAR_URL`, `KEYWORD_SIDECAR_TOKEN` | Optional server-only free keyword sidecar base URL and bearer token for live keyword research. The token is optional. |
-| `EDITORIAL_AI_PROVIDER`, `EDITORIAL_AI_PROTOCOL`, `EDITORIAL_AI_MODEL` | Optional server-only provider, API protocol and model selection for article suggestions. See the defaults below. |
-| `OPENCODE_ZEN_API_KEY`, `OPENCODE_GO_API_KEY`, `OPENROUTER_API_KEY` | Server-only credentials. Set the key for the selected editorial AI provider. |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
 
 `.env*` is ignored by git; `.env.example` is the only committed environment file. Never commit real credentials.
@@ -90,17 +88,11 @@ On Vercel, add `KEYWORD_SIDECAR_URL` (and `KEYWORD_SIDECAR_TOKEN` when the sidec
 
 ## Editorial AI suggestions
 
-Dashboard → Settings → Publishing shows the selected provider and whether it is configured. Set `EDITORIAL_AI_PROVIDER` and the corresponding key in the application’s server environment. Requests may incur usage charges. Leave the provider empty to disable suggestions.
+Configure the provider, API key and model in Dashboard → Settings → Publishing. Choose the provider, save its API key, then pick a model from the provider’s live catalogue; the app derives the API protocol from the selected model. Keys are stored encrypted in the database and are never sent back to the browser. Requests may incur usage charges. Clear the saved model to disable suggestions.
 
-| Provider | Key | Default Chat Completions model | Default Responses model |
-| --- | --- | --- | --- |
-| `opencode-zen` | `OPENCODE_ZEN_API_KEY` | `glm-5.3-flash` | `gpt-5.4-mini` |
-| `opencode-go` | `OPENCODE_GO_API_KEY` | `glm-5.3-flash` | `gpt-6-luna` |
-| `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-4o-mini` | — |
+Upgrading from the earlier environment-based setup: re-enter the provider key and choose a model in Settings. `EDITORIAL_AI_*` and the provider API key environment variables are no longer read.
 
-The default protocol is `chat`. Choose `responses` for an OpenCode model that uses that API. Use `EDITORIAL_AI_MODEL` to select another model offered by the configured provider and protocol. The app uses OpenCode’s current Console and Go endpoints and OpenRouter Chat Completions. [OpenCode Inference API](https://opencode.ai/docs/console/api/inference/) · [Console models](https://opencode.ai/docs/console/models/) · [OpenCode Go](https://opencode.ai/docs/console/go/) · [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
-
-OpenCode Go subscriptions are designed for coding agents. Live availability for this editorial app depends on OpenCode’s eligibility rules and remains unverified. Paid OpenCode Console (Zen) models and OpenRouter are alternatives for editorial deployments. [OpenCode Go usage](https://opencode.ai/docs/console/go/#where-can-i-use-it)
+Model lists come from the [OpenCode Inference API](https://opencode.ai/docs/console/api/inference/), [OpenCode Go](https://opencode.ai/docs/console/go/) and [OpenRouter](https://openrouter.ai/models). OpenCode Go subscriptions are designed for coding agents; live availability for this editorial app depends on OpenCode’s eligibility rules and remains unverified. Paid OpenCode Console (Zen) models and OpenRouter are alternatives for editorial deployments. [OpenCode Go usage](https://opencode.ai/docs/console/go/#where-can-i-use-it)
 
 The article editor offers suggestions for titles, summaries, search and social copy, and selected body text. A request sends the relevant article text and the selected keyword’s country and language, if available, to the configured provider. Body rewrites require unformatted text within one text block. Accepting a suggestion updates the editor. Saving or publishing persists it.
 
