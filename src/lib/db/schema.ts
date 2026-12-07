@@ -539,3 +539,26 @@ export const providerUsage = pgTable("provider_usage", {
   primaryKey({ columns: [t.provider, t.period_start] }),
   check("provider_usage_provider_check", sql`${t.provider} in ('composio', 'direct')`),
 ]);
+
+// Only the hash and prefix of an API key are stored; the key itself is shown once.
+export const apiKeys = pgTable("api_keys", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  prefix: text().notNull().unique(),
+  key_hash: text().notNull().unique(),
+  scopes: text().array().notNull().default(sql`'{}'`),
+  created_at: createdAt(),
+  last_used_at: isoTimestamp(),
+  revoked_at: isoTimestamp(),
+});
+
+export const auditEvents = pgTable("audit_events", {
+  id: uuid().primaryKey().defaultRandom(),
+  actor: text().notNull(),
+  action: text().notNull(),
+  resource: text().notNull(),
+  resource_id: text(),
+  detail: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  ip: text(),
+  created_at: createdAt(),
+}, (t) => [index("audit_events_created_at_idx").on(t.created_at.desc())]);
