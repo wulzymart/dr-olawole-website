@@ -30,12 +30,20 @@ const articleRow = {
   slug: "sleep-and-blood-pressure",
   title: "Sleep and blood pressure",
   excerpt: "What the evidence says.",
+  content_html: "<p>Body</p>",
+  content_json: null,
+  cover_url: null,
   status: "published",
   published_at: "2026-12-01T08:00:00.000Z",
   tags: ["sleep"],
   cover_media_id: mediaId,
+  cover_alt: "A bed",
+  category: "sleep",
   seo_title: "Sleep and BP",
   seo_description: "Short description.",
+  og_title: null,
+  og_description: null,
+  og_image_url: null,
 };
 
 const articleJson = {
@@ -208,6 +216,7 @@ it("returns 404 for a missing article", async () => {
 
 it("updates an article and audits the write", async () => {
   scopes = ["articles:write"];
+  articles.getArticle.mockResolvedValue(articleRow);
   articles.saveArticle.mockResolvedValue({ id: articleId, slug: "sleep-and-blood-pressure" });
 
   const { PATCH } = await import("./[id]/route");
@@ -241,8 +250,44 @@ it("updates an article and audits the write", async () => {
   });
 });
 
+it("keeps the stored document when a patch changes only the title", async () => {
+  scopes = ["articles:write"];
+  articles.getArticle.mockResolvedValue(articleRow);
+  articles.saveArticle.mockResolvedValue({ id: articleId, slug: "sleep-and-blood-pressure" });
+
+  const { PATCH } = await import("./[id]/route");
+  const response = await PATCH(
+    jsonRequest(`/api/v1/articles/${articleId}`, "PATCH", { title: "New title" }),
+    idContext(),
+  );
+
+  expect(articles.saveArticle).toHaveBeenCalledWith(expect.objectContaining({
+    id: articleId,
+    title: "New title",
+    content_html: "<p>Body</p>",
+    tags: ["sleep"],
+    status: "published",
+  }));
+  expect(response.status).toBe(200);
+});
+
+it("returns 404 when updating a missing article", async () => {
+  scopes = ["articles:write"];
+  articles.getArticle.mockResolvedValue(null);
+
+  const { PATCH } = await import("./[id]/route");
+  const response = await PATCH(
+    jsonRequest(`/api/v1/articles/${articleId}`, "PATCH", { title: "Sleep and blood pressure" }),
+    idContext(),
+  );
+
+  expect(response.status).toBe(404);
+  expect(articles.saveArticle).not.toHaveBeenCalled();
+});
+
 it("maps a missing article on update to 404", async () => {
   scopes = ["articles:write"];
+  articles.getArticle.mockResolvedValue(articleRow);
   articles.saveArticle.mockRejectedValue(new ArticleError("not_found"));
 
   const { PATCH } = await import("./[id]/route");
