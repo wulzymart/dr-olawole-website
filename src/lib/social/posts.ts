@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, getTableColumns, gte, isNotNull, lte, notInArray } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte, notInArray } from "drizzle-orm";
 import { DateTime } from "luxon";
 import { getDb } from "@/lib/db";
 import {
@@ -115,57 +115,67 @@ export async function createPost(input: PostInput, source: PostSource = "dashboa
 export async function updatePost(id: string, input: PostPatchInput): Promise<void> {
   const data = postPatchInput.parse(input);
   const db = getDb();
-  const [existing] = await db.select().from(socialPosts).where(eq(socialPosts.id, id));
-  if (!existing) throw new StudioError(404, "Post not found.");
 
-  // Any edit is refused once a target has gone out or is going out: replacing
-  // targets would delete a publishing row, and even a body edit would change
-  // what the remaining targets publish.
-  const current = await db.select({ status: socialPostTargets.status })
-    .from(socialPostTargets).where(eq(socialPostTargets.post_id, id));
-  if (current.some((target) => LOCKED_TARGET_STATUSES.includes(target.status))) {
-    throw new StudioError(409, "A post with published or publishing targets cannot be edited.");
-  }
+  await db.transaction(async (tx) => {
+    // Lock the post and its targets for the whole read-check-write. A worker
+    // claim uses `for update skip locked`, so it cannot turn a target into
+    // `publishing` between the guard and the replace below.
+    const [existing] = await tx.select().from(socialPosts)
+      .where(eq(socialPosts.id, id)).for("update");
+    if (!existing) throw new StudioError(404, "Post not found.");
 
-  const patch: Partial<typeof socialPosts.$inferInsert> = {};
-  if (data.title !== undefined) patch.title = data.title;
-  if (data.body !== undefined) patch.body = data.body;
-  if (data.linkUrl !== undefined) patch.link_url = data.linkUrl;
-  if (data.tags !== undefined) patch.tags = data.tags;
-  if (data.scheduledAt !== undefined) {
-    patch.scheduled_at = data.scheduledAt;
-    patch.status = data.scheduledAt ? "scheduled" : "draft";
-  }
-  if (Object.keys(patch).length > 0) {
-    await db.update(socialPosts).set(patch).where(eq(socialPosts.id, id));
-  }
+    // Any edit is refused once a target has gone out or is going out: replacing
+    // targets would delete a publishing row, and even a body edit would change
+    // what the remaining targets publish.
+    const current = await tx.select({ status: socialPostTargets.status })
+      .from(socialPostTargets).where(eq(socialPostTargets.post_id, id)).for("update");
+    if (current.some((target) => LOCKED_TARGET_STATUSES.includes(target.status))) {
+      throw new StudioError(409, "A post with published or publishing targets cannot be edited.");
+    }
 
-  if (data.scheduledAt !== undefined && data.targets === undefined) {
-    await db.update(socialPostTargets)
-      .set({ scheduled_at: data.scheduledAt, status: data.scheduledAt ? "scheduled" : "draft" })
-      .where(and(eq(socialPostTargets.post_id, id), notInArray(socialPostTargets.status, UNTOUCHABLE_TARGET_STATUSES)));
-  }
+    const patch: Partial<typeof socialPosts.$inferInsert> = {};
+    if (data.title !== undefined) patch.title = data.title;
+    if (data.body !== undefined) patch.body = data.body;
+    if (data.linkUrl !== undefined) patch.link_url = data.linkUrl;
+    if (data.tags !== undefined) patch.tags = data.tags;
+    if (data.scheduledAt !== undefined) {
+      patch.scheduled_at = data.scheduledAt;
+      patch.status = data.scheduledAt ? "scheduled" : "draft";
+    }
+    if (Object.keys(patch).length > 0) {
+      await tx.update(socialPosts).set(patch).where(eq(socialPosts.id, id));
+    }
 
-  if (data.targets !== undefined) {
-    const targets = await resolveTargets(data.targets);
-    const scheduledAt = data.scheduledAt !== undefined ? data.scheduledAt : existing.scheduled_at;
-    const targetStatus: "scheduled" | "draft" = scheduledAt ? "scheduled" : "draft";
-    await db.delete(socialPostTargets).where(eq(socialPostTargets.post_id, id));
-    await db.delete(socialPostMedia).where(eq(socialPostMedia.post_id, id));
-    await db.insert(socialPostTargets).values(targets.map((target) => ({
-      post_id: id,
-      account_id: target.accountId,
-      platform: target.platform,
-      kind: target.kind,
-      content: target.content,
-      title: target.title ?? null,
-      options: target.options,
-      status: targetStatus,
-      scheduled_at: scheduledAt,
-      provider: target.provider,
-    })));
-    await insertPostMedia(id, targets);
-  }
+    if (data.scheduledAt !== undefined && data.targets === undefined) {
+      await tx.update(socialPostTargets)
+        .set({ scheduled_at: data.scheduledAt, status: data.scheduledAt ? "scheduled" : "draft" })
+        .where(and(
+          eq(socialPostTargets.post_id, id),
+          inArray(socialPostTargets.status, ["draft", "scheduled"]),
+        ));
+    }
+
+    if (data.targets !== undefined) {
+      const targets = await resolveTargets(data.targets);
+      const scheduledAt = data.scheduledAt !== undefined ? data.scheduledAt : existing.scheduled_at;
+      const targetStatus: "scheduled" | "draft" = scheduledAt ? "scheduled" : "draft";
+      await tx.delete(socialPostTargets).where(eq(socialPostTargets.post_id, id));
+      await tx.delete(socialPostMedia).where(eq(socialPostMedia.post_id, id));
+      await tx.insert(socialPostTargets).values(targets.map((target) => ({
+        post_id: id,
+        account_id: target.accountId,
+        platform: target.platform,
+        kind: target.kind,
+        content: target.content,
+        title: target.title ?? null,
+        options: target.options,
+        status: targetStatus,
+        scheduled_at: scheduledAt,
+        provider: target.provider,
+      })));
+      await insertPostMedia(id, targets);
+    }
+  });
 
   await recomputePostStatus(id);
 }
@@ -183,16 +193,66 @@ export async function cancelPost(id: string): Promise<void> {
  */
 export async function deletePost(id: string): Promise<void> {
   const db = getDb();
-  const [existing] = await db.select().from(socialPosts).where(eq(socialPosts.id, id));
-  if (!existing) throw new StudioError(404, "Post not found.");
 
-  const targets = await db.select({ status: socialPostTargets.status })
-    .from(socialPostTargets).where(eq(socialPostTargets.post_id, id));
-  if (targets.some((target) => LOCKED_TARGET_STATUSES.includes(target.status))) {
-    throw new StudioError(409, "A post with published or publishing targets cannot be deleted.");
-  }
+  await db.transaction(async (tx) => {
+    // The same lock as updatePost: a claim in between would leave a publishing
+    // row behind a cascade delete.
+    const [existing] = await tx.select().from(socialPosts)
+      .where(eq(socialPosts.id, id)).for("update");
+    if (!existing) throw new StudioError(404, "Post not found.");
 
-  await db.delete(socialPosts).where(eq(socialPosts.id, id));
+    const targets = await tx.select({ status: socialPostTargets.status })
+      .from(socialPostTargets).where(eq(socialPostTargets.post_id, id)).for("update");
+    if (targets.some((target) => LOCKED_TARGET_STATUSES.includes(target.status))) {
+      throw new StudioError(409, "A post with published or publishing targets cannot be deleted.");
+    }
+
+    await tx.delete(socialPosts).where(eq(socialPosts.id, id));
+  });
+}
+
+/**
+ * Moves one target to a new time and re-derives the post's position. The
+ * target row is locked first, so a worker claim cannot make it `publishing`
+ * between the status check and the update.
+ */
+export async function rescheduleTarget(targetId: string, scheduledAt: string): Promise<string> {
+  const at = new Date(scheduledAt).toISOString();
+  const db = getDb();
+  let postId = "";
+
+  await db.transaction(async (tx) => {
+    const [target] = await tx.select().from(socialPostTargets)
+      .where(eq(socialPostTargets.id, targetId)).for("update");
+    if (!target) throw new StudioError(404, "That post could not be found.");
+    if (target.status !== "draft" && target.status !== "scheduled") {
+      throw new StudioError(409, "This post can no longer be moved.");
+    }
+    postId = target.post_id;
+
+    await tx.update(socialPostTargets)
+      .set({ scheduled_at: at, status: "scheduled" })
+      .where(and(
+        eq(socialPostTargets.id, targetId),
+        inArray(socialPostTargets.status, ["draft", "scheduled"]),
+      ));
+
+    const [upcoming] = await tx.select({ at: socialPostTargets.scheduled_at })
+      .from(socialPostTargets)
+      .where(and(
+        eq(socialPostTargets.post_id, target.post_id),
+        inArray(socialPostTargets.status, ["draft", "scheduled", "publishing"]),
+        isNotNull(socialPostTargets.scheduled_at),
+      ))
+      .orderBy(asc(socialPostTargets.scheduled_at))
+      .limit(1);
+    if (upcoming?.at) {
+      await tx.update(socialPosts).set({ scheduled_at: upcoming.at }).where(eq(socialPosts.id, target.post_id));
+    }
+  });
+
+  await recomputePostStatus(postId);
+  return postId;
 }
 
 export interface PostFilters {
@@ -200,6 +260,8 @@ export interface PostFilters {
   to?: string;
   status?: PostStatus;
   platform?: Platform;
+  /** Only the posts with no scheduled time (drafts and ideas). */
+  unscheduled?: boolean;
 }
 
 export async function listPosts(filters: PostFilters = {}) {
@@ -208,6 +270,7 @@ export async function listPosts(filters: PostFilters = {}) {
   if (filters.to) conditions.push(lte(socialPosts.scheduled_at, filters.to));
   if (filters.status) conditions.push(eq(socialPosts.status, filters.status));
   if (filters.platform) conditions.push(eq(socialPostTargets.platform, filters.platform));
+  if (filters.unscheduled) conditions.push(isNull(socialPosts.scheduled_at));
 
   return getDb().selectDistinct(getTableColumns(socialPosts))
     .from(socialPosts)

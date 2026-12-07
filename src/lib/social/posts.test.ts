@@ -2,12 +2,21 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { getTableName, type Table } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { stubRows, stubUpdate } from "@/lib/db/test-query";
-import { postInput } from "./inputs";
+import { postInput, postPatchInput } from "./inputs";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 
-import { cancelPost, createPost, deletePost, enqueueTargets, recomputePostStatus, StudioError, updatePost } from "./posts";
+import {
+  cancelPost,
+  createPost,
+  deletePost,
+  enqueueTargets,
+  recomputePostStatus,
+  rescheduleTarget,
+  StudioError,
+  updatePost,
+} from "./posts";
 
 const ACCOUNT = { id: "a1", platform: "x", provider: "composio" };
 
@@ -52,6 +61,7 @@ function mockDb(options: DbOptions = {}) {
     delete: (table: Table) => ({
       where: async () => { deletes.push(getTableName(table)); },
     }),
+    transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db),
   };
   vi.mocked(getDb).mockReturnValue(db as never);
   return { inserts, updates, deletes };
@@ -193,4 +203,42 @@ it("refuses to delete a post while a target is publishing", async () => {
     name: "StudioError",
     status: 409,
   } satisfies Partial<StudioError>);
+});
+
+it("does not replace targets while one is publishing", async () => {
+  const { deletes, inserts } = mockDb({
+    post: { id: "post-1", scheduled_at: null },
+    targets: [{ status: "publishing" }],
+  });
+
+  await expect(updatePost("post-1", postPatchInput.parse({ targets: [{ platform: "x", kind: "post" }] })))
+    .rejects.toMatchObject({ name: "StudioError", status: 409 });
+  expect(deletes).toEqual([]);
+  expect(inserts).toEqual([]);
+});
+
+it("does not delete a post while one is publishing", async () => {
+  const { deletes } = mockDb({ post: { id: "post-1" }, targets: [{ status: "publishing" }] });
+
+  await expect(deletePost("post-1")).rejects.toMatchObject({ name: "StudioError", status: 409 });
+  expect(deletes).toEqual([]);
+});
+
+it("does not reschedule a target that is publishing", async () => {
+  const { updates } = mockDb({
+    targets: [{ id: "t1", post_id: "post-1", status: "publishing", scheduled_at: "2026-12-07T09:00:00.000Z" }],
+  });
+
+  await expect(rescheduleTarget("t1", "2026-12-10T09:00:00.000Z"))
+    .rejects.toMatchObject({ name: "StudioError", status: 409, message: "This post can no longer be moved." });
+  expect(updates).toEqual([]);
+});
+
+it("reschedules a pending target and moves the post to its next time", async () => {
+  const { updates } = mockDb({
+    targets: [{ id: "t1", post_id: "post-1", status: "scheduled", scheduled_at: "2026-12-07T09:00:00.000Z" }],
+  });
+
+  await expect(rescheduleTarget("t1", "2026-12-10T09:00:00.000Z")).resolves.toBe("post-1");
+  expect(updates[0]).toMatchObject({ scheduled_at: "2026-12-10T09:00:00.000Z", status: "scheduled" });
 });

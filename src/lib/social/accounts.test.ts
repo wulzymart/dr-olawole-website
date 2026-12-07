@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { accountStatusLabel, callbackUrl, shouldSyncAccounts } from "./accounts";
+import { accountStatusLabel, callbackUrl, composioAccountDetails, shouldSyncAccounts } from "./accounts";
 
 vi.mock("server-only", () => ({}));
 
@@ -11,6 +11,38 @@ it("labels account states", () => {
 it("builds the Composio callback URL on the site origin", () => {
   expect(callbackUrl("https://clinic.example", "instagram"))
     .toBe("https://clinic.example/dashboard/social/accounts?connected=instagram");
+});
+
+it("reads the platform account id and the handle from a Composio payload", () => {
+  expect(composioAccountDetails({
+    id: "ca-1",
+    status: "ACTIVE",
+    alias: null,
+    toolkit: { slug: "instagram" },
+    state: {
+      val: {
+        username: "studio_ig",
+        account_id: "17841400000000",
+        displayName: "Studio",
+        avatar_url: "https://img.example/a.png",
+      },
+    },
+  }, "instagram")).toEqual({
+    displayName: "Studio",
+    username: "studio_ig",
+    externalId: "17841400000000",
+    avatarUrl: "https://img.example/a.png",
+  });
+});
+
+it("prefers the Composio alias and keeps a missing id null", () => {
+  expect(composioAccountDetails({
+    id: "ca-2",
+    status: "ACTIVE",
+    alias: "My page",
+    toolkit: { slug: "facebook" },
+    state: { val: { username: "mypage" } },
+  }, "facebook")).toMatchObject({ displayName: "My page", username: "mypage", externalId: null });
 });
 
 it("consumes the OAuth callback parameter exactly once", () => {

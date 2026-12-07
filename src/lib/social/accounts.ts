@@ -50,9 +50,13 @@ export function listAccounts() {
     .orderBy(asc(socialAccounts.platform), asc(socialAccounts.created_at));
 }
 
+/** The longest platform account id the accounts page accepts. */
+export const EXTERNAL_ID_MAX_LENGTH = 300;
+
 export interface ComposioAccountInput {
   platform: Platform;
   connectedAccountId: string;
+  externalId: string | null;
   displayName: string;
   username: string | null;
   avatarUrl: string | null;
@@ -64,6 +68,7 @@ export async function upsertComposioAccount(account: ComposioAccountInput): Prom
     platform: account.platform,
     provider: "composio",
     connected_account_id: account.connectedAccountId,
+    external_id: account.externalId,
     display_name: account.displayName,
     username: account.username,
     avatar_url: account.avatarUrl,
@@ -72,6 +77,7 @@ export async function upsertComposioAccount(account: ComposioAccountInput): Prom
     target: [socialAccounts.provider, socialAccounts.connected_account_id],
     set: {
       platform: account.platform,
+      external_id: account.externalId,
       display_name: account.displayName,
       username: account.username,
       avatar_url: account.avatarUrl,
@@ -79,6 +85,14 @@ export async function upsertComposioAccount(account: ComposioAccountInput): Prom
       updated_at: new Date().toISOString(),
     },
   });
+}
+
+/** Sets the platform-side id a Composio mapping needs (page id, IG user id, author URN). */
+export async function setAccountExternalId(id: string, externalId: string | null): Promise<void> {
+  const value = externalId?.trim() || null;
+  await getDb().update(socialAccounts)
+    .set({ external_id: value, updated_at: new Date().toISOString() })
+    .where(eq(socialAccounts.id, id));
 }
 
 export async function setAccountStatus(id: string, status: AccountStatus): Promise<void> {
@@ -105,6 +119,28 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+export interface ComposioAccountDetails {
+  displayName: string;
+  username: string | null;
+  externalId: string | null;
+  avatarUrl: string | null;
+}
+
+/**
+ * Reads the profile fields out of one Composio connected-account payload.
+ * `state.account_id` is the platform-side id (page, IG user, author URN) the
+ * publish mappings need; the handle stays in `username`.
+ */
+export function composioAccountDetails(item: ConnectedAccountItem, platform: Platform): ComposioAccountDetails {
+  const state = item.state?.val ?? {};
+  return {
+    displayName: item.alias ?? text(state.displayName) ?? item.word_id ?? platform,
+    username: text(state.username),
+    externalId: text(state.account_id),
+    avatarUrl: text(state.avatar_url),
+  };
+}
+
 /**
  * Imports the active Composio connections for one toolkit after the OAuth
  * callback. Idempotent: running it again only refreshes the same rows.
@@ -113,13 +149,10 @@ export async function syncComposioAccounts(platform: Platform): Promise<number> 
   const data = await composioRequest<{ items?: ConnectedAccountItem[] }>("/connected_accounts?limit=100");
   const active = (data.items ?? []).filter((item) => item.toolkit?.slug === platform && item.status === "ACTIVE");
   for (const item of active) {
-    const state = item.state?.val ?? {};
     await upsertComposioAccount({
       platform,
       connectedAccountId: item.id,
-      displayName: item.alias ?? text(state.displayName) ?? item.word_id ?? platform,
-      username: text(state.username) ?? text(state.account_id),
-      avatarUrl: text(state.avatar_url),
+      ...composioAccountDetails(item, platform),
     });
   }
   return active.length;

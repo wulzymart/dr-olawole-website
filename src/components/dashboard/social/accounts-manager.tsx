@@ -12,7 +12,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { connectAccount, disconnectAccount, saveComposioKey, saveQueueSlots } from "@/app/dashboard/social/actions";
+import {
+  connectAccount,
+  disconnectAccount,
+  saveAccountExternalId,
+  saveComposioKey,
+  saveQueueSlots,
+} from "@/app/dashboard/social/actions";
 import { PLATFORM_LABELS } from "@/lib/social/platforms";
 import { PLATFORMS, type AccountStatus, type Platform } from "@/lib/social/types";
 
@@ -22,6 +28,8 @@ export interface AccountSummary {
   displayName: string;
   username: string | null;
   avatarUrl: string | null;
+  /** Platform-side id (page, IG user, author URN) used by the publish mappings. */
+  externalId: string | null;
   status: AccountStatus;
   statusLabel: string;
 }
@@ -61,6 +69,48 @@ function initial(name: string): string {
 /* ------------------------------------------------------------------ */
 /* Connections                                                         */
 /* ------------------------------------------------------------------ */
+
+/** The platform-side id a network needs to publish, editable by the owner. */
+function ExternalIdForm({ account }: { account: AccountSummary }) {
+  const router = useRouter();
+  const [value, setValue] = useState(account.externalId ?? "");
+  const [pending, start] = useTransition();
+  const saved = account.externalId ?? "";
+
+  function save() {
+    start(async () => {
+      const result = await saveAccountExternalId(account.id, value);
+      if (result.ok) {
+        toast.success(result.message ?? "Saved");
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  return (
+    <div className="mt-3 grid gap-1.5">
+      <Label htmlFor={`external-id-${account.id}`} className="text-xs">Platform account id</Label>
+      <div className="flex flex-wrap gap-2">
+        <Input
+          id={`external-id-${account.id}`}
+          className="h-9 max-w-64"
+          value={value}
+          maxLength={300}
+          placeholder="Page, user or channel id"
+          onChange={(event) => setValue(event.target.value)}
+        />
+        <Button type="button" size="sm" variant="outline" disabled={pending || value.trim() === saved} onClick={save}>
+          {pending ? <Loader2 className="animate-spin" /> : null} Save
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Used by the network to publish. Leave it empty if the connection already provides it.
+      </p>
+    </div>
+  );
+}
 
 export function ConnectionsManager({
   accounts,
@@ -234,6 +284,7 @@ export function ConnectionsManager({
                           <Trash2 /> Disconnect
                         </Button>
                       </div>
+                      <ExternalIdForm account={account} />
                     </div>
                   </CardContent>
                 </Card>

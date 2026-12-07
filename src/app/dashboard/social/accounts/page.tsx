@@ -74,6 +74,7 @@ export default async function SocialAccountsPage({
     displayName: account.display_name,
     username: account.username,
     avatarUrl: account.avatar_url,
+    externalId: account.external_id,
     status: account.status,
     statusLabel: accountStatusLabel(account.status),
   }));

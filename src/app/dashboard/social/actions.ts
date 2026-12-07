@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
@@ -9,7 +9,14 @@ import { getDb } from "@/lib/db";
 import { socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
 import { setSecret } from "@/lib/secrets";
 import { slotsInput } from "@/lib/social/queue";
-import { callbackUrl, connectToolkitSchema, disconnectAccount as removeAccount, listAccounts } from "@/lib/social/accounts";
+import {
+  callbackUrl,
+  connectToolkitSchema,
+  disconnectAccount as removeAccount,
+  EXTERNAL_ID_MAX_LENGTH,
+  listAccounts,
+  setAccountExternalId,
+} from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
 import {
@@ -18,7 +25,7 @@ import {
   deletePost,
   enqueueTargets,
   getPost,
-  recomputePostStatus,
+  rescheduleTarget as moveTarget,
   StudioError,
   updatePost,
 } from "@/lib/social/posts";
@@ -86,6 +93,26 @@ export async function disconnectAccount(id: string): Promise<SocialActionResult>
   }
   revalidatePath(ACCOUNTS_PATH);
   return ok("Account disconnected. Published history is kept.");
+}
+
+/**
+ * Stores the platform-side account id a network's publish mapping needs.
+ * The owner can set it by hand when Composio does not expose it.
+ */
+export async function saveAccountExternalId(id: string, value: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That account could not be found.");
+  const externalId = typeof value === "string" ? value.trim() : "";
+  if (externalId.length > EXTERNAL_ID_MAX_LENGTH) {
+    return fail(`A platform account id can be at most ${EXTERNAL_ID_MAX_LENGTH} characters.`);
+  }
+  try {
+    await setAccountExternalId(id, externalId || null);
+  } catch {
+    return fail("Could not save the platform account id. Try again.");
+  }
+  revalidatePath(ACCOUNTS_PATH);
+  return ok(externalId ? "Platform account id saved" : "Platform account id cleared");
 }
 
 export async function saveComposioKey(raw: string): Promise<SocialActionResult> {
@@ -214,37 +241,11 @@ export async function rescheduleTarget(raw: { targetId: string; scheduledAt: str
   await requireAdmin();
   const parsed = rescheduleInput.safeParse(raw);
   if (!parsed.success) return fail("That post could not be moved. Refresh the calendar and try again.");
-  const scheduledAt = new Date(parsed.data.scheduledAt).toISOString();
-  const db = getDb();
-
-  const [target] = await db.select().from(socialPostTargets).where(eq(socialPostTargets.id, parsed.data.targetId));
-  if (!target) return fail("That post could not be found.");
-  if (target.status !== "draft" && target.status !== "scheduled") {
-    return fail("This post can no longer be moved.");
-  }
 
   try {
-    await db.transaction(async (tx) => {
-      await tx.update(socialPostTargets)
-        .set({ scheduled_at: scheduledAt, status: "scheduled" })
-        .where(eq(socialPostTargets.id, target.id));
-
-      const [upcoming] = await tx.select({ at: socialPostTargets.scheduled_at })
-        .from(socialPostTargets)
-        .where(and(
-          eq(socialPostTargets.post_id, target.post_id),
-          inArray(socialPostTargets.status, ["draft", "scheduled", "publishing"]),
-          isNotNull(socialPostTargets.scheduled_at),
-        ))
-        .orderBy(asc(socialPostTargets.scheduled_at))
-        .limit(1);
-      if (upcoming?.at) {
-        await tx.update(socialPosts).set({ scheduled_at: upcoming.at }).where(eq(socialPosts.id, target.post_id));
-      }
-    });
-    await recomputePostStatus(target.post_id);
-  } catch {
-    return fail("Could not move the post. Try again.");
+    await moveTarget(parsed.data.targetId, parsed.data.scheduledAt);
+  } catch (error) {
+    return fail(error instanceof StudioError ? error.message : "Could not move the post. Try again.");
   }
 
   revalidatePath(CALENDAR_PATH);
