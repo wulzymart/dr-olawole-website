@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BookingRulesForm, GoogleCalendarCard, NotificationsForm, PaymentsForm, ProfileForm } from "./settings-forms";
+import { AiSettingsForm } from "./ai-settings-form";
 import type { SecretKey } from "@/lib/secrets-meta";
 import type { PrivateSettings, SiteSettings } from "@/lib/types";
+import type { AiSelection } from "@/lib/editorial/providers";
 
 export function SettingsTabs(p: {
   initialTab: string;
@@ -12,7 +14,7 @@ export function SettingsTabs(p: {
   priv: PrivateSettings;
   secrets: Record<SecretKey, { saved: boolean; hint: string | null }>;
   webhookBase: string;
-  publishing: { keywordResearchConfigured: boolean; editorialAi: { provider: string | null; configured: boolean } };
+  publishing: { keywordResearchConfigured: boolean; ai: { settings: AiSelection | null; configured: boolean } };
 }) {
   const router = useRouter();
   const refresh = () => router.refresh();
@@ -37,15 +39,7 @@ export function SettingsTabs(p: {
             {p.publishing.keywordResearchConfigured ? "Sidecar configured in the server environment." : "Set KEYWORD_SIDECAR_URL (+ optional KEYWORD_SIDECAR_TOKEN) in the server environment."}
           </p>
         </section>
-        <section className="grid gap-2 rounded-2xl border bg-card p-5" aria-labelledby="editorial-ai-settings-title">
-          <h2 id="editorial-ai-settings-title" className="font-semibold">Editorial AI suggestions</h2>
-          {p.publishing.editorialAi.provider && <p className="text-sm">{p.publishing.editorialAi.provider}</p>}
-          <p className="text-sm text-muted-foreground">
-            {p.publishing.editorialAi.configured
-              ? "Configured in the server environment."
-              : "Set EDITORIAL_AI_PROVIDER and its API key in the server environment to enable suggestions."}
-          </p>
-        </section>
+        <AiSettingsForm current={p.publishing.ai.settings} configured={p.publishing.ai.configured} secrets={p.secrets} refresh={refresh} />
       </TabsContent>
     </Tabs>
   );

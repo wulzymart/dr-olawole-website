@@ -26,7 +26,7 @@ import { uploadMedia } from "@/lib/upload";
 import { SECRET_KEYS, type SecretKey } from "@/lib/secrets-meta";
 import type { PrivateSettings, SiteSettings } from "@/lib/types";
 
-function useSave() {
+export function useSave() {
   const [pending, start] = useTransition();
   const run = (fn: () => Promise<ActionResult>) =>
     start(async () => {
@@ -326,7 +326,7 @@ export function GoogleCalendarCard() {
   );
 }
 
-function SecretField({ k, status, onChanged }: { k: SecretKey; status: { saved: boolean; hint: string | null }; onChanged: () => void }) {
+export function SecretField({ k, status, onChanged }: { k: SecretKey; status: { saved: boolean; hint: string | null }; onChanged: () => void }) {
   const meta = SECRET_KEYS[k];
   const [val, setVal] = useState("");
   const { pending, run } = useSave();
