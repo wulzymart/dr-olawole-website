@@ -17,10 +17,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { createSocialPost, cancelSocialPost, deleteSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
+import { publishableKinds } from "@/lib/social/capabilities";
 import { buildTargets } from "@/lib/social/composer";
 import { resolveTargetContent, validateTarget } from "@/lib/social/content";
 import type { ComposerValues } from "@/lib/social/edit";
-import { PLATFORM_LABELS, PLATFORM_LIMITS, textLimit } from "@/lib/social/platforms";
+import { PLATFORM_LABELS, textLimit } from "@/lib/social/platforms";
 import { PLATFORMS, type Platform, type TargetKind } from "@/lib/social/types";
 import type { MediaItem } from "@/lib/media/types";
 import { PlatformPreview } from "./platform-preview";
@@ -85,22 +86,40 @@ export function Composer({
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+
+  // A saved post's channels carry an account id. A target whose account was
+  // disconnected falls back to the first account on its platform.
+  const initialChannels = (initial?.channels ?? []).flatMap((channel) => {
+    const account = channel.accountId
+      ? accounts.find((item) => item.id === channel.accountId)
+      : accounts.find((item) => item.platform === channel.platform);
+    return account ? [{ channel, account }] : [];
+  });
+
   const [master, setMaster] = useState(initial?.body ?? "");
   const [link, setLink] = useState("");
   const [mediaIds, setMediaIds] = useState<string[]>(initial?.mediaIds ?? []);
-  const [selected, setSelected] = useState<Platform[]>(
-    [...new Set((initial?.channels ?? []).map((channel) => channel.platform))],
+  const [selected, setSelected] = useState<string[]>(
+    [...new Set(initialChannels.map(({ account }) => account.id))],
   );
-  const [overrides, setOverrides] = useState<Partial<Record<Platform, string>>>(
-    Object.fromEntries((initial?.channels ?? []).map((channel) => [channel.platform, channel.content])),
+  const [overrides, setOverrides] = useState<Partial<Record<string, string>>>(
+    Object.fromEntries(initialChannels.map(({ channel, account }) => [account.id, channel.content])),
   );
-  const [kinds, setKinds] = useState<Partial<Record<Platform, TargetKind>>>(
-    Object.fromEntries((initial?.channels ?? []).map((channel) => [channel.platform, channel.kind])),
+  const [kinds, setKinds] = useState<Partial<Record<string, TargetKind>>>(
+    Object.fromEntries(initialChannels.map(({ channel, account }) => [
+      account.id,
+      // A saved kind the adapter cannot publish (old LinkedIn document) falls
+      // back to the first publishable one instead of being resubmitted.
+      publishableKinds(account.platform).includes(channel.kind)
+        ? channel.kind
+        : publishableKinds(account.platform)[0],
+    ])),
   );
-  const [active, setActive] = useState<Platform | null>(null);
+  const [active, setActive] = useState<string | null>(null);
   const [scheduleAt, setScheduleAt] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
   const groups = PLATFORMS
     .map((platform) => ({ platform, accounts: accounts.filter((account) => account.platform === platform) }))
     .filter((group) => group.accounts.length > 0);
@@ -108,29 +127,43 @@ export function Composer({
   const mediaKinds = selectedMedia.map((item) => ({
     kind: item.type.startsWith("video/") ? "video" as const : "image" as const,
   }));
-  const kindFor = (platform: Platform): TargetKind => kinds[platform] ?? PLATFORM_LIMITS[platform].kinds[0];
-  const channels = selected.map((platform) => ({
-    platform,
-    content: overrides[platform] ?? "",
-    kind: kindFor(platform),
+  const selectedAccounts = selected.flatMap((id) => {
+    const account = accountById.get(id);
+    return account ? [account] : [];
+  });
+  const kindFor = (account: ComposerAccount): TargetKind =>
+    kinds[account.id] ?? publishableKinds(account.platform)[0];
+
+  const handle = (account: ComposerAccount) =>
+    account.username
+      ? `@${account.username}`
+      : account.displayName || PLATFORM_LABELS[account.platform];
+  const channelLabel = (account: ComposerAccount) => `${PLATFORM_LABELS[account.platform]} - ${handle(account)}`;
+
+  const channels = selectedAccounts.map((account) => ({
+    platform: account.platform,
+    accountId: account.id,
+    content: overrides[account.id] ?? "",
+    kind: kindFor(account),
   }));
   const activeTab = active && selected.includes(active) ? active : selected[0];
 
-  const textFor = (platform: Platform) => resolveTargetContent(master, { content: overrides[platform] ?? "" });
-  const issuesFor = (platform: Platform) => validateTarget({
-    platform,
-    kind: kindFor(platform),
-    text: textFor(platform),
+  const textFor = (account: ComposerAccount) =>
+    resolveTargetContent(master, { content: overrides[account.id] ?? "" });
+  const issuesFor = (account: ComposerAccount) => validateTarget({
+    platform: account.platform,
+    kind: kindFor(account),
+    text: textFor(account),
     media: mediaKinds,
   });
 
-  function toggleChannel(platform: Platform, checked: boolean) {
+  function toggleChannel(accountId: string, checked: boolean) {
     if (checked) {
-      setSelected((current) => (current.includes(platform) ? current : [...current, platform]));
-      setActive(platform);
+      setSelected((current) => (current.includes(accountId) ? current : [...current, accountId]));
+      setActive(accountId);
       return;
     }
-    setSelected((current) => current.filter((item) => item !== platform));
+    setSelected((current) => current.filter((item) => item !== accountId));
   }
 
   function toggleMedia(id: string) {
@@ -161,8 +194,8 @@ export function Composer({
       toast.error("Enter a valid link, or leave the field empty.");
       return;
     }
-    const issues = selected.flatMap((platform) =>
-      issuesFor(platform).map((issue) => `${PLATFORM_LABELS[platform]}: ${issue}`));
+    const issues = selectedAccounts.flatMap((account) =>
+      issuesFor(account).map((issue) => `${PLATFORM_LABELS[account.platform]}: ${issue}`));
     if (issues.length > 0) {
       toast.error(issues[0]);
       return;
@@ -178,7 +211,7 @@ export function Composer({
       scheduledAt = when.toUTC().toISO({ suppressMilliseconds: true });
     }
     if (mode === "now" && !window.confirm(
-      `${postId ? "Save your changes and publish" : "Publish"} now to ${selected.map((platform) => PLATFORM_LABELS[platform]).join(", ")}?`,
+      `${postId ? "Save your changes and publish" : "Publish"} now to ${selectedAccounts.map(channelLabel).join(", ")}?`,
     )) {
       return;
     }
@@ -408,24 +441,29 @@ export function Composer({
               Connect a network first on the{" "}
               <Link href="/dashboard/social/accounts" className="font-semibold underline underline-offset-4">accounts page</Link>.
             </p>
-          ) : groups.map(({ platform, accounts: platformAccounts }) => {
-            const id = `composer-channel-${platform}`;
-            return (
-              <label key={platform} htmlFor={id} className="flex cursor-pointer items-center gap-3 rounded-xl border p-3 hover:bg-mint-50">
-                <Checkbox
-                  id={id}
-                  checked={selected.includes(platform)}
-                  onCheckedChange={(checked) => toggleChannel(platform, checked === true)}
-                />
-                <span className="min-w-0">
-                  <span className="block font-semibold">{PLATFORM_LABELS[platform]}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {platformAccounts.map((account) => account.displayName || (account.username ? `@${account.username}` : PLATFORM_LABELS[platform])).join(", ")}
-                  </span>
-                </span>
-              </label>
-            );
-          })}
+          ) : groups.map(({ platform, accounts: platformAccounts }) => (
+            <div key={platform} className="grid content-start gap-2">
+              <p className="text-sm font-semibold">{PLATFORM_LABELS[platform]}</p>
+              {platformAccounts.map((account) => {
+                const id = `composer-channel-${account.id}`;
+                return (
+                  <label key={account.id} htmlFor={id} className="flex cursor-pointer items-center gap-3 rounded-xl border p-3 hover:bg-mint-50">
+                    <Checkbox
+                      id={id}
+                      checked={selected.includes(account.id)}
+                      onCheckedChange={(checked) => toggleChannel(account.id, checked === true)}
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold">{channelLabel(account)}</span>
+                      {account.displayName && (
+                        <span className="block truncate text-xs text-muted-foreground">{account.displayName}</span>
+                      )}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          ))}
         </CardContent>
       </Card>
 
@@ -436,47 +474,46 @@ export function Composer({
             <p className="text-sm text-muted-foreground">Leave a tab empty to use your caption.</p>
           </CardHeader>
           <CardContent>
-            <Tabs value={activeTab} onValueChange={(value) => setActive(value as Platform)}>
+            <Tabs value={activeTab} onValueChange={(value) => setActive(value)}>
               <TabsList>
-                {selected.map((platform) => (
-                  <TabsTrigger key={platform} value={platform}>{PLATFORM_LABELS[platform]}</TabsTrigger>
+                {selectedAccounts.map((account) => (
+                  <TabsTrigger key={account.id} value={account.id}>{channelLabel(account)}</TabsTrigger>
                 ))}
               </TabsList>
-              {selected.map((platform) => {
-                const text = textFor(platform);
-                const limit = textLimit(platform);
-                const issues = issuesFor(platform);
-                const account = groups.find((group) => group.platform === platform)?.accounts[0] ?? null;
+              {selectedAccounts.map((account) => {
+                const text = textFor(account);
+                const limit = textLimit(account.platform);
+                const issues = issuesFor(account);
                 return (
-                  <TabsContent key={platform} value={platform}>
+                  <TabsContent key={account.id} value={account.id}>
                     <div className="grid gap-4 lg:grid-cols-2">
                       <div className="grid content-start gap-4">
                         <Field
-                          label={`${PLATFORM_LABELS[platform]} text`}
-                          htmlFor={`composer-override-${platform}`}
-                          hint="Optional override for this network."
+                          label={`${channelLabel(account)} text`}
+                          htmlFor={`composer-override-${account.id}`}
+                          hint="Optional override for this account."
                         >
                           <Textarea
-                            id={`composer-override-${platform}`}
-                            aria-describedby={`composer-override-${platform}-hint`}
-                            value={overrides[platform] ?? ""}
+                            id={`composer-override-${account.id}`}
+                            aria-describedby={`composer-override-${account.id}-hint`}
+                            value={overrides[account.id] ?? ""}
                             rows={5}
                             placeholder="Use your caption"
-                            onChange={(event) => setOverrides((current) => ({ ...current, [platform]: event.target.value }))}
+                            onChange={(event) => setOverrides((current) => ({ ...current, [account.id]: event.target.value }))}
                           />
                         </Field>
                         <div className="grid gap-2 sm:grid-cols-2 sm:items-end">
                           <div className="grid gap-2">
-                            <Label htmlFor={`composer-kind-${platform}`}>Format</Label>
+                            <Label htmlFor={`composer-kind-${account.id}`}>Format</Label>
                             <Select
-                              value={kindFor(platform)}
-                              onValueChange={(value) => setKinds((current) => ({ ...current, [platform]: value as TargetKind }))}
+                              value={kindFor(account)}
+                              onValueChange={(value) => setKinds((current) => ({ ...current, [account.id]: value as TargetKind }))}
                             >
-                              <SelectTrigger id={`composer-kind-${platform}`}>
+                              <SelectTrigger id={`composer-kind-${account.id}`}>
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                {PLATFORM_LIMITS[platform].kinds.map((kind) => (
+                                {publishableKinds(account.platform).map((kind) => (
                                   <SelectItem key={kind} value={kind}>{KIND_LABELS[kind]}</SelectItem>
                                 ))}
                               </SelectContent>
@@ -496,7 +533,7 @@ export function Composer({
                         )}
                       </div>
                       <PlatformPreview
-                        platform={platform}
+                        platform={account.platform}
                         account={account}
                         text={text}
                         media={selectedMedia}

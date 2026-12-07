@@ -3,6 +3,7 @@ import type { Platform, TargetKind } from "./types";
 
 export interface ComposerChannelValues {
   platform: Platform;
+  accountId: string | null;
   content: string;
   kind: TargetKind;
 }
@@ -18,7 +19,7 @@ export interface ComposerValues {
  * `PostWithTargets` fits, while a test can pass just these fields.
  */
 type SavedPost = Pick<PostWithTargets, "body"> & {
-  targets: Pick<PostWithTargets["targets"][number], "platform" | "kind" | "content">[];
+  targets: Pick<PostWithTargets["targets"][number], "platform" | "kind" | "content" | "account_id">[];
   media: Pick<PostWithTargets["media"][number], "media_id">[];
 };
 
@@ -28,6 +29,7 @@ export function toComposerValues(post: SavedPost): ComposerValues {
     body: post.body,
     channels: post.targets.map((target) => ({
       platform: target.platform,
+      accountId: target.account_id,
       content: target.content,
       kind: target.kind,
     })),

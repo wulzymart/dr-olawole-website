@@ -3,6 +3,8 @@ import type { Platform, TargetKind } from "./types";
 
 export interface ComposerChannel {
   platform: Platform;
+  /** The connected account this channel publishes through. */
+  accountId: string;
   content: string;
   kind?: TargetKind;
   mediaIds?: string[];
@@ -23,6 +25,7 @@ export function buildTargets(channels: ComposerChannel[], master: string, mediaI
     // defaulted fields (options, mediaIds).
     return [{
       platform: channel.platform,
+      accountId: channel.accountId,
       kind: channel.kind ?? "post",
       content: channel.content,
       mediaIds: channelMedia,

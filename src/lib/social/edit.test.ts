@@ -5,15 +5,15 @@ it("maps a saved post back into composer values", () => {
   expect(toComposerValues({
     body: "Master",
     targets: [
-      { platform: "x", kind: "post", content: "" },
-      { platform: "linkedin", kind: "post", content: "Longer" },
+      { platform: "x", kind: "post", content: "", account_id: "a1" },
+      { platform: "linkedin", kind: "post", content: "Longer", account_id: "a2" },
     ],
     media: [{ media_id: "m1" }],
   })).toEqual({
     body: "Master",
     channels: [
-      { platform: "x", content: "", kind: "post" },
-      { platform: "linkedin", content: "Longer", kind: "post" },
+      { platform: "x", accountId: "a1", content: "", kind: "post" },
+      { platform: "linkedin", accountId: "a2", content: "Longer", kind: "post" },
     ],
     mediaIds: ["m1"],
   });
