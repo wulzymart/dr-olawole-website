@@ -42,6 +42,9 @@ const TERMINAL_TARGET_STATUSES: TargetStatus[] = ["published", "failed", "skippe
 /** A cancel or reschedule never touches these: history stays, a live publish is not interrupted. */
 const UNTOUCHABLE_TARGET_STATUSES: TargetStatus[] = [...TERMINAL_TARGET_STATUSES, "publishing"];
 
+/** A post with these targets is history in motion: editing or deleting it could lose or duplicate a publish. */
+const LOCKED_TARGET_STATUSES: TargetStatus[] = ["published", "publishing"];
+
 const WORKER_LAST_RUN_KEY = "social_worker_last_run";
 
 type AccountRow = Pick<typeof socialAccounts.$inferSelect, "id" | "platform" | "provider">;
@@ -115,12 +118,13 @@ export async function updatePost(id: string, input: PostPatchInput): Promise<voi
   const [existing] = await db.select().from(socialPosts).where(eq(socialPosts.id, id));
   if (!existing) throw new StudioError(404, "Post not found.");
 
-  if (data.targets !== undefined) {
-    const current = await db.select({ status: socialPostTargets.status })
-      .from(socialPostTargets).where(eq(socialPostTargets.post_id, id));
-    if (current.some((target) => target.status === "published")) {
-      throw new StudioError(409, "A post with published targets cannot be replaced.");
-    }
+  // Any edit is refused once a target has gone out or is going out: replacing
+  // targets would delete a publishing row, and even a body edit would change
+  // what the remaining targets publish.
+  const current = await db.select({ status: socialPostTargets.status })
+    .from(socialPostTargets).where(eq(socialPostTargets.post_id, id));
+  if (current.some((target) => LOCKED_TARGET_STATUSES.includes(target.status))) {
+    throw new StudioError(409, "A post with published or publishing targets cannot be edited.");
   }
 
   const patch: Partial<typeof socialPosts.$inferInsert> = {};
@@ -171,6 +175,24 @@ export async function cancelPost(id: string): Promise<void> {
     .set({ status: "cancelled" })
     .where(and(eq(socialPostTargets.post_id, id), notInArray(socialPostTargets.status, UNTOUCHABLE_TARGET_STATUSES)));
   await recomputePostStatus(id);
+}
+
+/**
+ * Deletes a post that has no published or publishing targets. The foreign
+ * keys cascade, so its targets and media links go with it.
+ */
+export async function deletePost(id: string): Promise<void> {
+  const db = getDb();
+  const [existing] = await db.select().from(socialPosts).where(eq(socialPosts.id, id));
+  if (!existing) throw new StudioError(404, "Post not found.");
+
+  const targets = await db.select({ status: socialPostTargets.status })
+    .from(socialPostTargets).where(eq(socialPostTargets.post_id, id));
+  if (targets.some((target) => LOCKED_TARGET_STATUSES.includes(target.status))) {
+    throw new StudioError(409, "A post with published or publishing targets cannot be deleted.");
+  }
+
+  await db.delete(socialPosts).where(eq(socialPosts.id, id));
 }
 
 export interface PostFilters {

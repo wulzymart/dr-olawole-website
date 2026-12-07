@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { DateTime } from "luxon";
 import { toast } from "sonner";
 import { Check, Loader2, Sparkles, Wand2 } from "lucide-react";
@@ -15,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { createSocialPost, cancelSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
+import { createSocialPost, cancelSocialPost, deleteSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
 import { buildTargets } from "@/lib/social/composer";
 import { resolveTargetContent, validateTarget } from "@/lib/social/content";
 import type { ComposerValues } from "@/lib/social/edit";
@@ -70,6 +71,7 @@ export function Composer({
   timezone,
   initial,
   postId,
+  locked = false,
 }: {
   accounts: ComposerAccount[];
   media: MediaItem[];
@@ -78,7 +80,10 @@ export function Composer({
   initial?: ComposerValues;
   /** The post being edited. Present means save/update instead of create. */
   postId?: string;
+  /** A target already published or publishing: the post is read-only. */
+  locked?: boolean;
 }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [master, setMaster] = useState(initial?.body ?? "");
   const [link, setLink] = useState("");
@@ -172,12 +177,28 @@ export function Composer({
       }
       scheduledAt = when.toUTC().toISO({ suppressMilliseconds: true });
     }
-    if (mode === "now" && !window.confirm(`Publish now to ${selected.map((platform) => PLATFORM_LABELS[platform]).join(", ")}?`)) {
+    if (mode === "now" && !window.confirm(
+      `${postId ? "Save your changes and publish" : "Publish"} now to ${selected.map((platform) => PLATFORM_LABELS[platform]).join(", ")}?`,
+    )) {
       return;
     }
 
     if (postId) {
       start(async () => {
+        const patch = {
+          id: postId,
+          body: master,
+          targets,
+          // Only send what changed: the patch keeps untouched stored fields.
+          ...(linkValue ? { linkUrl: linkValue } : {}),
+          ...(scheduledAt ? { scheduledAt } : {}),
+        };
+        // Publish now must never discard the form: save it first, then publish.
+        const saved = await updateSocialPost(patch);
+        if (!saved.ok) {
+          toast.error(saved.error);
+          return;
+        }
         if (mode === "now") {
           const result = await publishSocialPostNow(postId);
           if (!result.ok) {
@@ -187,19 +208,7 @@ export function Composer({
           setNotice(result.message ?? "Publishing now");
           return;
         }
-        const result = await updateSocialPost({
-          id: postId,
-          body: master,
-          targets,
-          // Only send what changed: the patch keeps untouched stored fields.
-          ...(linkValue ? { linkUrl: linkValue } : {}),
-          ...(scheduledAt ? { scheduledAt } : {}),
-        });
-        if (!result.ok) {
-          toast.error(result.error);
-          return;
-        }
-        setNotice(result.message ?? "Post updated");
+        setNotice(saved.message ?? "Post updated");
       });
       return;
     }
@@ -240,6 +249,49 @@ export function Composer({
       }
       setNotice(result.message ?? "Post cancelled");
     });
+  }
+
+  function remove() {
+    if (!postId) return;
+    if (!window.confirm("Delete this post? Its targets and media links are removed. This cannot be undone.")) return;
+    start(async () => {
+      const result = await deleteSocialPost(postId);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(result.message ?? "Post deleted");
+      router.push("/dashboard/social");
+    });
+  }
+
+  if (locked) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>This post can no longer be edited</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            At least one network has already published or is publishing right now, so editing or
+            deleting this post could lose or duplicate a publish. Cancel is the only destructive
+            action left: it stops the targets that have not gone out and keeps the published history.
+          </p>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          {notice && (
+            <p role="status" className="w-full rounded-xl bg-mint-100 px-4 py-3 text-sm font-medium text-pine-900">
+              {notice}.{" "}
+              <Link href="/dashboard/social" className="underline underline-offset-4">Open the calendar</Link>
+            </p>
+          )}
+          <Button type="button" variant="destructive" disabled={pending} onClick={cancel}>
+            Cancel post
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/dashboard/social">Back to calendar</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (
@@ -487,6 +539,9 @@ export function Composer({
                 </Button>
                 <Button type="button" variant="destructive" disabled={pending} onClick={cancel}>
                   Cancel post
+                </Button>
+                <Button type="button" variant="destructive" disabled={pending} onClick={remove}>
+                  Delete post
                 </Button>
               </>
             ) : (

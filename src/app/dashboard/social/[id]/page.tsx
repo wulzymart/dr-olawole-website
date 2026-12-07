@@ -17,6 +17,10 @@ export default async function EditSocialPostPage({ params }: { params: Promise<{
   const post = await getPost(id);
   if (!post) notFound();
 
+  // A published or live-publishing target makes the post read-only.
+  const locked = post.targets.some((target) =>
+    target.status === "published" || target.status === "publishing");
+
   const [accounts, media, { site }] = await Promise.all([
     listAccounts(),
     listEditorialMedia("", undefined, 1),
@@ -40,6 +44,7 @@ export default async function EditSocialPostPage({ params }: { params: Promise<{
         timezone={site.timezone}
         initial={toComposerValues(post)}
         postId={post.id}
+        locked={locked}
       />
     </>
   );

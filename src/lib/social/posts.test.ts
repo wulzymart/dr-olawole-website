@@ -7,7 +7,7 @@ import { postInput } from "./inputs";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 
-import { cancelPost, createPost, enqueueTargets, recomputePostStatus, StudioError } from "./posts";
+import { cancelPost, createPost, deletePost, enqueueTargets, recomputePostStatus, StudioError, updatePost } from "./posts";
 
 const ACCOUNT = { id: "a1", platform: "x", provider: "composio" };
 
@@ -20,6 +20,7 @@ interface DbOptions {
 
 function mockDb(options: DbOptions = {}) {
   const inserts: { table: string; values: unknown }[] = [];
+  const deletes: string[] = [];
   const update = stubUpdate((patch) => {
     updates.push(patch);
     return [];
@@ -48,10 +49,12 @@ function mockDb(options: DbOptions = {}) {
       },
     }),
     update: () => ({ set: update }),
-    delete: () => ({ where: async () => undefined }),
+    delete: (table: Table) => ({
+      where: async () => { deletes.push(getTableName(table)); },
+    }),
   };
   vi.mocked(getDb).mockReturnValue(db as never);
-  return { inserts, updates };
+  return { inserts, updates, deletes };
 }
 
 beforeEach(() => {
@@ -140,5 +143,54 @@ it("refuses to enqueue when no slot is free", async () => {
     name: "StudioError",
     status: 409,
     message: "No queue slot is available.",
+  } satisfies Partial<StudioError>);
+});
+
+it("refuses to edit a post with a published target", async () => {
+  mockDb({ post: { id: "post-1", scheduled_at: null }, targets: [{ status: "published" }] });
+
+  await expect(updatePost("post-1", { body: "Changed" })).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
+    message: "A post with published or publishing targets cannot be edited.",
+  } satisfies Partial<StudioError>);
+});
+
+it("refuses to edit a post while a target is publishing", async () => {
+  mockDb({ post: { id: "post-1", scheduled_at: null }, targets: [{ status: "publishing" }] });
+
+  await expect(updatePost("post-1", { body: "Changed" })).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
+  } satisfies Partial<StudioError>);
+});
+
+it("deletes a post whose targets are all finished or pending", async () => {
+  const { deletes } = mockDb({
+    post: { id: "post-1" },
+    targets: [{ status: "scheduled" }, { status: "failed" }],
+  });
+
+  await expect(deletePost("post-1")).resolves.toBeUndefined();
+  expect(deletes).toEqual(["social_posts"]);
+});
+
+it("refuses to delete a post with a published target", async () => {
+  const { deletes } = mockDb({ post: { id: "post-1" }, targets: [{ status: "published" }] });
+
+  await expect(deletePost("post-1")).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
+    message: "A post with published or publishing targets cannot be deleted.",
+  } satisfies Partial<StudioError>);
+  expect(deletes).toEqual([]);
+});
+
+it("refuses to delete a post while a target is publishing", async () => {
+  mockDb({ post: { id: "post-1" }, targets: [{ status: "publishing" }] });
+
+  await expect(deletePost("post-1")).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
   } satisfies Partial<StudioError>);
 });

@@ -15,6 +15,7 @@ import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } fr
 import {
   cancelPost,
   createPost,
+  deletePost,
   enqueueTargets,
   getPost,
   recomputePostStatus,
@@ -291,6 +292,22 @@ export async function cancelSocialPost(id: string): Promise<SocialActionResult> 
   revalidatePath(CALENDAR_PATH);
   revalidatePath(`${CALENDAR_PATH}/${id}`);
   return ok("Post cancelled");
+}
+
+/** Destructive: removes a post that has no published or publishing targets. */
+export async function deleteSocialPost(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That post could not be found.");
+
+  try {
+    await deletePost(id);
+  } catch (error) {
+    return fail(error instanceof StudioError ? error.message : "Could not delete the post. Try again.");
+  }
+
+  revalidatePath(CALENDAR_PATH);
+  revalidatePath(`${CALENDAR_PATH}/${id}`);
+  return ok("Post deleted");
 }
 
 /** Target statuses a "publish now" brings forward; live publishes and history stay untouched. */
