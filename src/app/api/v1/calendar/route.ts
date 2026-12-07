@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { type AuthDeps, withApiKey } from "@/lib/api/auth";
+import { apiError, apiJson } from "@/lib/api/http";
+import { groupPostsByDay } from "@/lib/social/calendar";
+import { listPosts } from "@/lib/social/posts";
+import type { PostStatus } from "@/lib/social/types";
+
+export const dynamic = "force-dynamic";
+
+const DAY_MS = 86_400_000;
+const MAX_RANGE_DAYS = 366;
+
+const rangeQuery = z.object({ from: z.iso.date(), to: z.iso.date() });
+
+/** The post fields the calendar needs, without the full post body. */
+interface PostSummary {
+  id: string;
+  title: string;
+  status: PostStatus;
+  scheduledAt: string | null;
+}
+
+/**
+ * Lists the posts scheduled in a UTC range, grouped under their UTC day.
+ * `from` and `to` are inclusive ISO dates; `deps` is a test seam forwarded
+ * to `withApiKey`.
+ */
+export function GET(request: Request, deps?: AuthDeps): Promise<Response> {
+  return withApiKey(request, "calendar:read", async () => {
+    const query = rangeQuery.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+    if (!query.success) {
+      return apiError(400, "invalid_request", "Send from and to as ISO dates (YYYY-MM-DD).", query.error.issues);
+    }
+
+    const fromDay = Date.parse(`${query.data.from}T00:00:00.000Z`);
+    const toDay = Date.parse(`${query.data.to}T00:00:00.000Z`);
+    const span = Math.round((toDay - fromDay) / DAY_MS);
+    if (span < 0) return apiError(400, "invalid_request", "from must be on or before to.");
+    if (span > MAX_RANGE_DAYS) {
+      return apiError(400, "invalid_request", `The range must be ${MAX_RANGE_DAYS} days or fewer.`);
+    }
+
+    const from = new Date(fromDay).toISOString();
+    const to = new Date(toDay + DAY_MS - 1).toISOString();
+    const posts = await listPosts({ from, to });
+
+    const summaries = new Map<string, PostSummary>(posts.map((post) => [post.id, {
+      id: post.id,
+      title: post.title,
+      status: post.status,
+      scheduledAt: post.scheduled_at,
+    }]));
+    const days: Record<string, PostSummary[]> = {};
+    for (const [day, entries] of Object.entries(groupPostsByDay(posts, "UTC"))) {
+      days[day] = entries.flatMap(({ id }) => summaries.get(id) ?? []);
+    }
+
+    return apiJson({ from, to, days });
+  }, deps);
+}
