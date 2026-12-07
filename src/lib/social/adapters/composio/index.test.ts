@@ -27,11 +27,18 @@ it("runs a two-step mapping in order and meters each step", async () => {
   const result = await new ComposioAdapter().publish(reel);
 
   expect(request).toHaveBeenCalledTimes(2);
-  expect(request.mock.calls[0][0]).toBe(COMPOSIO_TOOLS.instagram.createContainer);
-  expect(request.mock.calls[1][0]).toBe(COMPOSIO_TOOLS.instagram.publish);
+  expect(request.mock.calls[0][0]).toBe(`/tools/execute/${COMPOSIO_TOOLS.instagram.createContainer}`);
+  expect(request.mock.calls[1][0]).toBe(`/tools/execute/${COMPOSIO_TOOLS.instagram.publish}`);
   expect(request.mock.calls[0][1]).toMatchObject({ method: "POST" });
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({
+    arguments: {
+      ig_user_id: "ig-1", media_type: "REELS", video_url: "https://media.example/video.mp4", caption: "Hello",
+    },
+    connected_account_id: "ca-1",
+  });
   expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({
-    ig_user_id: "ig-1", creation_id: "container-9",
+    arguments: { ig_user_id: "ig-1", creation_id: "container-9" },
+    connected_account_id: "ca-1",
   });
   expect(meter).toHaveBeenCalledTimes(2);
   expect(meter).toHaveBeenNthCalledWith(1, "composio");

@@ -26,9 +26,14 @@ export class ComposioAdapter implements PublishAdapter {
 
     const outputs: unknown[] = [];
     for (const step of mapping.steps(input)) {
-      const response = await composioRequest<unknown>(step.tool, {
+      // Composio v3 execute endpoint and envelope:
+      // https://docs.composio.dev/reference/v3/api-reference/tools/postToolsExecuteByToolSlug
+      const response = await composioRequest<unknown>(`/tools/execute/${step.tool}`, {
         method: "POST",
-        body: JSON.stringify(step.input(input, outputs)),
+        body: JSON.stringify({
+          arguments: step.input(input, outputs),
+          connected_account_id: input.account.connectedAccountId,
+        }),
       });
       outputs.push(unwrapData(response));
       await recordProviderCall("composio");
