@@ -40,7 +40,7 @@ export default async function SocialCalendarPage({
   const today = todayKey(timezone);
 
   const rawView = typeof params.view === "string" ? params.view : "";
-  const view: CalendarView = rawView === "week" || rawView === "list" ? rawView : "month";
+  const view: CalendarView = rawView === "week" || rawView === "day" || rawView === "list" ? rawView : "month";
   const rawAnchor = typeof params.d === "string" ? params.d : "";
   const parsedAnchor = DateTime.fromISO(rawAnchor, { zone: timezone });
   const anchor = parsedAnchor.isValid ? parsedAnchor.toISODate()! : today;

@@ -2,8 +2,8 @@ import { DateTime } from "luxon";
 import { nextSlot, type Occupied, type Slot } from "./queue";
 import type { Platform, PostStatus, TargetStatus } from "./types";
 
-/** The three calendar layouts. List shares the month range with the grid. */
-export type CalendarView = "month" | "week" | "list";
+/** The calendar layouts. Day and list share the grouped day list. */
+export type CalendarView = "month" | "week" | "day" | "list";
 
 /** The minimum shape the day grouping needs. */
 export interface DayPost {
@@ -48,11 +48,13 @@ export function groupPostsByDay(posts: DayPost[], timezone: string): Record<stri
 }
 
 /**
- * The local start and end of the range a view shows. Week and month both
- * start on Monday, matching the grid in the calendar component.
+ * The local start and end of the range a view shows. Day is one local day;
+ * week and month both start on Monday, matching the grid in the calendar
+ * component.
  */
 export function visibleRange(anchor: string, view: CalendarView, timezone: string): { from: DateTime; to: DateTime } {
   const day = DateTime.fromISO(anchor, { zone: timezone }).startOf("day");
+  if (view === "day") return { from: day, to: day.endOf("day") };
   if (view === "week") return { from: day.startOf("week"), to: day.endOf("week") };
   return { from: day.startOf("month"), to: day.endOf("month") };
 }
@@ -98,6 +100,7 @@ export function queueForDay(slots: Slot[], occupied: Occupied[], day: string, ti
       const used = occupied.filter((entry) => {
         const at = DateTime.fromISO(entry.at, { zone: "utc" }).setZone(timezone);
         return at.isValid
+          && at.toISODate() === day
           && at.toFormat("HH:mm") === slot.time
           && (slot.platform === null || entry.platform === slot.platform)
           && (slot.accountId === null || entry.accountId === slot.accountId);

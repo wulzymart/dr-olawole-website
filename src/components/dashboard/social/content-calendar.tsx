@@ -136,18 +136,22 @@ export function ContentCalendar({
   const [pending, start] = useTransition();
 
   const anchorDate = DateTime.fromISO(anchor, { zone: timezone });
-  const label = view === "week"
-    ? `${anchorDate.startOf("week").toFormat("d LLL")} – ${anchorDate.endOf("week").toFormat("d LLL yyyy")}`
-    : anchorDate.toFormat("LLLL yyyy");
+  const label = view === "day"
+    ? anchorDate.toFormat("cccc d LLLL yyyy")
+    : view === "week"
+      ? `${anchorDate.startOf("week").toFormat("d LLL")} – ${anchorDate.endOf("week").toFormat("d LLL yyyy")}`
+      : anchorDate.toFormat("LLLL yyyy");
 
   function navigate(nextView: CalendarView, nextAnchor: string) {
     router.push(`${CALENDAR_PATH}?view=${nextView}&d=${nextAnchor}`);
   }
 
   function step(direction: 1 | -1) {
-    const shifted = view === "week"
-      ? anchorDate.plus({ days: 7 * direction })
-      : anchorDate.plus({ months: direction });
+    const shifted = view === "day"
+      ? anchorDate.plus({ days: direction })
+      : view === "week"
+        ? anchorDate.plus({ days: 7 * direction })
+        : anchorDate.plus({ months: direction });
     navigate(view, shifted.toISODate()!);
   }
 
@@ -219,7 +223,9 @@ export function ContentCalendar({
   const lead = (monthStart.weekday + 6) % 7; // Monday-first offset
   const monthLength = monthStart.daysInMonth ?? 30;
   const weekStart = anchorDate.startOf("week");
-  const listDays = Object.entries(byDay).sort(([a], [b]) => a.localeCompare(b));
+  const listDays = Object.entries(byDay)
+    .filter(([day]) => view !== "day" || day === anchor)
+    .sort(([a], [b]) => a.localeCompare(b));
 
   const empty = filtered.length === 0;
 
@@ -230,6 +236,7 @@ export function ContentCalendar({
           <TabsList>
             <TabsTrigger value="month">Month</TabsTrigger>
             <TabsTrigger value="week">Week</TabsTrigger>
+            <TabsTrigger value="day">Day</TabsTrigger>
             <TabsTrigger value="list">List</TabsTrigger>
           </TabsList>
         </Tabs>

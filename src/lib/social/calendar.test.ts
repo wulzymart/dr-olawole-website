@@ -28,6 +28,10 @@ it("splits the visible month and week in the site timezone", () => {
   const week = visibleRange("2026-12-10", "week", "Africa/Lagos");
   expect(week.from.toFormat("yyyy-MM-dd HH:mm")).toBe("2026-12-07 00:00");
   expect(week.to.toFormat("yyyy-MM-dd HH:mm")).toBe("2026-12-13 23:59");
+
+  const day = visibleRange("2026-12-10", "day", "Africa/Lagos");
+  expect(day.from.toFormat("yyyy-MM-dd HH:mm")).toBe("2026-12-10 00:00");
+  expect(day.to.toFormat("yyyy-MM-dd HH:mm")).toBe("2026-12-10 23:59");
 });
 
 it("keeps the local time of day when a post moves to another day", () => {
@@ -70,6 +74,9 @@ it("counts the occupied posts in each queue slot of a day", () => {
     { at: "2026-12-10T08:00:00Z", platform: "x" as const, accountId: null },
     { at: "2026-12-10T17:00:00Z", platform: "x" as const, accountId: null },
     { at: "2026-12-10T17:00:00Z", platform: "linkedin" as const, accountId: null },
+    // Another Thursday at 09:00: same clock time, different day. It must not
+    // count against 10 Dec.
+    { at: "2026-12-03T08:00:00Z", platform: "x" as const, accountId: null },
   ];
   expect(queueForDay(slots, occupied, "2026-12-10", "Africa/Lagos")).toEqual([
     { time: "09:00", platform: null, used: 1, capacity: 2 },
