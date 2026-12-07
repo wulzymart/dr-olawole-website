@@ -21,7 +21,7 @@ function mediaField(media: PublishMedia): Record<string, string> {
 
 export const facebook: PlatformMappings = {
   post: {
-    steps: [
+    steps: () => [
       {
         tool: COMPOSIO_TOOLS.facebook.createPost,
         input: (post) => {
@@ -36,7 +36,7 @@ export const facebook: PlatformMappings = {
     result: resultFromLastOutput,
   },
   story: {
-    steps: [
+    steps: () => [
       {
         tool: COMPOSIO_TOOLS.facebook.createPhotoStory,
         input: (post) => ({ page_id: pageId(post), photo_url: firstMediaUrl(post) }),
@@ -45,7 +45,7 @@ export const facebook: PlatformMappings = {
     result: resultFromLastOutput,
   },
   reel: {
-    steps: [
+    steps: () => [
       {
         tool: COMPOSIO_TOOLS.facebook.createReel,
         input: (post) => ({

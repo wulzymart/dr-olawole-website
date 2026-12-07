@@ -10,7 +10,8 @@ export interface PublishStep {
 
 /** The tool calls and result shape for one platform/kind pair. */
 export interface PublishMapping {
-  steps: PublishStep[];
+  /** Plans the steps for a post, so a mapping can expand to one step per media item. */
+  steps: (post: PublishInput) => PublishStep[];
   result: (outputs: unknown[]) => PublishResult;
 }
 
