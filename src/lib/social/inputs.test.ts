@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { postInput, resolveTargetAccounts } from "./inputs";
+import { postInput, postPatchInput, resolveTargetAccounts } from "./inputs";
 
 const base = { title: "", body: "Hello", targets: [{ platform: "x" as const, kind: "post" as const }] };
 
@@ -9,6 +9,12 @@ it("parses a minimal post", () => {
 
 it("rejects a post with no targets", () => {
   expect(() => postInput.parse({ ...base, targets: [] })).toThrow();
+});
+
+it("patches only the fields that were sent", () => {
+  expect(postPatchInput.parse({ title: "T" })).toEqual({ title: "T" });
+  expect(postPatchInput.parse({ targets: [{ platform: "x", kind: "post" }] }).targets?.[0])
+    .toEqual({ platform: "x", kind: "post", content: "", mediaIds: [], options: {} });
 });
 
 it("fills the only account for a platform", () => {

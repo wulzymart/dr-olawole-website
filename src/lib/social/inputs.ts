@@ -15,18 +15,27 @@ export const targetInput = z.object({
 export type TargetInput = z.infer<typeof targetInput>;
 export type TargetDraft = z.input<typeof targetInput>;
 
-export const postInput = z.object({
-  title: z.string().default(""),
-  body: z.string().default(""),
-  linkUrl: z.url().nullable().default(null),
-  scheduledAt: z.iso.datetime().nullable().default(null),
-  tags: z.array(z.string()).default([]),
+const postFields = {
+  title: z.string(),
+  body: z.string(),
+  linkUrl: z.url().nullable(),
+  scheduledAt: z.iso.datetime().nullable(),
+  tags: z.array(z.string()),
   targets: z.array(targetInput).min(1),
+};
+
+export const postInput = z.object({
+  title: postFields.title.default(""),
+  body: postFields.body.default(""),
+  linkUrl: postFields.linkUrl.default(null),
+  scheduledAt: postFields.scheduledAt.default(null),
+  tags: postFields.tags.default([]),
+  targets: postFields.targets,
 });
 
 export type PostInput = z.infer<typeof postInput>;
 
-export const postPatchInput = postInput.partial();
+export const postPatchInput = z.object(postFields).partial();
 
 export type PostPatchInput = z.infer<typeof postPatchInput>;
 
