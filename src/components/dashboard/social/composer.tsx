@@ -15,9 +15,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { createSocialPost } from "@/app/dashboard/social/actions";
+import { createSocialPost, cancelSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
 import { buildTargets } from "@/lib/social/composer";
 import { resolveTargetContent, validateTarget } from "@/lib/social/content";
+import type { ComposerValues } from "@/lib/social/edit";
 import { PLATFORM_LABELS, PLATFORM_LIMITS, textLimit } from "@/lib/social/platforms";
 import { PLATFORMS, type Platform, type TargetKind } from "@/lib/social/types";
 import type { MediaItem } from "@/lib/media/types";
@@ -67,18 +68,30 @@ export function Composer({
   accounts,
   media,
   timezone,
+  initial,
+  postId,
 }: {
   accounts: ComposerAccount[];
   media: MediaItem[];
   timezone: string;
+  /** Saved post values, when editing instead of creating. */
+  initial?: ComposerValues;
+  /** The post being edited. Present means save/update instead of create. */
+  postId?: string;
 }) {
   const [pending, start] = useTransition();
-  const [master, setMaster] = useState("");
+  const [master, setMaster] = useState(initial?.body ?? "");
   const [link, setLink] = useState("");
-  const [mediaIds, setMediaIds] = useState<string[]>([]);
-  const [selected, setSelected] = useState<Platform[]>([]);
-  const [overrides, setOverrides] = useState<Partial<Record<Platform, string>>>({});
-  const [kinds, setKinds] = useState<Partial<Record<Platform, TargetKind>>>({});
+  const [mediaIds, setMediaIds] = useState<string[]>(initial?.mediaIds ?? []);
+  const [selected, setSelected] = useState<Platform[]>(
+    [...new Set((initial?.channels ?? []).map((channel) => channel.platform))],
+  );
+  const [overrides, setOverrides] = useState<Partial<Record<Platform, string>>>(
+    Object.fromEntries((initial?.channels ?? []).map((channel) => [channel.platform, channel.content])),
+  );
+  const [kinds, setKinds] = useState<Partial<Record<Platform, TargetKind>>>(
+    Object.fromEntries((initial?.channels ?? []).map((channel) => [channel.platform, channel.kind])),
+  );
   const [active, setActive] = useState<Platform | null>(null);
   const [scheduleAt, setScheduleAt] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -163,6 +176,34 @@ export function Composer({
       return;
     }
 
+    if (postId) {
+      start(async () => {
+        if (mode === "now") {
+          const result = await publishSocialPostNow(postId);
+          if (!result.ok) {
+            toast.error(result.error);
+            return;
+          }
+          setNotice(result.message ?? "Publishing now");
+          return;
+        }
+        const result = await updateSocialPost({
+          id: postId,
+          body: master,
+          targets,
+          // Only send what changed: the patch keeps untouched stored fields.
+          ...(linkValue ? { linkUrl: linkValue } : {}),
+          ...(scheduledAt ? { scheduledAt } : {}),
+        });
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
+        }
+        setNotice(result.message ?? "Post updated");
+      });
+      return;
+    }
+
     start(async () => {
       const result = await createSocialPost({
         mode,
@@ -185,6 +226,19 @@ export function Composer({
       setOverrides({});
       setKinds({});
       setScheduleAt("");
+    });
+  }
+
+  function cancel() {
+    if (!postId) return;
+    if (!window.confirm("Cancel this post? Targets that have not started publishing will not go out.")) return;
+    start(async () => {
+      const result = await cancelSocialPost(postId);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      setNotice(result.message ?? "Post cancelled");
     });
   }
 
@@ -420,18 +474,37 @@ export function Composer({
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" disabled={pending} onClick={() => submit("draft")}>
-              Save draft
-            </Button>
-            <Button type="button" variant="secondary" disabled={pending} onClick={() => submit("schedule")}>
-              Schedule
-            </Button>
-            <Button type="button" variant="secondary" disabled={pending} onClick={() => submit("queue")}>
-              Add to queue
-            </Button>
-            <Button type="button" variant="coral" disabled={pending} onClick={() => submit("now")}>
-              Publish now
-            </Button>
+            {postId ? (
+              <>
+                <Button type="button" variant="outline" disabled={pending} onClick={() => submit("draft")}>
+                  Save changes
+                </Button>
+                <Button type="button" variant="secondary" disabled={pending} onClick={() => submit("schedule")}>
+                  Schedule
+                </Button>
+                <Button type="button" variant="coral" disabled={pending} onClick={() => submit("now")}>
+                  Publish now
+                </Button>
+                <Button type="button" variant="destructive" disabled={pending} onClick={cancel}>
+                  Cancel post
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button type="button" variant="outline" disabled={pending} onClick={() => submit("draft")}>
+                  Save draft
+                </Button>
+                <Button type="button" variant="secondary" disabled={pending} onClick={() => submit("schedule")}>
+                  Schedule
+                </Button>
+                <Button type="button" variant="secondary" disabled={pending} onClick={() => submit("queue")}>
+                  Add to queue
+                </Button>
+                <Button type="button" variant="coral" disabled={pending} onClick={() => submit("now")}>
+                  Publish now
+                </Button>
+              </>
+            )}
           </div>
           {pending && (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

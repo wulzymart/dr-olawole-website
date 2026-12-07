@@ -11,8 +11,16 @@ import { setSecret } from "@/lib/secrets";
 import { slotsInput } from "@/lib/social/queue";
 import { callbackUrl, connectToolkitSchema, disconnectAccount as removeAccount, listAccounts } from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
-import { postInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
-import { createPost, enqueueTargets, recomputePostStatus, StudioError } from "@/lib/social/posts";
+import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
+import {
+  cancelPost,
+  createPost,
+  enqueueTargets,
+  getPost,
+  recomputePostStatus,
+  StudioError,
+  updatePost,
+} from "@/lib/social/posts";
 
 export type SocialActionResult =
   | { ok: true; message?: string; url?: string }
@@ -240,4 +248,87 @@ export async function rescheduleTarget(raw: { targetId: string; scheduledAt: str
 
   revalidatePath(CALENDAR_PATH);
   return ok("Post moved");
+}
+
+const updateSocialPostInput = postPatchInput.extend({
+  id: z.uuid(),
+});
+
+/**
+ * Saves an edit to a saved post. Only the fields the composer sent are
+ * patched, so an untouched schedule or link keeps its stored value.
+ */
+export async function updateSocialPost(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = updateSocialPostInput.safeParse(raw);
+  if (!parsed.success) return fail(firstIssue(parsed.error));
+  const { id, ...patch } = parsed.data;
+
+  try {
+    await updatePost(id, patch);
+  } catch (error) {
+    return fail(error instanceof StudioError ? error.message : "Could not save the post. Try again.");
+  }
+
+  revalidatePath(CALENDAR_PATH);
+  revalidatePath(`${CALENDAR_PATH}/${id}`);
+  return ok("Post updated");
+}
+
+/** Cancels every target of a post that is not already publishing or finished. */
+export async function cancelSocialPost(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That post could not be found.");
+  const post = await getPost(id).catch(() => null);
+  if (!post) return fail("That post could not be found.");
+
+  try {
+    await cancelPost(id);
+  } catch {
+    return fail("Could not cancel the post. Try again.");
+  }
+
+  revalidatePath(CALENDAR_PATH);
+  revalidatePath(`${CALENDAR_PATH}/${id}`);
+  return ok("Post cancelled");
+}
+
+/** Target statuses a "publish now" brings forward; live publishes and history stay untouched. */
+const PUBLISH_NOW_STATUSES = ["draft", "scheduled", "failed"] as const;
+
+/**
+ * Brings a post's pending targets forward to now so the worker publishes them
+ * on its next run. Requires at least one target that can still publish.
+ */
+export async function publishSocialPostNow(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That post could not be found.");
+  const post = await getPost(id).catch(() => null);
+  if (!post) return fail("That post could not be found.");
+  if (post.targets.length === 0) return fail("Add at least one network before publishing.");
+
+  const pending = post.targets.filter((target) =>
+    (PUBLISH_NOW_STATUSES as readonly string[]).includes(target.status));
+  if (pending.length === 0) return fail("Every network on this post has already been handled.");
+
+  const at = new Date().toISOString();
+  try {
+    await getDb().transaction(async (tx) => {
+      await tx.update(socialPostTargets)
+        .set({ scheduled_at: at, status: "scheduled", next_attempt_at: null })
+        .where(and(
+          eq(socialPostTargets.post_id, id),
+          inArray(socialPostTargets.status, [...PUBLISH_NOW_STATUSES]),
+        ));
+      await tx.update(socialPosts)
+        .set({ scheduled_at: at, status: "scheduled" })
+        .where(eq(socialPosts.id, id));
+    });
+  } catch {
+    return fail("Could not publish the post now. Try again.");
+  }
+
+  revalidatePath(CALENDAR_PATH);
+  revalidatePath(`${CALENDAR_PATH}/${id}`);
+  return ok("Publishing now");
 }
