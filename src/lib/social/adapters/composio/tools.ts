@@ -11,4 +11,14 @@ export const COMPOSIO_TOOLS = {
     createContainer: "INSTAGRAM_POST_IG_USER_MEDIA",
     publish: "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH",
   },
+  linkedin: {
+    createPost: "LINKEDIN_CREATE_LINKED_IN_POST",
+    uploadDocument: "LINKEDIN_UPLOAD_DOCUMENT",
+  },
+  x: {
+    createPost: "TWITTER_CREATION_OF_A_POST",
+  },
+  threads: {
+    createPost: "THREADS_CREATE_POST",
+  },
 } as const;
