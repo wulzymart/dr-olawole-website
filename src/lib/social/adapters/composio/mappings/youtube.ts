@@ -1,3 +1,4 @@
+import { PLATFORM_LIMITS } from "../../../platforms";
 import type { PublishInput, PublishMedia } from "../../types";
 import { COMPOSIO_TOOLS } from "../tools";
 import { resultFromLastOutput, type PlatformMappings, type PublishMapping } from "./types";
@@ -11,7 +12,7 @@ function videoMedia(post: PublishInput): PublishMedia {
 
 function title(post: PublishInput): string {
   if (post.title?.trim()) return post.title;
-  return post.text.slice(0, 100);
+  return post.text.slice(0, PLATFORM_LIMITS[post.platform].title);
 }
 
 function tags(post: PublishInput): Record<string, unknown> {

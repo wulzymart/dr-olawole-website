@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { PLATFORM_LIMITS } from "../../../platforms";
 import { MAPPINGS } from "./index";
 import { COMPOSIO_TOOLS } from "../tools";
 
@@ -28,12 +29,14 @@ it("maps a TikTok video", () => {
     .toMatchObject({ video_url: "https://media.example/v.mp4" });
 });
 
-it("defaults a YouTube upload to private with a 100-character title from the text", () => {
-  const post = { ...youtubeVideo, title: undefined, options: {}, text: "d".repeat(120) };
-  expect(MAPPINGS.youtube.video!.steps(post)[0].input(post, [])).toEqual({
-    title: "d".repeat(100), description: "d".repeat(120), video_url: "https://media.example/v.mp4",
-    privacy_status: "private",
+it("defaults a YouTube upload to private with a title truncated at the platform limit", () => {
+  const post = { ...youtubeVideo, title: undefined, options: {}, text: "d".repeat(150) };
+  const input = MAPPINGS.youtube.video!.steps(post)[0].input(post, []);
+  expect(input).toEqual({
+    title: "d".repeat(PLATFORM_LIMITS.youtube.title), description: "d".repeat(150),
+    video_url: "https://media.example/v.mp4", privacy_status: "private",
   });
+  expect((input.title as string)).toHaveLength(PLATFORM_LIMITS.youtube.title);
 });
 
 it("passes YouTube tags through", () => {
