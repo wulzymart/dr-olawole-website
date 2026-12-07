@@ -66,10 +66,10 @@ it("rejects a platform and kind with no mapping", async () => {
   const adapter = new ComposioAdapter();
   expect(adapter.provider).toBe("composio");
   expect(adapter.supports("instagram", "reel")).toBe(true);
-  expect(adapter.supports("youtube", "video")).toBe(false);
+  expect(adapter.supports("youtube", "story")).toBe(false);
 
-  await expect(adapter.publish({ ...reel, platform: "youtube", kind: "video" }))
-    .rejects.toThrow("No Composio mapping for youtube video.");
+  await expect(adapter.publish({ ...reel, platform: "youtube", kind: "story" }))
+    .rejects.toThrow("No Composio mapping for youtube story.");
   expect(request).not.toHaveBeenCalled();
   expect(meter).not.toHaveBeenCalled();
 });

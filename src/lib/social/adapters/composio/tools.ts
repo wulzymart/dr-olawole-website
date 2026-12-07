@@ -20,4 +20,13 @@ export const COMPOSIO_TOOLS = {
   threads: {
     createPost: "THREADS_CREATE_POST",
   },
+  // Verify against Composio's toolkit listing before first live publish.
+  youtube: {
+    uploadVideo: "YOUTUBE_UPLOAD_VIDEO",
+  },
+  // Verify against Composio's toolkit listing before first live publish.
+  tiktok: {
+    uploadVideo: "TIKTOK_UPLOAD_VIDEO",
+    uploadPhotos: "TIKTOK_UPLOAD_PHOTOS",
+  },
 } as const;
