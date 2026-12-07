@@ -23,16 +23,19 @@ export const TARGET_KINDS = [
 
 export type TargetKind = (typeof TARGET_KINDS)[number];
 
-export type PostStatus =
-  | "idea"
-  | "draft"
-  | "ready"
-  | "scheduled"
-  | "publishing"
-  | "published"
-  | "partially_published"
-  | "failed"
-  | "cancelled";
+export const POST_STATUSES = [
+  "idea",
+  "draft",
+  "ready",
+  "scheduled",
+  "publishing",
+  "published",
+  "partially_published",
+  "failed",
+  "cancelled",
+] as const;
+
+export type PostStatus = (typeof POST_STATUSES)[number];
 
 export type TargetStatus =
   | "draft"

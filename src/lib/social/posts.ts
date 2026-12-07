@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte, notInArray } from "drizzle-orm";
 import { DateTime } from "luxon";
 import { getDb } from "@/lib/db";
+import { postgresCode } from "@/lib/db/errors";
 import {
   appConfig,
   socialAccounts,
@@ -82,24 +83,60 @@ async function insertPostMedia(db: DbHandle, postId: string, targets: { mediaIds
   );
 }
 
-export async function createPost(input: PostInput, source: PostSource = "dashboard"): Promise<{ id: string }> {
+/** Finds the post a previous request stored under this idempotency key, if any. */
+async function findByIdempotencyKey(key: string): Promise<{ id: string } | null> {
+  const [post] = await getDb().select({ id: socialPosts.id }).from(socialPosts)
+    .where(eq(socialPosts.idempotency_key, key)).limit(1);
+  return post ?? null;
+}
+
+export interface CreatePostOptions {
+  /** A client-chosen key: a replay returns the post the first request created. */
+  idempotencyKey?: string;
+}
+
+export async function createPost(
+  input: PostInput,
+  source: PostSource = "dashboard",
+  options: CreatePostOptions = {},
+): Promise<{ id: string }> {
   const data = postInput.parse(input);
+  const idempotencyKey = options.idempotencyKey;
+
+  if (idempotencyKey) {
+    const existing = await findByIdempotencyKey(idempotencyKey);
+    if (existing) return existing;
+  }
+
   const targets = await resolveTargets(getDb(), data.targets);
   const scheduledAt = data.scheduledAt;
   const status: "scheduled" | "draft" = scheduledAt ? "scheduled" : "draft";
 
-  const [post] = await getDb().insert(socialPosts).values({
-    title: data.title,
-    body: data.body,
-    link_url: data.linkUrl,
-    status,
-    scheduled_at: scheduledAt,
-    source,
-    tags: data.tags,
-  }).returning({ id: socialPosts.id });
+  let postId: string;
+  try {
+    const [post] = await getDb().insert(socialPosts).values({
+      title: data.title,
+      body: data.body,
+      link_url: data.linkUrl,
+      status,
+      scheduled_at: scheduledAt,
+      source,
+      tags: data.tags,
+      idempotency_key: idempotencyKey ?? null,
+    }).returning({ id: socialPosts.id });
+    postId = post.id;
+  } catch (error) {
+    // Two requests with the same key raced: the other one inserted first, so
+    // the unique constraint fired. Return what it created.
+    if (idempotencyKey && postgresCode(error) === "23505") {
+      const existing = await findByIdempotencyKey(idempotencyKey);
+      if (existing) return existing;
+    }
+    throw error;
+  }
 
   await getDb().insert(socialPostTargets).values(targets.map((target) => ({
-    post_id: post.id,
+    post_id: postId,
     account_id: target.accountId,
     platform: target.platform,
     kind: target.kind,
@@ -110,9 +147,9 @@ export async function createPost(input: PostInput, source: PostSource = "dashboa
     scheduled_at: scheduledAt,
     provider: target.provider,
   })));
-  await insertPostMedia(getDb(), post.id, targets);
+  await insertPostMedia(getDb(), postId, targets);
 
-  return { id: post.id };
+  return { id: postId };
 }
 
 export async function updatePost(id: string, input: PostPatchInput): Promise<void> {
@@ -188,6 +225,38 @@ export async function cancelPost(id: string): Promise<void> {
     .set({ status: "cancelled" })
     .where(and(eq(socialPostTargets.post_id, id), notInArray(socialPostTargets.status, UNTOUCHABLE_TARGET_STATUSES)));
   await recomputePostStatus(id);
+}
+
+/** Target statuses a "publish now" brings forward; live publishes and history stay untouched. */
+const PUBLISHABLE_TARGET_STATUSES: TargetStatus[] = ["draft", "scheduled", "failed"];
+
+/**
+ * Brings a post's pending targets forward to now so the worker publishes them
+ * on its next run. Locks the post first, so a concurrent publish or edit sees
+ * a consistent set of targets. Refuses when nothing is left to publish.
+ */
+export async function publishPost(id: string): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    const [post] = await tx.select().from(socialPosts)
+      .where(eq(socialPosts.id, id)).for("update");
+    if (!post) throw new StudioError(404, "Post not found.");
+
+    const targets = await tx.select({ status: socialPostTargets.status })
+      .from(socialPostTargets).where(eq(socialPostTargets.post_id, id)).for("update");
+    if (targets.length === 0) throw new StudioError(409, "Add at least one network before publishing.");
+    if (!targets.some((target) => PUBLISHABLE_TARGET_STATUSES.includes(target.status))) {
+      throw new StudioError(409, "Every network on this post has already been handled.");
+    }
+
+    const at = new Date().toISOString();
+    await tx.update(socialPostTargets)
+      .set({ scheduled_at: at, status: "scheduled", next_attempt_at: null })
+      .where(and(
+        eq(socialPostTargets.post_id, id),
+        inArray(socialPostTargets.status, PUBLISHABLE_TARGET_STATUSES),
+      ));
+    await tx.update(socialPosts).set({ scheduled_at: at, status: "scheduled" }).where(eq(socialPosts.id, id));
+  });
 }
 
 /**

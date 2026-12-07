@@ -12,6 +12,7 @@ import {
   createPost,
   deletePost,
   enqueueTargets,
+  publishPost,
   recomputePostStatus,
   rescheduleTarget,
   StudioError,
@@ -25,9 +26,14 @@ interface DbOptions {
   targets?: unknown[];
   post?: unknown;
   slots?: unknown[];
+  /** Consumed one per `social_posts` select, so a lookup can miss then hit. */
+  postReads?: unknown[];
+  /** Thrown by the `social_posts` insert, like a driver error. */
+  postInsertError?: unknown;
 }
 
 function mockDb(options: DbOptions = {}) {
+  const postReads = options.postReads ? [...options.postReads] : undefined;
   const inserts: { table: string; values: unknown; scope: "pool" | "tx" }[] = [];
   const deletes: string[] = [];
   const updates: Record<string, unknown>[] = [];
@@ -47,7 +53,9 @@ function mockDb(options: DbOptions = {}) {
           switch (getTableName(table)) {
             case "social_accounts": return options.accounts ?? [];
             case "social_post_targets": return options.targets ?? [];
-            case "social_posts": return options.post ? [options.post] : [];
+            case "social_posts":
+              if (postReads) return [postReads.shift()].filter(Boolean);
+              return options.post ? [options.post] : [];
             case "social_schedule_slots": return options.slots ?? [];
             case "site_settings": return [{ timezone: "Africa/Lagos" }];
             default: return [];
@@ -59,7 +67,11 @@ function mockDb(options: DbOptions = {}) {
       values: (values: unknown) => {
         inserts.push({ table: getTableName(table), values, scope });
         return Object.assign(Promise.resolve([]), {
-          returning: async () => (getTableName(table) === "social_posts" ? [{ id: "post-1" }] : []),
+          returning: async () => {
+            if (getTableName(table) !== "social_posts") return [];
+            if (options.postInsertError) throw options.postInsertError;
+            return [{ id: "post-1" }];
+          },
         });
       },
     }),
@@ -270,4 +282,70 @@ it("reschedules a pending target and moves the post to its next time", async () 
 
   await expect(rescheduleTarget("t1", "2026-12-10T09:00:00.000Z")).resolves.toBe("post-1");
   expect(updates[0]).toMatchObject({ scheduled_at: "2026-12-10T09:00:00.000Z", status: "scheduled" });
+});
+
+it("replays a create with the same idempotency key", async () => {
+  const { inserts } = mockDb({ accounts: [ACCOUNT], postReads: [undefined, { id: "post-1" }] });
+  const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });
+
+  const first = await createPost(input, "api", { idempotencyKey: "abc" });
+  const second = await createPost(input, "api", { idempotencyKey: "abc" });
+
+  expect(second.id).toBe(first.id);
+  const postInserts = inserts.filter((entry) => entry.table === "social_posts");
+  expect(postInserts).toHaveLength(1);
+  expect(postInserts[0].values).toMatchObject({ idempotency_key: "abc", source: "api" });
+});
+
+it("re-reads the post when a concurrent create wins the idempotency key", async () => {
+  mockDb({ accounts: [ACCOUNT], postReads: [undefined, { id: "post-9" }], postInsertError: { code: "23505" } });
+  const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });
+
+  await expect(createPost(input, "api", { idempotencyKey: "abc" })).resolves.toEqual({ id: "post-9" });
+});
+
+it("rethrows an insert error that is not the idempotency conflict", async () => {
+  mockDb({ accounts: [ACCOUNT], postInsertError: { code: "23503" } });
+  const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });
+
+  await expect(createPost(input, "api", { idempotencyKey: "abc" })).rejects.toMatchObject({ code: "23503" });
+});
+
+it("brings pending targets forward for a publish now", async () => {
+  const { updates } = mockDb({
+    post: { id: "post-1" },
+    targets: [{ status: "draft" }, { status: "failed" }, { status: "published" }],
+  });
+
+  await expect(publishPost("post-1")).resolves.toBeUndefined();
+
+  expect(updates[0]).toMatchObject({ status: "scheduled", next_attempt_at: null });
+  expect(updates[0].scheduled_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  expect(updates[1]).toMatchObject({ status: "scheduled" });
+});
+
+it("refuses to publish a post with no targets", async () => {
+  mockDb({ post: { id: "post-1" }, targets: [] });
+
+  await expect(publishPost("post-1")).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
+    message: "Add at least one network before publishing.",
+  } satisfies Partial<StudioError>);
+});
+
+it("refuses to publish when every target has been handled", async () => {
+  mockDb({ post: { id: "post-1" }, targets: [{ status: "published" }, { status: "cancelled" }] });
+
+  await expect(publishPost("post-1")).rejects.toMatchObject({
+    name: "StudioError",
+    status: 409,
+    message: "Every network on this post has already been handled.",
+  } satisfies Partial<StudioError>);
+});
+
+it("reports a missing post when publishing", async () => {
+  mockDb();
+
+  await expect(publishPost("post-1")).rejects.toMatchObject({ name: "StudioError", status: 404 });
 });
