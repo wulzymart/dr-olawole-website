@@ -1,8 +1,10 @@
-import { expect, it, vi } from "vitest";
-import { requireApiKey, withApiKey } from "./auth";
+import { afterEach, expect, it, vi } from "vitest";
+import { requireApiKey, setAuthDepsForTest, withApiKey } from "./auth";
 import { generateApiKey } from "./keys";
 
 vi.mock("server-only", () => ({}));
+
+afterEach(() => setAuthDepsForTest(undefined));
 
 const bearer = (key: string) => new Request("http://x", { headers: { authorization: `Bearer ${key}` } });
 
@@ -26,6 +28,18 @@ it("enforces scopes", async () => {
   await expect(requireApiKey(request, "posts:read", {
     lookup: async () => ({ key_hash: hash, scopes: ["posts:read"], revoked_at: null }),
   })).resolves.toMatchObject({ scopes: ["posts:read"] });
+});
+
+it("uses test deps but lets explicit deps win", async () => {
+  const first = generateApiKey();
+  setAuthDepsForTest({ lookup: async () => ({ key_hash: first.hash, scopes: ["posts:read"], revoked_at: null }) });
+  await expect(requireApiKey(bearer(first.key), "posts:read")).resolves.toMatchObject({ scopes: ["posts:read"] });
+
+  // If the test lookup won, the second key would fail verification.
+  const second = generateApiKey();
+  await expect(requireApiKey(bearer(second.key), undefined, {
+    lookup: async () => ({ key_hash: second.hash, scopes: [], revoked_at: null }),
+  })).resolves.toMatchObject({ scopes: [] });
 });
 
 it("accepts an X-API-Key header and reports the client ip", async () => {

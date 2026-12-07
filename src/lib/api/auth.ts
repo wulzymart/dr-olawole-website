@@ -31,6 +31,16 @@ export type ApiKeyLookup = (prefix: string) => Promise<AuthKeyRow | null>;
 export type ApiKeyTouch = (keyId: string) => Promise<void>;
 export type AuthDeps = { lookup?: ApiKeyLookup; touch?: ApiKeyTouch };
 
+let testDeps: AuthDeps | undefined;
+
+/**
+ * Swaps the auth dependencies for route tests. Explicit deps passed to
+ * `requireApiKey` still win. Call with no argument to restore the defaults.
+ */
+export function setAuthDepsForTest(deps?: AuthDeps): void {
+  testDeps = deps;
+}
+
 const REQUESTS_PER_MINUTE = 60;
 const TOUCH_INTERVAL_MS = 60_000;
 
@@ -76,13 +86,14 @@ function clientIp(request: Request): string | null {
  * `deps` lets route tests swap the database lookup/touch for fakes.
  */
 export async function requireApiKey(request: Request, scope?: Scope, deps: AuthDeps = {}): Promise<ApiContext> {
+  const authDeps: AuthDeps = { ...testDeps, ...deps };
   const raw = readKey(request);
   const prefix = parseApiKey(raw)?.prefix;
   if (!prefix) {
     throw new ApiHttpError(401, "unauthorized", "The API key is invalid or has been revoked.");
   }
 
-  const row = await (deps.lookup ?? dbLookup)(prefix);
+  const row = await (authDeps.lookup ?? dbLookup)(prefix);
   const verified = await verifyApiKey(raw, async () => row);
   if (!verified.ok) {
     throw new ApiHttpError(401, "unauthorized", "The API key is invalid or has been revoked.");
@@ -99,7 +110,7 @@ export async function requireApiKey(request: Request, scope?: Scope, deps: AuthD
 
   const lastUsedAt = row?.last_used_at;
   if (lastUsedAt !== undefined && (lastUsedAt === null || Date.now() - Date.parse(lastUsedAt) >= TOUCH_INTERVAL_MS)) {
-    await (deps.touch ?? dbTouch)(keyId);
+    await (authDeps.touch ?? dbTouch)(keyId);
   }
 
   return { keyId, prefix: row?.prefix ?? prefix, scopes: verified.scopes, ip: clientIp(request) };

@@ -1,4 +1,4 @@
-import { type AuthDeps, withApiKey } from "@/lib/api/auth";
+import { withApiKey } from "@/lib/api/auth";
 import { apiJson } from "@/lib/api/http";
 import { listAccounts } from "@/lib/social/accounts";
 
@@ -6,9 +6,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * The connected accounts, with the profile fields a client needs and none of
- * the stored credentials. `deps` is a test seam forwarded to `withApiKey`.
+ * the stored credentials.
  */
-export function GET(request: Request, deps?: AuthDeps): Promise<Response> {
+export function GET(request: Request, _context: RouteContext<"/api/v1/accounts">): Promise<Response> {
   return withApiKey(request, "accounts:read", async () => {
     const accounts = await listAccounts();
     return apiJson({
@@ -23,5 +23,5 @@ export function GET(request: Request, deps?: AuthDeps): Promise<Response> {
         capabilities: account.capabilities,
       })),
     });
-  }, deps);
+  });
 }

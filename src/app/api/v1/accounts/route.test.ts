@@ -1,4 +1,5 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setAuthDepsForTest } from "@/lib/api/auth";
 import { generateApiKey } from "@/lib/api/keys";
 
 vi.mock("server-only", () => ({}));
@@ -7,29 +8,36 @@ const { listAccounts } = vi.hoisted(() => ({ listAccounts: vi.fn() }));
 vi.mock("@/lib/social/accounts", () => ({ listAccounts }));
 
 const { key, hash } = generateApiKey();
+const context = { params: Promise.resolve({}) };
+let scopes: string[] = [];
 
-const lookupFor = (scopes: string[]) => async () => ({ key_hash: hash, scopes, revoked_at: null });
 const request = () => new Request("http://x/api/v1/accounts", { headers: { authorization: `Bearer ${key}` } });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  scopes = [];
+  setAuthDepsForTest({ lookup: async () => ({ key_hash: hash, scopes, revoked_at: null }) });
 });
+
+afterEach(() => setAuthDepsForTest(undefined));
 
 it("requires an API key", async () => {
   const { GET } = await import("./route");
-  const response = await GET(new Request("http://x/api/v1/accounts"), { lookup: lookupFor(["accounts:read"]) });
+  const response = await GET(new Request("http://x/api/v1/accounts"), context);
   expect(response.status).toBe(401);
 });
 
 it("enforces the accounts:read scope before running the handler", async () => {
+  scopes = ["calendar:read"];
   const { GET } = await import("./route");
-  const response = await GET(request(), { lookup: lookupFor(["calendar:read"]) });
+  const response = await GET(request(), context);
   expect(response.status).toBe(403);
   expect(await response.json()).toMatchObject({ error: { code: "forbidden" } });
   expect(listAccounts).not.toHaveBeenCalled();
 });
 
 it("returns accounts mapped to camelCase without secrets", async () => {
+  scopes = ["accounts:read"];
   listAccounts.mockResolvedValue([{
     id: "a1",
     platform: "x",
@@ -50,7 +58,7 @@ it("returns accounts mapped to camelCase without secrets", async () => {
   }]);
 
   const { GET } = await import("./route");
-  const response = await GET(request(), { lookup: lookupFor(["accounts:read"]) });
+  const response = await GET(request(), context);
 
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
