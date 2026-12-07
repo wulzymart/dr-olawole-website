@@ -25,6 +25,13 @@ it("maps a thread as one step per split part", () => {
   for (const step of steps) expect((step.input(long, []) as { text: string }).text.length).toBeLessThanOrEqual(280);
 });
 
+it("chains thread replies to the previous post id", () => {
+  const mapping = MAPPINGS.x.thread!;
+  const long = { ...base, platform: "x" as const, kind: "thread" as const, text: "a ".repeat(200), media: [] };
+  const steps = mapping.steps(long);
+  expect(steps[1].input(long, [{ id: "1" }])).toMatchObject({ reply_in_reply_to_tweet_id: "1" });
+});
+
 it("maps a LinkedIn post", () => {
   const mapping = MAPPINGS.linkedin.post!;
   const post = { ...base, platform: "linkedin" as const, kind: "post" as const };

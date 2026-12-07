@@ -55,6 +55,13 @@ it("unwraps data before the result reads the output", async () => {
   expect(result.providerPostId).toBe("inner");
 });
 
+it("does not claim LinkedIn document support without a verified post tool", () => {
+  const adapter = new ComposioAdapter();
+  expect(adapter.supports("linkedin", "post")).toBe(true);
+  expect(adapter.supports("linkedin", "document")).toBe(false);
+  expect(adapter.supports("linkedin", "carousel")).toBe(false);
+});
+
 it("rejects a platform and kind with no mapping", async () => {
   const adapter = new ComposioAdapter();
   expect(adapter.provider).toBe("composio");

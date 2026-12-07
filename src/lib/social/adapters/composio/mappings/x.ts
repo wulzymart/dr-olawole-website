@@ -1,4 +1,5 @@
 import { splitThread } from "../../../content";
+import { textLimit } from "../../../platforms";
 import type { PublishInput } from "../../types";
 import { COMPOSIO_TOOLS } from "../tools";
 import { outputId, resultFromLastOutput, type PlatformMappings } from "./types";
@@ -24,7 +25,7 @@ export const x: PlatformMappings = {
   },
   thread: {
     steps: (post) =>
-      splitThread(post.text).map((part, index) => ({
+      splitThread(post.text, textLimit(post.platform)).map((part, index) => ({
         tool: COMPOSIO_TOOLS.x.createPost,
         input: (current, prior) => {
           const previous = prior.at(-1);

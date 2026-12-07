@@ -18,15 +18,16 @@ export interface PublishMapping {
 /** The mappings a single platform implements. */
 export type PlatformMappings = Partial<Record<TargetKind, PublishMapping>>;
 
-/** Reads the `id` a Composio tool returns for the thing it created. */
+/** Reads the `id` a Composio tool returns, unwrapping up to three `data` levels. */
 export function outputId(output: unknown): string {
-  const id = output && typeof output === "object"
-    ? (output as Record<string, unknown>).id
-    : undefined;
-  if (typeof id !== "string" || !id) {
-    throw new Error("Composio did not return an id for this step.");
+  let value = output;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!value || typeof value !== "object") break;
+    const record = value as Record<string, unknown>;
+    if (typeof record.id === "string" && record.id) return record.id;
+    value = record.data;
   }
-  return id;
+  throw new Error("Composio did not return an id for this step.");
 }
 
 /** The default result: the last step's output is the published post. */
