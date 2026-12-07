@@ -1,15 +1,18 @@
 "use server";
 
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { socialScheduleSlots } from "@/lib/db/schema";
+import { socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
 import { setSecret } from "@/lib/secrets";
 import { slotsInput } from "@/lib/social/queue";
-import { callbackUrl, connectToolkitSchema, disconnectAccount as removeAccount } from "@/lib/social/accounts";
+import { callbackUrl, connectToolkitSchema, disconnectAccount as removeAccount, listAccounts } from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
+import { postInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
+import { createPost, enqueueTargets, StudioError } from "@/lib/social/posts";
 
 export type SocialActionResult =
   | { ok: true; message?: string; url?: string }
@@ -20,6 +23,7 @@ const fail = (error: string): SocialActionResult => ({ ok: false, error });
 const firstIssue = (e: z.ZodError) => e.issues[0]?.message ?? "Check the form and try again.";
 
 const ACCOUNTS_PATH = "/dashboard/social/accounts";
+const CALENDAR_PATH = "/dashboard/social";
 const AUTH_CONFIGS_PATH = "/auth_configs";
 const CONNECT_LINK_PATH = "/connected_accounts/link";
 
@@ -117,4 +121,76 @@ export async function saveQueueSlots(raw: unknown): Promise<SocialActionResult> 
   }
   revalidatePath(ACCOUNTS_PATH);
   return ok("Queue saved");
+}
+
+const CREATE_MODES = ["draft", "schedule", "queue", "now"] as const;
+type CreateMode = (typeof CREATE_MODES)[number];
+
+const createSocialPostInput = postInput.extend({
+  mode: z.enum(CREATE_MODES).default("draft"),
+});
+
+const CREATE_MESSAGES: Record<CreateMode, string> = {
+  draft: "Draft saved",
+  schedule: "Post scheduled",
+  queue: "Added to the queue",
+  now: "Publishing now",
+};
+
+/**
+ * Creates a post from the composer and applies the chosen delivery mode:
+ * a draft, a scheduled post, the next queue slots, or immediate publishing.
+ */
+export async function createSocialPost(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = createSocialPostInput.safeParse(raw);
+  if (!parsed.success) return fail(firstIssue(parsed.error));
+  const { mode, ...post } = parsed.data;
+
+  if (mode === "schedule" && !post.scheduledAt) return fail("Choose a date and time to schedule this post.");
+
+  const accounts = await listAccounts().catch(() => null);
+  if (!accounts) return fail("Could not load your accounts. Try again.");
+  let targets: TargetInput[];
+  try {
+    targets = resolveTargetAccounts(post.targets, accounts);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Choose an account for each network.");
+  }
+
+  const scheduledAt = mode === "schedule" ? post.scheduledAt : null;
+  let id: string;
+  try {
+    ({ id } = await createPost({ ...post, scheduledAt, targets }, "dashboard"));
+  } catch {
+    return fail("Could not save the post. Try again.");
+  }
+
+  if (mode === "queue") {
+    try {
+      await enqueueTargets(id);
+    } catch (error) {
+      const reason = error instanceof StudioError ? error.message : "The queue could not be read.";
+      return fail(`Saved as a draft, but it was not queued. ${reason}`);
+    }
+  }
+
+  if (mode === "now") {
+    const at = new Date().toISOString();
+    try {
+      await getDb().transaction(async (tx) => {
+        await tx.update(socialPostTargets)
+          .set({ scheduled_at: at, status: "scheduled" })
+          .where(eq(socialPostTargets.post_id, id));
+        await tx.update(socialPosts)
+          .set({ scheduled_at: at, status: "scheduled" })
+          .where(eq(socialPosts.id, id));
+      });
+    } catch {
+      return fail("Saved as a draft, but it could not be published now. Try again from the calendar.");
+    }
+  }
+
+  revalidatePath(CALENDAR_PATH);
+  return ok(CREATE_MESSAGES[mode]);
 }
