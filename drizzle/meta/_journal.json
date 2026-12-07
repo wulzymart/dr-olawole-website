@@ -50,6 +50,13 @@
       "when": 1796602583539,
       "tag": "0006_reflective_archangel",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796647783493,
+      "tag": "0007_past_nomad",
+      "breakpoints": true
     }
   ]
 }

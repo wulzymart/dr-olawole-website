@@ -16,10 +16,12 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { Booking, PatientGender, Post, PrivateSettings, Service, SiteSettings } from "../types";
 import type { KeywordMarket, KeywordMetrics } from "../seo/keyword-types";
 import { MAX_MEDIA_SIZE, MEDIA_TYPES, type MediaType } from "../media/types";
+import { PLATFORMS, TARGET_KINDS, type AccountStatus, type Platform, type PostStatus, type TargetKind, type TargetStatus } from "../social/types";
 
 // PostgreSQL emits timestamps with a space separator. The application row
 // types use ISO timestamps for scheduling, calendar and notification logic.
@@ -422,3 +424,118 @@ export const keywordResearchCache = pgTable("keyword_research_cache", {
   keywords: jsonb().$type<KeywordMetrics[]>().notNull(),
   fetchedAt: isoTimestamp("fetched_at").notNull().default(sql`now()`),
 }, (table) => [primaryKey({ columns: [table.countryCode, table.languageCode, table.query] })]);
+
+// --- Social media studio ---
+
+type SocialProvider = "composio" | "direct";
+type SocialSource = "dashboard" | "api" | "mcp" | "article" | "assistant" | "rss";
+
+const inList = (values: readonly string[]) =>
+  sql.join(values.map((value) => sql.raw(`'${value}'`)), sql`, `);
+
+export const socialAccounts = pgTable("social_accounts", {
+  id: uuid().primaryKey().defaultRandom(),
+  platform: text().$type<Platform>().notNull(),
+  provider: text().$type<SocialProvider>().notNull(),
+  connected_account_id: text().notNull(),
+  external_id: text(),
+  display_name: text().notNull().default(""),
+  username: text(),
+  avatar_url: text(),
+  status: text().$type<AccountStatus>().notNull().default("connected"),
+  capabilities: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  access_token_ciphertext: text(),
+  refresh_token_ciphertext: text(),
+  token_expires_at: isoTimestamp(),
+  metadata: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  unique("social_accounts_provider_connected_account_id_key").on(t.provider, t.connected_account_id),
+  check("social_accounts_platform_check", sql`${t.platform} in (${inList(PLATFORMS)})`),
+  check("social_accounts_provider_check", sql`${t.provider} in ('composio', 'direct')`),
+  check("social_accounts_status_check", sql`${t.status} in ('connected', 'expired', 'error', 'disabled')`),
+]);
+
+export const socialPosts = pgTable("social_posts", {
+  id: uuid().primaryKey().defaultRandom(),
+  title: text().notNull().default(""),
+  body: text().notNull().default(""),
+  link_url: text(),
+  status: text().$type<PostStatus>().notNull().default("draft"),
+  scheduled_at: isoTimestamp(),
+  timezone: text().notNull().default("Africa/Lagos"),
+  article_id: uuid().references(() => posts.id, { onDelete: "set null" }),
+  source: text().$type<SocialSource>().notNull().default("dashboard"),
+  tags: text().array().notNull().default(sql`'{}'`),
+  idempotency_key: text().unique(),
+  recycle_every_days: integer(),
+  recycled_from: uuid().references((): AnyPgColumn => socialPosts.id, { onDelete: "set null" }),
+  metadata: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  index("social_posts_status_scheduled_at_idx").on(t.status, t.scheduled_at),
+  check("social_posts_status_check", sql`${t.status} in ('idea', 'draft', 'ready', 'scheduled', 'publishing', 'published', 'partially_published', 'failed', 'cancelled')`),
+  check("social_posts_source_check", sql`${t.source} in ('dashboard', 'api', 'mcp', 'article', 'assistant', 'rss')`),
+]);
+
+export const socialPostTargets = pgTable("social_post_targets", {
+  id: uuid().primaryKey().defaultRandom(),
+  post_id: uuid().notNull().references(() => socialPosts.id, { onDelete: "cascade" }),
+  account_id: uuid().references(() => socialAccounts.id, { onDelete: "set null" }),
+  platform: text().$type<Platform>().notNull(),
+  kind: text().$type<TargetKind>().notNull(),
+  content: text().notNull().default(""),
+  title: text(),
+  options: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  status: text().$type<TargetStatus>().notNull().default("draft"),
+  scheduled_at: isoTimestamp(),
+  provider: text().$type<SocialProvider>(),
+  provider_post_id: text(),
+  provider_url: text(),
+  error: text(),
+  attempts: integer().notNull().default(0),
+  next_attempt_at: isoTimestamp(),
+  published_at: isoTimestamp(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  unique("social_post_targets_post_id_account_id_kind_key").on(t.post_id, t.account_id, t.kind),
+  index("social_post_targets_status_next_attempt_at_idx").on(t.status, t.next_attempt_at),
+  check("social_post_targets_platform_check", sql`${t.platform} in (${inList(PLATFORMS)})`),
+  check("social_post_targets_kind_check", sql`${t.kind} in (${inList(TARGET_KINDS)})`),
+  check("social_post_targets_status_check", sql`${t.status} in ('draft', 'scheduled', 'publishing', 'published', 'failed', 'skipped', 'cancelled')`),
+  check("social_post_targets_provider_check", sql`${t.provider} in ('composio', 'direct')`),
+]);
+
+export const socialPostMedia = pgTable("social_post_media", {
+  id: uuid().primaryKey().defaultRandom(),
+  post_id: uuid().notNull().references(() => socialPosts.id, { onDelete: "cascade" }),
+  media_id: uuid().notNull().references(() => media.id, { onDelete: "restrict" }),
+  position: smallint().notNull().default(0),
+  alt: text().notNull().default(""),
+}, (t) => [unique("social_post_media_post_id_media_id_key").on(t.post_id, t.media_id)]);
+
+export const socialScheduleSlots = pgTable("social_schedule_slots", {
+  id: uuid().primaryKey().defaultRandom(),
+  weekday: smallint().notNull(),
+  time: time().notNull(),
+  platform: text().$type<Platform>(),
+  account_id: uuid().references(() => socialAccounts.id, { onDelete: "set null" }),
+  capacity: smallint().notNull().default(1),
+  active: boolean().notNull().default(true),
+}, (t) => [
+  check("social_schedule_slots_weekday_check", sql`${t.weekday} between 1 and 7`),
+  check("social_schedule_slots_capacity_check", sql`${t.capacity} > 0`),
+  check("social_schedule_slots_platform_check", sql`${t.platform} is null or ${t.platform} in (${inList(PLATFORMS)})`),
+]);
+
+export const providerUsage = pgTable("provider_usage", {
+  provider: text().notNull(),
+  period_start: date().notNull(),
+  calls: integer().notNull().default(0),
+}, (t) => [
+  primaryKey({ columns: [t.provider, t.period_start] }),
+  check("provider_usage_provider_check", sql`${t.provider} in ('composio', 'direct')`),
+]);
