@@ -26,6 +26,24 @@ export function callbackUrl(baseUrl: string, platform: Platform): string {
   return `${baseUrl.replace(/\/+$/, "")}/dashboard/social/accounts?connected=${platform}`;
 }
 
+export interface AccountsSearchParams {
+  connected?: string | string[];
+  connectedAccount?: string | string[];
+  connectError?: string | string[];
+}
+
+/**
+ * The OAuth callback is consumed exactly once. Only the raw `connected`
+ * parameter triggers an import; the display-only notice parameters left in
+ * the clean URL never do, so a refresh after Disconnect cannot re-import.
+ */
+export function shouldSyncAccounts(
+  searchParams: AccountsSearchParams,
+): searchParams is AccountsSearchParams & { connected: Platform } {
+  const connected = searchParams.connected;
+  return typeof connected === "string" && (PLATFORMS as readonly string[]).includes(connected);
+}
+
 /** Every connected account, grouped by platform in the page. */
 export function listAccounts() {
   return getDb().select().from(socialAccounts)

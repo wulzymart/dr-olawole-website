@@ -1,10 +1,11 @@
 import { asc } from "drizzle-orm";
+import { redirect } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { socialScheduleSlots } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { secretStatus } from "@/lib/secrets";
-import { accountStatusLabel, listAccounts, syncComposioAccounts } from "@/lib/social/accounts";
+import { accountStatusLabel, listAccounts, shouldSyncAccounts, syncComposioAccounts } from "@/lib/social/accounts";
 import { PLATFORM_LABELS } from "@/lib/social/platforms";
 import { PLATFORMS } from "@/lib/social/types";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -17,35 +18,48 @@ import {
   type QueueSlot,
 } from "@/components/dashboard/social/accounts-manager";
 
+const ACCOUNTS_PATH = "/dashboard/social/accounts";
+
 export default async function SocialAccountsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ connected?: string; tab?: string }>;
+  searchParams: Promise<{ connected?: string; connectedAccount?: string; connectError?: string; tab?: string }>;
 }) {
   await requireAdmin();
-  const { connected, tab } = await searchParams;
+  const params = await searchParams;
+  const { tab } = params;
   const secrets = await secretStatus();
   const composioKey = secrets.composio_api_key;
 
-  let notice: AccountsNotice | null = null;
-  const connectedPlatform = connected ? PLATFORMS.find((platform) => platform === connected) : undefined;
-  if (connectedPlatform) {
-    if (!composioKey.saved) {
-      notice = { tone: "error", text: "Add your Composio API key before connecting an account." };
-    } else {
+  // Consume the OAuth callback exactly once, then move to a clean URL whose
+  // parameters only display a notice. A refresh after Disconnect can never
+  // re-import the account because nothing on the clean URL triggers a sync.
+  if (shouldSyncAccounts(params)) {
+    let imported = 0;
+    if (composioKey.saved) {
       try {
-        const imported = await syncComposioAccounts(connectedPlatform);
-        notice = imported > 0
-          ? { tone: "success", text: `${PLATFORM_LABELS[connectedPlatform]} is connected.` }
-          : {
-              tone: "error",
-              text: `Composio has no active ${PLATFORM_LABELS[connectedPlatform]} connection yet. Finish the sign-in, then refresh this page.`,
-            };
-      } catch (error) {
-        notice = { tone: "error", text: error instanceof Error ? error.message : "Could not confirm the connection with Composio." };
+        imported = await syncComposioAccounts(params.connected);
+      } catch {
+        imported = -1;
       }
     }
+    redirect(`${ACCOUNTS_PATH}?${imported > 0 ? "connectedAccount" : "connectError"}=${params.connected}`);
   }
+
+  const connectedPlatform = params.connectedAccount
+    ? PLATFORMS.find((platform) => platform === params.connectedAccount)
+    : undefined;
+  const failedPlatform = params.connectError
+    ? PLATFORMS.find((platform) => platform === params.connectError)
+    : undefined;
+  const notice: AccountsNotice | null = connectedPlatform
+    ? { tone: "success", text: `${PLATFORM_LABELS[connectedPlatform]} is connected.` }
+    : failedPlatform
+      ? {
+          tone: "error",
+          text: `Could not confirm the ${PLATFORM_LABELS[failedPlatform]} connection. Check your Composio key, finish the sign-in, then connect again.`,
+        }
+      : null;
 
   const [accounts, slotRows, { site }] = await Promise.all([
     listAccounts(),

@@ -113,7 +113,8 @@ export function ConnectionsManager({
       const result = await disconnectAccount(account.id);
       if (result.ok) {
         toast.success(result.message ?? "Disconnected");
-        router.refresh();
+        // Drop any display-only OAuth notice and re-render from a clean URL.
+        router.replace("/dashboard/social/accounts");
       } else {
         toast.error(result.error);
       }
