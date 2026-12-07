@@ -1,0 +1,14 @@
+// Composio tool slugs, grouped by platform. Slugs are configuration, not
+// contract: the mappings in `mappings/` decide the payload each step sends.
+// Verify against Composio's toolkit listing before first live publish.
+export const COMPOSIO_TOOLS = {
+  facebook: {
+    createPost: "FACEBOOK_CREATE_POST",
+    createPhotoStory: "FACEBOOK_PUBLISH_PAGE_PHOTO_STORY",
+    createReel: "FACEBOOK_PUBLISH_PAGE_REEL",
+  },
+  instagram: {
+    createContainer: "INSTAGRAM_POST_IG_USER_MEDIA",
+    publish: "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH",
+  },
+} as const;
