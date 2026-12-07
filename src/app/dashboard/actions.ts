@@ -14,11 +14,9 @@ import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
 import { notifyPatient } from "@/lib/notify/send";
 import { REMINDER_OFFSETS } from "@/lib/notify/reminders";
 import { majorToMinor } from "@/lib/money";
-import { readingMinutes, slugify } from "@/lib/utils";
-import { sanitizeRich, toPlainText } from "@/lib/sanitize";
-import { readArticleDocument, renderArticleDocument } from "@/lib/article-content";
-import { isArticleImageUrl } from "@/lib/article-urls";
-import { getEditorialMedia } from "@/lib/media/storage";
+import { slugify } from "@/lib/utils";
+import { sanitizeRich } from "@/lib/sanitize";
+import { articleEditorInput, ArticleError, saveArticle, type ArticleErrorCode } from "@/lib/articles/service";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
@@ -432,123 +430,34 @@ export async function saveDateHours(raw: unknown): Promise<ActionResult> {
 /* ------------------------------------------------------------------ */
 /* Articles                                                            */
 /* ------------------------------------------------------------------ */
-const articleImageInput = z.string().trim().max(600)
-  .refine((value) => !value || isArticleImageUrl(value), "Enter an HTTPS image link or choose an image from the library.")
-  .nullish();
-
-const postSchema = z.object({
-  id: z.uuid().optional(),
-  title: z.string().trim().min(3, "Give the article a title").max(160),
-  slug: z.string().trim().max(90).optional(),
-  excerpt: z.string().trim().max(300),
-  cover_url: articleImageInput,
-  cover_media_id: z.uuid().nullish(),
-  cover_alt: z.string().trim().max(200).nullable(),
-  content_html: z.string().max(400_000).default(""),
-  content_json: z.unknown(),
-  category: z.string().trim().max(60).nullable(),
-  tags: z.array(z.string().trim().min(1).max(40)).max(12),
-  seo_title: z.string().trim().max(120).nullable(),
-  seo_description: z.string().trim().max(300).nullable(),
-  og_title: z.string().trim().max(120).nullish(),
-  og_description: z.string().trim().max(300).nullish(),
-  og_image_url: articleImageInput,
-  status: z.enum(["draft", "published"]),
-});
+const ARTICLE_ERROR_MESSAGES: Record<ArticleErrorCode, string> = {
+  invalid_body: "Check the article body for an unsupported image, link or video.",
+  body_too_long: "The article body is too long.",
+  empty_publish: "Write something before publishing.",
+  cover_unavailable: "Choose a completed cover image from the media library.",
+  social_unavailable: "Choose a completed image for social sharing.",
+  media_unavailable: "Could not check the article images.",
+  not_found: "This article could not be found.",
+  save_failed: "Could not save the article.",
+  slug_taken: "That web address is taken. Edit it and try again.",
+};
 
 export async function savePost(raw: unknown): Promise<ActionResult> {
   await requireAdmin();
-  const p = postSchema.safeParse(raw);
+  const p = articleEditorInput.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
-  const d = p.data;
-  let document: ReturnType<typeof readArticleDocument>;
-  let html: string;
   try {
-    document = readArticleDocument(d.content_json);
-    html = sanitizeRich(document ? renderArticleDocument(document) : d.content_html);
-  } catch {
-    return fail("Check the article body for an unsupported image, link or video.");
+    const { id, slug } = await saveArticle(p.data);
+    revalidatePath("/dashboard/articles");
+    revalidatePath(`/dashboard/articles/${id}/preview`);
+    revalidatePath("/articles");
+    revalidatePath(`/articles/${slug}`);
+    revalidatePath("/");
+    return ok(p.data.status === "published" ? "Published" : "Draft saved", { id, slug });
+  } catch (error) {
+    if (error instanceof ArticleError) return fail(ARTICLE_ERROR_MESSAGES[error.code]);
+    return fail("Could not save the article.");
   }
-  if (html.length > 400_000) return fail("The article body is too long.");
-
-  const hasMedia = /<(?:img|iframe|video|source)\b[^>]*\bsrc="[^"]+"/.test(html);
-  if (d.status === "published" && !hasMedia && !toPlainText(html).replace(/&nbsp;/gi, "").trim()) {
-    return fail("Write something before publishing.");
-  }
-
-  const mediaId = (url: string | null | undefined) => {
-    if (!url?.startsWith("/")) return undefined;
-    return new URL(url, "https://local.invalid").pathname.match(/^\/media\/([^/]+)\/?$/)?.[1];
-  };
-  let coverItem;
-  let socialItem;
-  try {
-    const coverId = d.cover_media_id ?? mediaId(d.cover_url);
-    const socialId = mediaId(d.og_image_url);
-    if (coverId) {
-      coverItem = await getEditorialMedia(coverId, "image");
-      if (!coverItem) return fail("Choose a completed cover image from the media library.");
-    }
-    if (socialId) {
-      socialItem = coverItem?.id === socialId ? coverItem : await getEditorialMedia(socialId, "image");
-      if (!socialItem) return fail("Choose a completed image for social sharing.");
-    }
-  } catch {
-    return fail("Could not check the article images.");
-  }
-
-  const row = {
-    title: d.title,
-    excerpt: d.excerpt,
-    cover_url: coverItem?.url ?? (d.cover_url || null),
-    cover_media_id: coverItem?.id ?? null,
-    cover_alt: d.cover_alt || null,
-    content_html: html,
-    content_json: document?.toJSON() ?? null,
-    category: d.category || null,
-    tags: d.tags,
-    seo_title: d.seo_title || null,
-    seo_description: d.seo_description || null,
-    og_title: d.og_title || null,
-    og_description: d.og_description || null,
-    og_image_url: socialItem?.url ?? (d.og_image_url || null),
-    status: d.status,
-    reading_minutes: readingMinutes(html),
-  };
-
-  let id = d.id;
-  let slug = "";
-  const publishedAt = d.status === "published" ? sql`now()` : null;
-  if (id) {
-    try {
-      const [saved] = await getDb().update(posts).set({
-        ...row,
-        published_at: d.status === "published" ? sql`coalesce(${posts.published_at}, now())` : null,
-      }).where(eq(posts.id, id)).returning({ slug: posts.slug });
-      if (!saved) return fail("This article could not be found.");
-      slug = saved.slug;
-    } catch {
-      return fail("Could not save the article.");
-    }
-  } else {
-    const base = slugify(d.slug || d.title) || "article";
-    for (let i = 0; i < 6 && !id; i++) {
-      slug = i === 0 ? base : `${base}-${i + 1}`;
-      try {
-        const [created] = await getDb().insert(posts).values({ ...row, slug, published_at: publishedAt }).returning({ id: posts.id });
-        id = created.id;
-      } catch (error) {
-        if (postgresCode(error) !== "23505") return fail("Could not save the article.");
-      }
-    }
-    if (!id) return fail("That web address is taken. Edit it and try again.");
-  }
-  revalidatePath("/dashboard/articles");
-  revalidatePath(`/dashboard/articles/${id}/preview`);
-  revalidatePath("/articles");
-  revalidatePath(`/articles/${slug}`);
-  revalidatePath("/");
-  return ok(d.status === "published" ? "Published" : "Draft saved", { id, slug });
 }
 
 export async function deletePost(id: string): Promise<ActionResult> {
