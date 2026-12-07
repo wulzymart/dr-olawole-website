@@ -271,6 +271,24 @@ it("keeps the stored document when a patch changes only the title", async () => 
   expect(response.status).toBe(200);
 });
 
+it("prefers a patched HTML body over the stored JSON document", async () => {
+  scopes = ["articles:write"];
+  articles.getArticle.mockResolvedValue({ ...articleRow, content_json: { type: "doc", content: [] } });
+  articles.saveArticle.mockResolvedValue({ id: articleId, slug: "sleep-and-blood-pressure" });
+
+  const { PATCH } = await import("./[id]/route");
+  const response = await PATCH(
+    jsonRequest(`/api/v1/articles/${articleId}`, "PATCH", { contentHtml: "<p>New body</p>" }),
+    idContext(),
+  );
+
+  expect(articles.saveArticle).toHaveBeenCalledWith(expect.objectContaining({
+    content_html: "<p>New body</p>",
+    content_json: null,
+  }));
+  expect(response.status).toBe(200);
+});
+
 it("returns 404 when updating a missing article", async () => {
   scopes = ["articles:write"];
   articles.getArticle.mockResolvedValue(null);

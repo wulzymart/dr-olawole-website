@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { audit } from "@/lib/api/audit";
 import { withApiKey } from "@/lib/api/auth";
-import { articleInput, articlePatchInput, fromArticleRow, toEditorInput } from "@/lib/api/article-input";
+import { articlePatchInput, fromArticleRow, mergeArticlePatch, toEditorInput } from "@/lib/api/article-input";
 import { apiError, apiJson, readJson } from "@/lib/api/http";
 import {
   ArticleError,
@@ -44,7 +44,7 @@ export function PATCH(request: Request, context: RouteContext<"/api/v1/articles/
     const article = await getArticle(id);
     if (!article) return apiError(404, "not_found", "Article not found.");
 
-    const input = articleInput.parse({ ...fromArticleRow(article), ...patch });
+    const input = mergeArticlePatch(fromArticleRow(article), patch);
     const editor = articleEditorInput.safeParse({ ...toEditorInput(input), id });
     if (!editor.success) {
       return apiError(400, "invalid_request", "Check the request body.", editor.error.issues);

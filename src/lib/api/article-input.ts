@@ -95,6 +95,21 @@ export function fromArticleRow(row: ArticleRow): ArticleInput {
 }
 
 /**
+ * Merges a patch over the stored API document, keeping exactly one content
+ * representation. The editor renders `contentJson` in preference to
+ * `contentHtml`, so a patched HTML body drops the stored JSON document; a
+ * patched JSON document wins on its own; an untouched body keeps what was
+ * stored.
+ */
+export function mergeArticlePatch(stored: ArticleInput, patch: ArticlePatchInput): ArticleInput {
+  const merged = { ...stored, ...patch };
+  if (patch.contentHtml !== undefined && patch.contentJson === undefined) {
+    return { ...merged, contentJson: null };
+  }
+  return merged;
+}
+
+/**
  * Maps the API document onto the editor's snake_case shape. `id` stays absent:
  * the route that updates an article adds it from the path. There is no cover
  * URL field in the API; covers are chosen from the media library by id.

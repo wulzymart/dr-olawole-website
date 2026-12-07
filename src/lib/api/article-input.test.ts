@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { articleInput, articlePatchInput, fromArticleRow, toEditorInput } from "./article-input";
+import { articleInput, articlePatchInput, fromArticleRow, mergeArticlePatch, toEditorInput } from "./article-input";
 
 vi.mock("server-only", () => ({}));
 
@@ -67,4 +67,32 @@ it("maps a stored article row back to the API input shape", () => {
     status: "published",
   });
   expect(articleInput.parse(input)).toEqual(input);
+});
+
+it("drops the stored JSON document when a patch supplies HTML", () => {
+  const stored = articleInput.parse({ title: "Sleep and blood pressure", contentJson: { type: "doc", content: [] } });
+  const patch = articlePatchInput.parse({ contentHtml: "<p>New body</p>" });
+
+  expect(mergeArticlePatch(stored, patch)).toMatchObject({
+    contentHtml: "<p>New body</p>",
+    contentJson: null,
+  });
+});
+
+it("keeps a patched JSON document", () => {
+  const stored = articleInput.parse({ title: "Sleep and blood pressure", contentHtml: "<p>Old body</p>" });
+  const document = { type: "doc", content: [] };
+  const patch = articlePatchInput.parse({ contentJson: document });
+
+  expect(mergeArticlePatch(stored, patch).contentJson).toEqual(document);
+});
+
+it("keeps the stored body when a patch does not touch it", () => {
+  const stored = articleInput.parse({ title: "Sleep and blood pressure", contentJson: { type: "doc", content: [] } });
+  const patch = articlePatchInput.parse({ title: "New title" });
+
+  expect(mergeArticlePatch(stored, patch)).toMatchObject({
+    title: "New title",
+    contentJson: { type: "doc", content: [] },
+  });
 });
