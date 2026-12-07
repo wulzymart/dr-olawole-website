@@ -1,5 +1,6 @@
 import "server-only";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { and, desc, eq, ilike, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
@@ -150,6 +151,19 @@ export async function completeUpload(id: string, owner: string): Promise<MediaIt
     await tx.update(media).set({ completed_at: sql`now()` }).where(where);
     return item(row);
   });
+}
+
+export async function signedEditorialMediaUrl(id: string, expiresIn?: number): Promise<string> {
+  if (!idSchema.safeParse(id).success) throw new MediaError(404, "Media not found.");
+  const [row] = await getDb().select().from(media).where(and(eq(media.id, id), completed));
+  if (!row) throw new MediaError(404, "Media not found.");
+  const { bucket, client } = objectStorage();
+  const command = new GetObjectCommand({
+    Bucket: bucket,
+    Key: row.object_key,
+    ResponseContentType: row.content_type,
+  });
+  return getSignedUrl(client, command, { expiresIn });
 }
 
 function byteRange(value: string, size: number) {
