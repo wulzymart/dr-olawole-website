@@ -1,0 +1,393 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Check, Loader2, Plus, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { connectAccount, disconnectAccount, saveComposioKey, saveQueueSlots } from "@/app/dashboard/social/actions";
+import { PLATFORM_LABELS } from "@/lib/social/platforms";
+import { PLATFORMS, type AccountStatus, type Platform } from "@/lib/social/types";
+
+export interface AccountSummary {
+  id: string;
+  platform: Platform;
+  displayName: string;
+  username: string | null;
+  avatarUrl: string | null;
+  status: AccountStatus;
+  statusLabel: string;
+}
+
+export interface QueueSlot {
+  weekday: number;
+  time: string;
+  platform: Platform | null;
+  capacity: number;
+  active: boolean;
+}
+
+export interface ComposioKeyStatus {
+  saved: boolean;
+  hint: string | null;
+}
+
+export interface AccountsNotice {
+  tone: "success" | "error";
+  text: string;
+}
+
+const STATUS_VARIANT: Record<AccountStatus, "success" | "warning" | "danger" | "muted"> = {
+  connected: "success",
+  expired: "warning",
+  error: "danger",
+  disabled: "muted",
+};
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const ANY_PLATFORM = "any";
+
+function initial(name: string): string {
+  return name.trim().charAt(0).toUpperCase() || "?";
+}
+
+/* ------------------------------------------------------------------ */
+/* Connections                                                         */
+/* ------------------------------------------------------------------ */
+
+export function ConnectionsManager({
+  accounts,
+  composioKey,
+  notice,
+}: {
+  accounts: AccountSummary[];
+  composioKey: ComposioKeyStatus;
+  notice: AccountsNotice | null;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [keyValue, setKeyValue] = useState("");
+  const [platform, setPlatform] = useState<Platform>("instagram");
+
+  const groups = PLATFORMS
+    .map((p) => ({ platform: p, items: accounts.filter((account) => account.platform === p) }))
+    .filter((group) => group.items.length > 0);
+
+  function saveKey() {
+    start(async () => {
+      const result = await saveComposioKey(keyValue);
+      if (result.ok) {
+        setKeyValue("");
+        toast.success(result.message ?? "Saved");
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  function connect() {
+    start(async () => {
+      const form = new FormData();
+      form.set("platform", platform);
+      const result = await connectAccount(form);
+      if (result.ok && result.url) {
+        window.location.assign(result.url);
+      } else if (!result.ok) {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  function disconnect(account: AccountSummary) {
+    const label = account.displayName || PLATFORM_LABELS[account.platform];
+    if (!window.confirm(`Disconnect ${label}? Published history is kept.`)) return;
+    start(async () => {
+      const result = await disconnectAccount(account.id);
+      if (result.ok) {
+        toast.success(result.message ?? "Disconnected");
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  return (
+    <div className="grid gap-6">
+      {notice && (
+        <p
+          role="status"
+          className={`rounded-xl px-4 py-3 text-sm font-medium ${
+            notice.tone === "success" ? "bg-mint-100 text-pine-900" : "bg-red-100 text-red-900"
+          }`}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      {!composioKey.saved ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Composio API key</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Connections go through Composio. Paste your project API key to start connecting networks.
+            </p>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <Label htmlFor="composio-key">Composio API key</Label>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="composio-key"
+                type="password"
+                autoComplete="off"
+                className="max-w-md"
+                value={keyValue}
+                onChange={(e) => setKeyValue(e.target.value)}
+                placeholder="Your Composio API key"
+              />
+              <Button type="button" disabled={pending || !keyValue.trim()} onClick={saveKey}>
+                {pending ? <Loader2 className="animate-spin" /> : null} Save key
+              </Button>
+            </div>
+            <p className="text-sm text-muted-foreground">The key is encrypted before it is stored and never shown again.</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Add an account</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Pick a network, then finish its sign-in page. You come back here when it is done.
+            </p>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-end gap-3">
+            <div className="grid gap-2">
+              <Label htmlFor="connect-platform">Network</Label>
+              <Select value={platform} onValueChange={(value) => setPlatform(value as Platform)}>
+                <SelectTrigger id="connect-platform" className="w-48">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PLATFORMS.map((p) => (
+                    <SelectItem key={p} value={p}>{PLATFORM_LABELS[p]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button type="button" disabled={pending} onClick={connect}>
+              {pending ? <Loader2 className="animate-spin" /> : <Plus />} Connect {PLATFORM_LABELS[platform]}
+            </Button>
+            <Badge variant="success"><Check className="size-3" /> Key saved{composioKey.hint ? ` ${composioKey.hint}` : ""}</Badge>
+          </CardContent>
+        </Card>
+      )}
+
+      {groups.length === 0 ? (
+        <Card>
+          <CardContent className="py-14 text-center">
+            <p className="font-display text-xl font-semibold">No accounts connected yet</p>
+            <p className="mt-1 text-muted-foreground">
+              {composioKey.saved ? "Connect your first network above." : "Save your Composio key above to connect a network."}
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        groups.map((group) => (
+          <section key={group.platform} aria-labelledby={`platform-${group.platform}`} className="grid gap-3">
+            <h2 id={`platform-${group.platform}`} className="font-display text-xl font-semibold">
+              {PLATFORM_LABELS[group.platform]}
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {group.items.map((account) => (
+                <Card key={account.id}>
+                  <CardContent className="flex items-start gap-4 p-5">
+                    {account.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={account.avatarUrl} alt="" className="size-11 rounded-full object-cover" />
+                    ) : (
+                      <span className="grid size-11 shrink-0 place-items-center rounded-full bg-mint-100 font-display text-lg font-semibold text-pine-900">
+                        {initial(account.displayName || PLATFORM_LABELS[account.platform])}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold">{account.displayName || PLATFORM_LABELS[account.platform]}</p>
+                      {account.username && <p className="truncate text-sm text-muted-foreground">@{account.username}</p>}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Badge variant={STATUS_VARIANT[account.status]}>{account.statusLabel}</Badge>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive"
+                          disabled={pending}
+                          onClick={() => disconnect(account)}
+                        >
+                          <Trash2 /> Disconnect
+                        </Button>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </section>
+        ))
+      )}
+
+      <p className="text-sm text-muted-foreground">
+        Direct adapters (without Composio) arrive later. For now every connection goes through Composio.
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Queue                                                               */
+/* ------------------------------------------------------------------ */
+
+const blankSlot = (): QueueSlot => ({ weekday: 1, time: "09:00", platform: null, capacity: 1, active: true });
+
+export function QueueEditor({ slots, timezone }: { slots: QueueSlot[]; timezone: string }) {
+  const router = useRouter();
+  const [rows, setRows] = useState<QueueSlot[]>(slots);
+  const [pending, start] = useTransition();
+
+  const setRow = (index: number, patch: Partial<QueueSlot>) =>
+    setRows((current) => current.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+
+  function save() {
+    start(async () => {
+      const result = await saveQueueSlots(rows.map((row) => ({ ...row, accountId: null })));
+      if (result.ok) {
+        toast.success(result.message ?? "Queue saved");
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  return (
+    <div className="grid gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Weekly queue</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Posts that use the queue land in these slots. Times are in {timezone.replace("_", " ")}. Saving replaces the whole queue.
+          </p>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          {rows.length === 0 ? (
+            <p className="py-8 text-center text-muted-foreground">No slots yet. Add one below.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Day</TableHead>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Platform</TableHead>
+                  <TableHead>Capacity</TableHead>
+                  <TableHead>Active</TableHead>
+                  <TableHead><span className="sr-only">Remove</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row, index) => (
+                  <TableRow key={index}>
+                    <TableCell>
+                      <Select value={String(row.weekday)} onValueChange={(value) => setRow(index, { weekday: Number(value) })}>
+                        <SelectTrigger aria-label={`Day for slot ${index + 1}`} className="h-10 min-w-32">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {WEEKDAYS.map((label, i) => (
+                            <SelectItem key={label} value={String(i + 1)}>{label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      <Input
+                        type="time"
+                        aria-label={`Time for slot ${index + 1}`}
+                        className="h-10 w-32"
+                        value={row.time}
+                        onChange={(e) => setRow(index, { time: e.target.value })}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Select
+                        value={row.platform ?? ANY_PLATFORM}
+                        onValueChange={(value) => setRow(index, { platform: value === ANY_PLATFORM ? null : (value as Platform) })}
+                      >
+                        <SelectTrigger aria-label={`Platform for slot ${index + 1}`} className="h-10 min-w-36">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={ANY_PLATFORM}>Any platform</SelectItem>
+                          {PLATFORMS.map((p) => (
+                            <SelectItem key={p} value={p}>{PLATFORM_LABELS[p]}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={10}
+                        aria-label={`Capacity for slot ${index + 1}`}
+                        className="h-10 w-20"
+                        value={row.capacity}
+                        onChange={(e) => setRow(index, { capacity: Number(e.target.value) })}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Switch
+                        aria-label={`Active for slot ${index + 1}`}
+                        checked={row.active}
+                        onCheckedChange={(checked) => setRow(index, { active: checked })}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove slot ${index + 1}`}
+                        onClick={() => setRows((current) => current.filter((_, i) => i !== index))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={rows.length >= 50}
+              onClick={() => setRows((current) => [...current, blankSlot()])}
+            >
+              <Plus /> Add slot
+            </Button>
+            <Button type="button" disabled={pending} onClick={save}>
+              {pending ? <Loader2 className="animate-spin" /> : null} Save queue
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
