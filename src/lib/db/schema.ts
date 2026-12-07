@@ -175,6 +175,18 @@ export const privateSettings = pgTable("private_settings", {
   check("private_settings_bank_hold_hours_check", sql`${t.bank_hold_hours} between 1 and 168`),
 ]);
 
+export const aiSettings = pgTable("ai_settings", {
+  id: smallint().primaryKey().default(1),
+  provider: text().notNull(),
+  protocol: text().notNull(),
+  model: text().notNull(),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("ai_settings_id_check", sql`${t.id} = 1`),
+  check("ai_settings_provider_check", sql`${t.provider} in ('opencode-zen', 'opencode-go', 'openrouter')`),
+  check("ai_settings_protocol_check", sql`${t.protocol} in ('chat', 'responses')`),
+]);
+
 export const integrationSecrets = pgTable("integration_secrets", {
   key: text().primaryKey(),
   ciphertext: text().notNull(),
