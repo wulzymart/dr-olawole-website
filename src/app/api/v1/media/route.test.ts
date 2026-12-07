@@ -3,6 +3,7 @@ import { setAuthDepsForTest } from "@/lib/api/auth";
 import { generateApiKey } from "@/lib/api/keys";
 import { resetRateLimits } from "@/lib/api/rate-limit";
 import { MediaError } from "@/lib/media/errors";
+import { MAX_MEDIA_SIZE } from "@/lib/media/types";
 
 vi.mock("server-only", () => ({}));
 
@@ -39,11 +40,21 @@ const request = (path: string, method = "GET", init: RequestInit = {}) =>
 
 const context = { params: Promise.resolve({}) };
 
-const uploadRequest = (file: File, alt?: string) => {
+/** Serializes a multipart body so the request carries a real Content-Length, like a client would. */
+const multipartRequest = async (parts: Record<string, string | File>) => {
   const form = new FormData();
-  form.set("file", file);
-  if (alt !== undefined) form.set("alt", alt);
-  return request("/api/v1/media", "POST", { body: form });
+  for (const [name, value] of Object.entries(parts)) form.set(name, value);
+  const encoded = new Request("http://x/api/v1/media", { method: "POST", body: form });
+  const body = await encoded.arrayBuffer();
+  return new Request("http://x/api/v1/media", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": encoded.headers.get("content-type")!,
+      "content-length": String(body.byteLength),
+    },
+    body,
+  });
 };
 
 beforeEach(() => {
@@ -58,7 +69,10 @@ beforeEach(() => {
   media.listEditorialMedia.mockResolvedValue({ items: [], nextPage: null });
 });
 
-afterEach(() => setAuthDepsForTest(undefined));
+afterEach(() => {
+  vi.restoreAllMocks();
+  setAuthDepsForTest(undefined);
+});
 
 it("requires an API key", async () => {
   const { GET } = await import("./route");
@@ -98,10 +112,43 @@ it("rejects invalid list filters", async () => {
   expect(media.listEditorialMedia).not.toHaveBeenCalled();
 });
 
+it("rejects a request whose declared length exceeds the upload cap without parsing it", async () => {
+  scopes = ["media:write"];
+  const formData = vi.spyOn(Request.prototype, "formData");
+  const { POST } = await import("./route");
+  const oversized = new Request("http://x/api/v1/media", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "multipart/form-data; boundary=x",
+      "content-length": String(MAX_MEDIA_SIZE + 1024 * 1024 + 1),
+    },
+    body: "x",
+  });
+  const response = await POST(oversized, context);
+
+  expect(response.status).toBe(413);
+  expect(formData).not.toHaveBeenCalled();
+  expect(media.initiateUpload).not.toHaveBeenCalled();
+});
+
+it("rejects a request without a Content-Length header", async () => {
+  scopes = ["media:write"];
+  const { POST } = await import("./route");
+  const response = await POST(request("/api/v1/media", "POST", { body: new FormData() }), context);
+
+  expect(response.status).toBe(411);
+  expect(await response.json()).toMatchObject({ error: { code: "length_required" } });
+  expect(media.initiateUpload).not.toHaveBeenCalled();
+});
+
 it("uploads a multipart file and audits it", async () => {
   scopes = ["media:write"];
   const { POST } = await import("./route");
-  const response = await POST(uploadRequest(new File([bytes], "photo.jpg", { type: "image/jpeg" }), "A photo"), context);
+  const response = await POST(await multipartRequest({
+    file: new File([bytes], "photo.jpg", { type: "image/jpeg" }),
+    alt: "A photo",
+  }), context);
 
   expect(media.initiateUpload).toHaveBeenCalledWith(adminId, {
     name: "photo.jpg",
@@ -127,7 +174,7 @@ it("uploads a multipart file and audits it", async () => {
 it("rejects an upload without a file", async () => {
   scopes = ["media:write"];
   const { POST } = await import("./route");
-  const response = await POST(request("/api/v1/media", "POST", { body: new FormData() }), context);
+  const response = await POST(await multipartRequest({}), context);
 
   expect(response.status).toBe(400);
   expect(media.initiateUpload).not.toHaveBeenCalled();
@@ -136,7 +183,7 @@ it("rejects an upload without a file", async () => {
 it("rejects an unsupported file type", async () => {
   scopes = ["media:write"];
   const { POST } = await import("./route");
-  const response = await POST(uploadRequest(new File(["hello"], "notes.txt", { type: "text/plain" })), context);
+  const response = await POST(await multipartRequest({ file: new File(["hello"], "notes.txt", { type: "text/plain" }) }), context);
 
   expect(response.status).toBe(400);
   expect(media.initiateUpload).not.toHaveBeenCalled();
@@ -146,7 +193,7 @@ it("maps a media pipeline error to its status", async () => {
   scopes = ["media:write"];
   media.receiveUpload.mockRejectedValue(new MediaError(422, "The contents do not match a supported image or video of that type."));
   const { POST } = await import("./route");
-  const response = await POST(uploadRequest(new File([bytes], "photo.jpg", { type: "image/jpeg" })), context);
+  const response = await POST(await multipartRequest({ file: new File([bytes], "photo.jpg", { type: "image/jpeg" }) }), context);
 
   expect(response.status).toBe(422);
   expect(await response.json()).toMatchObject({ error: { code: "media_error" } });

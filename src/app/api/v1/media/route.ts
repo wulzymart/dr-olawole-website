@@ -5,8 +5,13 @@ import { apiError, apiJson } from "@/lib/api/http";
 import { getBootstrapAdmin } from "@/lib/auth-bootstrap";
 import { MediaError } from "@/lib/media/errors";
 import { completeUpload, initiateUpload, listEditorialMedia, receiveUpload, uploadMetadata } from "@/lib/media/storage";
+import { MAX_MEDIA_SIZE, mediaSizeMessage } from "@/lib/media/types";
 
 export const dynamic = "force-dynamic";
+
+/** Room for multipart boundaries, the filename and the `alt` field on top of the file itself. */
+const MULTIPART_OVERHEAD = 1024 * 1024;
+const MAX_UPLOAD_SIZE = MAX_MEDIA_SIZE + MULTIPART_OVERHEAD;
 
 const listQuery = z.object({
   q: z.string().trim().max(200).default(""),
@@ -37,6 +42,19 @@ export function GET(request: Request, _context: RouteContext<"/api/v1/media">): 
 /** Uploads one multipart file: `file` plus an optional `alt` description. */
 export function POST(request: Request, _context: RouteContext<"/api/v1/media">): Promise<Response> {
   return withApiKey(request, "media:write", async (ctx) => {
+    // Bound the multipart body before parsing it: formData() materializes the whole upload.
+    const declaredLength = request.headers.get("content-length");
+    if (declaredLength === null) {
+      return apiError(411, "length_required", "Send the file with a Content-Length header.");
+    }
+    const contentLength = Number(declaredLength);
+    if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
+      return apiError(400, "invalid_request", "Check the Content-Length header.");
+    }
+    if (contentLength > MAX_UPLOAD_SIZE) {
+      return apiError(413, "payload_too_large", mediaSizeMessage("video/mp4"));
+    }
+
     let form: FormData;
     try {
       form = await request.formData();
