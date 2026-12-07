@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { editorialAiRequestSchema, editorialAiStatus, suggestEditorialText } from "./ai";
+import { editorialAiRequestSchema, suggestEditorialText } from "./ai";
 
+const ai = vi.hoisted(() => ({ resolveAiConfig: vi.fn() }));
+vi.mock("./config", () => ai);
 vi.mock("server-only", () => ({}));
 
 const draft = {
@@ -11,12 +13,6 @@ const draft = {
   excerpt: "What to bring to a scheduled appointment.",
   targetKeyword: { keyword: "routine checkup", country: "Nigeria", countryCode: 2566, language: "English", languageCode: "en" },
 } as const;
-
-const credentials = {
-  OPENCODE_ZEN_API_KEY: "zen-fixture-key",
-  OPENCODE_GO_API_KEY: "go-fixture-key",
-  OPENROUTER_API_KEY: "openrouter-fixture-key",
-};
 
 const chatResponse = {
   id: "chatcmpl-fixture",
@@ -39,27 +35,38 @@ const responsesResponse = {
   ],
 };
 
+function configured(name: "opencode-zen" | "opencode-go" | "openrouter", protocol: "chat" | "responses", model: string) {
+  const url = {
+    "opencode-zen": `https://opencode.ai/inference/openai/v1/${protocol === "chat" ? "chat/completions" : "responses"}`,
+    "opencode-go": `https://opencode.ai/inference/go/openai/v1/${protocol === "chat" ? "chat/completions" : "responses"}`,
+    openrouter: "https://openrouter.ai/api/v1/chat/completions",
+  }[name];
+  ai.resolveAiConfig.mockResolvedValue({ provider: name, config: { name, url, apiKey: `${name}-key`, protocol, model } });
+  return url;
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
-describe("editorial AI providers", () => {
+describe("editorial AI runtime", () => {
   it.each([
-    ["opencode-zen", "chat", "https://opencode.ai/inference/openai/v1/chat/completions", "glm-5.3-flash", "zen-fixture-key"],
-    ["opencode-go", "chat", "https://opencode.ai/inference/go/openai/v1/chat/completions", "glm-5.3-flash", "go-fixture-key"],
-    ["openrouter", "chat", "https://openrouter.ai/api/v1/chat/completions", "openai/gpt-4o-mini", "openrouter-fixture-key"],
-    ["opencode-zen", "responses", "https://opencode.ai/inference/openai/v1/responses", "gpt-5.4-mini", "zen-fixture-key"],
-    ["opencode-go", "responses", "https://opencode.ai/inference/go/openai/v1/responses", "gpt-6-luna", "go-fixture-key"],
-  ])("sends %s %s to its documented endpoint and reads its text", async (provider, protocol, url, model, key) => {
+    ["opencode-zen", "chat", "glm-5.3-flash"],
+    ["opencode-go", "chat", "glm-5.3-flash"],
+    ["openrouter", "chat", "openai/gpt-4o-mini"],
+    ["opencode-zen", "responses", "gpt-5.4-mini"],
+    ["opencode-go", "responses", "gpt-6-luna"],
+  ] as const)("sends %s %s requests to the resolved endpoint and reads its text", async (provider, protocol, model) => {
+    const url = configured(provider, protocol, model);
     const transport = vi.fn<typeof fetch>().mockImplementation(async () =>
       Response.json(protocol === "chat" ? chatResponse : responsesResponse));
     vi.stubGlobal("fetch", transport);
-    await expect(suggestEditorialText(draft, { ...credentials, EDITORIAL_AI_PROVIDER: provider, EDITORIAL_AI_PROTOCOL: protocol })).resolves.toBe("A routine checkup in Nigeria");
+    await expect(suggestEditorialText(draft)).resolves.toBe("A routine checkup in Nigeria");
     expect(transport).toHaveBeenCalledTimes(1);
     const [target, request] = transport.mock.calls[0];
     expect(target).toBe(url);
     expect(request?.method).toBe("POST");
     expect(request?.redirect).toBe("error");
     const headers = new Headers(request?.headers);
-    expect(headers.get("authorization")).toBe(`Bearer ${key}`);
+    expect(headers.get("authorization")).toBe(`Bearer ${provider}-key`);
     expect(headers.get("x-opencode-session")).toBe(provider === "opencode-go" ? draft.editorSessionId : null);
     expect(headers.get("user-agent")).toBe(provider === "opencode-go" ? "dr-olawole-website/0.1 (article editorial suggestions)" : null);
     const payload = JSON.parse(String(request?.body));
@@ -75,14 +82,22 @@ describe("editorial AI providers", () => {
     else expect(payload).toMatchObject({ store: false, max_output_tokens: expect.any(Number) });
   });
 
+  it("returns 503 without calling a provider when nothing is configured", async () => {
+    const transport = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", transport);
+    ai.resolveAiConfig.mockResolvedValue({ provider: "OpenRouter", config: null });
+    await expect(suggestEditorialText(draft)).rejects.toMatchObject({ status: 503 });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
   it("reuses the Go session across article fields and limits it to the header", async () => {
+    configured("opencode-go", "chat", "glm-5.3-flash");
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(chatResponse));
     vi.stubGlobal("fetch", transport);
-    const env = { ...credentials, EDITORIAL_AI_PROVIDER: "opencode-go" };
-    await suggestEditorialText(draft, env);
-    await suggestEditorialText({ ...draft, field: "title" }, env);
+    await suggestEditorialText(draft);
+    await suggestEditorialText({ ...draft, field: "title" });
     const otherSession = "1bb047e1-c9b8-4421-92f5-17b4800df9fc";
-    await suggestEditorialText({ ...draft, editorSessionId: otherSession }, env);
+    await suggestEditorialText({ ...draft, editorSessionId: otherSession });
     expect(transport.mock.calls.map(([, request]) => new Headers(request?.headers).get("x-opencode-session")))
       .toEqual([draft.editorSessionId, draft.editorSessionId, otherSession]);
     for (const [, request] of transport.mock.calls) {
@@ -92,29 +107,16 @@ describe("editorial AI providers", () => {
     }
   });
 
-  it("takes a server model override and leaves selected rewrites scoped to their excerpt", async () => {
+  it("leaves selected rewrites scoped to their excerpt", async () => {
+    configured("openrouter", "chat", "openai/gpt-4o-mini");
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(chatResponse));
     vi.stubGlobal("fetch", transport);
-    await suggestEditorialText({ ...draft, field: "body", text: "Bring a medication list." }, {
-      ...credentials, EDITORIAL_AI_PROVIDER: "openrouter", EDITORIAL_AI_MODEL: "openai/gpt-4o",
-    });
+    await suggestEditorialText({ ...draft, field: "body", text: "Bring a medication list." });
     const payload = JSON.parse(String(transport.mock.calls[0]?.[1]?.body));
-    expect(payload.model).toBe("openai/gpt-4o");
     expect(JSON.parse(payload.messages[1].content)).toEqual({
       text: "Bring a medication list.",
       targetKeyword: { keyword: "routine checkup", country: "Nigeria", language: "English" },
     });
-  });
-
-  it("does not call another provider when the selected credential or protocol is unavailable", async () => {
-    const transport = vi.fn<typeof fetch>();
-    vi.stubGlobal("fetch", transport);
-    const noKey = { EDITORIAL_AI_PROVIDER: "opencode-go", OPENCODE_ZEN_API_KEY: "different-provider" };
-    expect(editorialAiStatus(noKey)).toEqual({ provider: "OpenCode Go", configured: false });
-    await expect(suggestEditorialText(draft, noKey)).rejects.toMatchObject({ status: 503 });
-    await expect(suggestEditorialText(draft, { ...credentials, EDITORIAL_AI_PROVIDER: "openrouter", EDITORIAL_AI_PROTOCOL: "responses" })).rejects.toMatchObject({ status: 503 });
-    await expect(suggestEditorialText(draft, credentials)).rejects.toMatchObject({ status: 503 });
-    expect(transport).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -125,8 +127,9 @@ describe("editorial AI providers", () => {
     ["truncated", () => Promise.resolve(Response.json({ choices: [{ ...chatResponse.choices[0], finish_reason: "length" }] })), 502],
     ["overlong", () => Promise.resolve(Response.json({ choices: [{ finish_reason: "stop", message: { content: "x".repeat(121) } }] })), 502],
   ] as const)("reports a safe error for %s", async (_label, fixture, status) => {
+    configured("openrouter", "chat", "openai/gpt-4o-mini");
     vi.stubGlobal("fetch", fixture);
-    await expect(suggestEditorialText(draft, { ...credentials, EDITORIAL_AI_PROVIDER: "openrouter" })).rejects.toMatchObject({
+    await expect(suggestEditorialText(draft)).rejects.toMatchObject({
       status, message: expect.not.stringContaining("secret details"),
     });
   });

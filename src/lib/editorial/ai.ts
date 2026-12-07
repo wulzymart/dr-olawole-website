@@ -2,30 +2,8 @@ import "server-only";
 import { z } from "zod";
 import { MAX_KEYWORD_LENGTH } from "@/lib/seo/keyword-types";
 import { editorialFieldLimits, type EditorialAiInput, type EditorialField } from "./ai-suggestion";
+import { resolveAiConfig } from "./config";
 
-const providers = {
-  "opencode-zen": {
-    label: "OpenCode Zen (Console)",
-    apiKey: "OPENCODE_ZEN_API_KEY",
-    chat: { url: "https://opencode.ai/inference/openai/v1/chat/completions", model: "glm-5.3-flash" },
-    responses: { url: "https://opencode.ai/inference/openai/v1/responses", model: "gpt-5.4-mini" },
-  },
-  "opencode-go": {
-    label: "OpenCode Go",
-    apiKey: "OPENCODE_GO_API_KEY",
-    chat: { url: "https://opencode.ai/inference/go/openai/v1/chat/completions", model: "glm-5.3-flash" },
-    responses: { url: "https://opencode.ai/inference/go/openai/v1/responses", model: "gpt-6-luna" },
-  },
-  openrouter: {
-    label: "OpenRouter",
-    apiKey: "OPENROUTER_API_KEY",
-    chat: { url: "https://openrouter.ai/api/v1/chat/completions", model: "openai/gpt-4o-mini" },
-    responses: null,
-  },
-} as const;
-
-const providerName = z.enum(["opencode-zen", "opencode-go", "openrouter"]);
-const protocolName = z.enum(["chat", "responses"]);
 const fieldNames = z.enum(["title", "excerpt", "body", "seoTitle", "seoDescription", "socialTitle", "socialDescription"]);
 
 const fieldInstructions: Record<EditorialField, string> = {
@@ -56,25 +34,6 @@ export const editorialAiRequestSchema = z.strictObject({
 }).refine(({ field, text, title, excerpt }) => (
   text.length <= editorialFieldLimits[field] && Boolean(field === "body" ? text : text || title || excerpt)
 ));
-
-type Environment = Record<string, string | undefined>;
-
-function readConfig(env: Environment) {
-  const name = providerName.safeParse(env.EDITORIAL_AI_PROVIDER?.trim());
-  if (!name.success) return { provider: null, config: null };
-  const provider = providers[name.data];
-  const protocol = protocolName.safeParse(env.EDITORIAL_AI_PROTOCOL?.trim() || "chat");
-  const route = protocol.success ? provider[protocol.data] : null;
-  const apiKey = env[provider.apiKey]?.trim();
-  if (!protocol.success || !route || !apiKey) return { provider: provider.label, config: null };
-  const model = env.EDITORIAL_AI_MODEL?.trim() || route.model;
-  return { provider: provider.label, config: { name: name.data, url: route.url, apiKey, protocol: protocol.data, model } };
-}
-
-export function editorialAiStatus(env: Environment = process.env) {
-  const { provider, config } = readConfig(env);
-  return { provider, configured: config !== null };
-}
 
 export class EditorialAiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -112,9 +71,9 @@ function responseText(value: unknown, protocol: "chat" | "responses") {
   return blocks.filter(({ type }) => type === "output_text").map(({ text }) => text ?? "").join(" ");
 }
 
-export async function suggestEditorialText(input: EditorialAiInput, env: Environment = process.env) {
-  const { config } = readConfig(env);
-  if (!config) throw new EditorialAiError("Editorial AI is unavailable. Check Settings → Publishing for configuration.", 503);
+export async function suggestEditorialText(input: EditorialAiInput) {
+  const { config } = await resolveAiConfig();
+  if (!config) throw new EditorialAiError("Editorial AI is not configured. Set it up in Settings → Publishing.", 503);
 
   const { field, text, title, excerpt, targetKeyword } = input;
   const keyword = targetKeyword && { keyword: targetKeyword.keyword, country: targetKeyword.country, language: targetKeyword.language };

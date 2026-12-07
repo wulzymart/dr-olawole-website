@@ -3,11 +3,14 @@ import { POST } from "./route";
 
 const auth = vi.hoisted(() => ({ getSessionUser: vi.fn(), isBootstrapAdmin: vi.fn() }));
 vi.mock("@/lib/auth", () => auth);
+const aiConfig = vi.hoisted(() => ({ resolveAiConfig: vi.fn() }));
+vi.mock("@/lib/editorial/config", () => aiConfig);
 vi.mock("server-only", () => ({}));
 
 const origin = "https://editor.example.test";
 const input = { editorSessionId: "dc8f0db0-94fd-440d-9cd2-1a4884cc8f66", field: "title", text: "Current article title", title: "Current article title", excerpt: "", targetKeyword: null };
 const transport = vi.fn<typeof fetch>();
+const config = { name: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", apiKey: "local-fixture", protocol: "chat", model: "openai/gpt-4o-mini" } as const;
 
 function request(body: unknown = input, from: string | null = origin, contentType = "application/json") {
   const headers = new Headers({ "content-type": contentType });
@@ -23,9 +26,7 @@ beforeEach(() => {
   }));
   vi.stubGlobal("fetch", transport);
   vi.stubEnv("BETTER_AUTH_URL", origin);
-  vi.stubEnv("EDITORIAL_AI_PROVIDER", "openrouter");
-  vi.stubEnv("EDITORIAL_AI_PROTOCOL", "chat");
-  vi.stubEnv("OPENROUTER_API_KEY", "local-fixture");
+  aiConfig.resolveAiConfig.mockResolvedValue({ provider: "OpenRouter", config });
 });
 
 afterEach(() => {
@@ -65,7 +66,7 @@ it("returns a plain-text suggestion with no caching for a genuine editor request
 it("does not return or log provider secrets and editorial content on failure", async () => {
   const sensitive = "Unpublished article title";
   const apiKey = "local-fixture-sensitive-key";
-  vi.stubEnv("OPENROUTER_API_KEY", apiKey);
+  aiConfig.resolveAiConfig.mockResolvedValue({ provider: "OpenRouter", config: { ...config, apiKey } });
   const levels = ["debug", "error", "info", "log", "warn"] as const;
   const logs = levels.map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
   transport.mockRejectedValueOnce(new Error(`Fixture upstream traceback: ${sensitive} ${apiKey}`));
