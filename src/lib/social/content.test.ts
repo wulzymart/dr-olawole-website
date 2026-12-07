@@ -19,6 +19,30 @@ it("requires a video for reels and shorts", () => {
     .toContain("Instagram reels need a video.");
 });
 
+it("rejects a text-only Instagram post before it is scheduled", () => {
+  const image = { kind: "image" as const };
+  expect(validateTarget({ platform: "instagram", kind: "post", text: "hi", media: [] }))
+    .toContain("Instagram posts need an image or video.");
+  expect(validateTarget({ platform: "instagram", kind: "carousel", text: "hi", media: [] }))
+    .toContain("Instagram carousels need an image or video.");
+  expect(validateTarget({ platform: "instagram", kind: "post", text: "hi", media: [image] })).toEqual([]);
+});
+
+it("requires images for the TikTok photo kinds", () => {
+  const video = { kind: "video" as const };
+  expect(validateTarget({ platform: "tiktok", kind: "post", text: "hi", media: [video] }))
+    .toContain("TikTok posts need an image.");
+  expect(validateTarget({ platform: "tiktok", kind: "carousel", text: "hi", media: [{ kind: "image" }] }))
+    .toEqual([]);
+});
+
+it("requires a video for every YouTube kind", () => {
+  expect(validateTarget({ platform: "youtube", kind: "video", text: "hi", media: [{ kind: "image" }] }))
+    .toContain("YouTube videos need a video.");
+  expect(validateTarget({ platform: "youtube", kind: "short", text: "hi", media: [] }))
+    .toContain("YouTube shorts need a video.");
+});
+
 it("accepts a valid target", () => {
   expect(validateTarget({
     platform: "instagram", kind: "reel", text: "hi",

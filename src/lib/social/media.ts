@@ -24,8 +24,16 @@ export async function resolvePublishMedia(rows: MediaRow[], options: ResolveMedi
 }
 
 export async function targetMedia(mediaIds: string[]): Promise<PublishMedia[]> {
+  if (mediaIds.length === 0) return [];
   const rows = await getDb().select().from(media).where(inArray(media.id, mediaIds));
-  return resolvePublishMedia(rows, {
+  // A database `in` query has no order: put the rows back in the user's order
+  // so carousel slides publish as arranged.
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const ordered = mediaIds.flatMap((id) => {
+    const row = byId.get(id);
+    return row ? [row] : [];
+  });
+  return resolvePublishMedia(ordered, {
     publicOrigin: process.env.MEDIA_PUBLIC_ORIGIN,
     sign: signedEditorialMediaUrl,
   });

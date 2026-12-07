@@ -62,6 +62,8 @@ export interface WorkerTarget {
   attempts: number;
   /** Master post body, joined by the default claim. */
   body?: string | null;
+  /** Master post link, merged into the publish options. */
+  link_url?: string | null;
   /** Composio connected account id, joined by the default claim. */
   connected_account_id?: string | null;
   /** Platform-side account id, joined by the default claim. */
@@ -124,7 +126,7 @@ async function claimDueTargets(): Promise<WorkerTarget[]> {
   const postIds = [...new Set(targets.map((target) => target.post_id))];
   const accountIds = [...new Set(targets.flatMap((target) => (target.account_id ? [target.account_id] : [])))];
   const [posts, accounts] = await Promise.all([
-    db.select({ id: socialPosts.id, body: socialPosts.body })
+    db.select({ id: socialPosts.id, body: socialPosts.body, linkUrl: socialPosts.link_url })
       .from(socialPosts).where(inArray(socialPosts.id, postIds)),
     accountIds.length > 0
       ? db.select({
@@ -135,13 +137,15 @@ async function claimDueTargets(): Promise<WorkerTarget[]> {
       : Promise.resolve([]),
   ]);
 
-  const bodyById = new Map(posts.map((post) => [post.id, post.body]));
+  const postById = new Map(posts.map((post) => [post.id, post]));
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   return targets.map((target) => {
+    const post = postById.get(target.post_id);
     const account = target.account_id ? accountById.get(target.account_id) : undefined;
     return {
       ...target,
-      body: bodyById.get(target.post_id) ?? "",
+      body: post?.body ?? "",
+      link_url: post?.linkUrl ?? null,
       connected_account_id: account?.connectedAccountId ?? null,
       external_id: account?.externalId ?? null,
     };
@@ -231,7 +235,10 @@ export async function runWorker(deps: Partial<WorkerDeps> = {}): Promise<WorkerR
         kind: target.kind as TargetKind,
         text: resolveTargetContent(target.body ?? "", target),
         title: target.title ?? undefined,
-        options: target.options ?? {},
+        // Facebook (and others) publish the link alongside the caption.
+        options: target.link_url
+          ? { ...(target.options ?? {}), link: target.link_url }
+          : target.options ?? {},
         media,
         account: {
           provider: providerOf(target),

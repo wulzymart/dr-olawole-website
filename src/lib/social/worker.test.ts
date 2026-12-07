@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { querySql } from "@/lib/db/test-query";
+import type { PublishInput } from "./adapters/types";
 import { claimDueTargetsSql, runWorker } from "./worker";
 
 vi.mock("server-only", () => ({}));
@@ -38,6 +39,25 @@ it("publishes, retries and fails targets with the right outcome", async () => {
   });
   expect(result).toEqual({ claimed: 3, published: 1, retried: 1, failed: 1 });
   expect(events).toEqual(["published:a", "failed:b", "expire:a1", "retry:c"]);
+});
+
+it("merges the post link into the publish options", async () => {
+  let received: PublishInput | undefined;
+  await runWorker({
+    claim: async () => [row("a", { link_url: "https://example.com/read", options: { privacy: "public" } })],
+    adapterFor: () => ({
+      provider: "composio",
+      supports: () => true,
+      publish: async (input) => {
+        received = input;
+        return { providerPostId: "remote-a", publishedAt: "2026-12-07T10:00:00.000Z" };
+      },
+    }),
+    mediaFor: async () => [],
+    markPublished: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn(), expireAccount: vi.fn(),
+  });
+
+  expect(received?.options).toEqual({ privacy: "public", link: "https://example.com/read" });
 });
 
 it("never republishes a target that already has a provider id", async () => {

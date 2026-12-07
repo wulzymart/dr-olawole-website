@@ -18,6 +18,16 @@ export interface ValidateTargetInput {
 
 const VIDEO_KINDS: ReadonlySet<TargetKind> = new Set(["story", "reel", "short", "video"]);
 
+/** Kinds that need at least one image or video (Instagram feed items). */
+const ANY_MEDIA_KINDS: Partial<Record<Platform, TargetKind[]>> = {
+  instagram: ["post", "carousel"],
+};
+
+/** Kinds whose mapping uploads photos, so a video alone is not enough. */
+const IMAGE_KINDS: Partial<Record<Platform, TargetKind[]>> = {
+  tiktok: ["post", "carousel"],
+};
+
 function plural(kind: TargetKind): string {
   return kind === "story" ? "stories" : `${kind}s`;
 }
@@ -41,6 +51,14 @@ export function validateTarget(input: ValidateTargetInput): string[] {
 
   if (VIDEO_KINDS.has(input.kind) && !input.media.some((item) => item.kind === "video")) {
     issues.push(`${label} ${plural(input.kind)} need a video.`);
+  }
+
+  if (ANY_MEDIA_KINDS[input.platform]?.includes(input.kind) && input.media.length === 0) {
+    issues.push(`${label} ${plural(input.kind)} need an image or video.`);
+  }
+
+  if (IMAGE_KINDS[input.platform]?.includes(input.kind) && !input.media.some((item) => item.kind === "image")) {
+    issues.push(`${label} ${plural(input.kind)} need an image.`);
   }
 
   const images = input.media.filter((item) => item.kind === "image").length;
