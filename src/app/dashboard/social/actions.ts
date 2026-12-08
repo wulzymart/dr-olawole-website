@@ -23,7 +23,15 @@ import {
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
 import { AiReplyError } from "@/lib/social/ai/contracts";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
-import { ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
+import { createIdea as createIdeaRecord, ideaInput, ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
+import {
+  createHashtagSet as createHashtagSetRecord,
+  createTemplate as createTemplateRecord,
+  deleteHashtagSet as deleteHashtagSetRecord,
+  deleteTemplate as deleteTemplateRecord,
+  hashtagSetInput,
+  templateInput,
+} from "@/lib/social/library";
 import {
   cancelPost,
   createPost,
@@ -416,6 +424,81 @@ export async function useIdea(id: string): Promise<SocialActionResult & { text?:
   } catch {
     return fail("Could not use the idea. Try again.");
   }
+}
+
+/** Captures one idea from the ideas page. */
+export async function createIdea(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = ideaInput.safeParse(raw);
+  if (!parsed.success) return fail(firstIssue(parsed.error));
+
+  try {
+    await createIdeaRecord(parsed.data);
+  } catch {
+    return fail("Could not save the idea. Try again.");
+  }
+  revalidatePath(IDEAS_PATH);
+  return ok("Idea saved");
+}
+
+/* ------------------------------------------------------------------ */
+/* Library: templates and hashtag sets                                 */
+/* ------------------------------------------------------------------ */
+
+export async function createTemplate(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = templateInput.safeParse(raw);
+  if (!parsed.success) return fail(firstIssue(parsed.error));
+
+  try {
+    await createTemplateRecord(parsed.data);
+  } catch {
+    return fail("Could not save the template. Try again.");
+  }
+  revalidatePath(IDEAS_PATH);
+  return ok("Template saved");
+}
+
+/** Destructive: removes a template from the library. */
+export async function deleteTemplate(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That template could not be found.");
+
+  try {
+    await deleteTemplateRecord(id);
+  } catch {
+    return fail("Could not delete the template. Try again.");
+  }
+  revalidatePath(IDEAS_PATH);
+  return ok("Template deleted");
+}
+
+export async function createHashtagSet(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = hashtagSetInput.safeParse(raw);
+  if (!parsed.success) return fail(firstIssue(parsed.error));
+
+  try {
+    await createHashtagSetRecord(parsed.data);
+  } catch {
+    return fail("Could not save the hashtag set. Try again.");
+  }
+  revalidatePath(IDEAS_PATH);
+  return ok("Hashtag set saved");
+}
+
+/** Destructive: removes a hashtag set from the library. */
+export async function deleteHashtagSet(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That hashtag set could not be found.");
+
+  try {
+    await deleteHashtagSetRecord(id);
+  } catch {
+    return fail("Could not delete the hashtag set. Try again.");
+  }
+  revalidatePath(IDEAS_PATH);
+  return ok("Hashtag set deleted");
 }
 
 /* ------------------------------------------------------------------ */

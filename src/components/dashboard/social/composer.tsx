@@ -74,6 +74,8 @@ export function Composer({
   initial,
   postId,
   locked = false,
+  initialBody,
+  initialPlatforms,
 }: {
   accounts: ComposerAccount[];
   media: MediaItem[];
@@ -84,6 +86,10 @@ export function Composer({
   postId?: string;
   /** A target already published or publishing: the post is read-only. */
   locked?: boolean;
+  /** Plain text to open a new post with, e.g. an idea's title and notes. */
+  initialBody?: string;
+  /** Platforms whose connected accounts are selected when a new post opens. */
+  initialPlatforms?: Platform[];
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -96,12 +102,16 @@ export function Composer({
       : accounts.find((item) => item.platform === channel.platform);
     return account ? [{ channel, account }] : [];
   });
+  // Channels are keyed by account id: an idea's platforms select every
+  // connected account on those platforms.
+  const initialPlatformAccountIds = (initialPlatforms ?? []).flatMap((platform) =>
+    accounts.filter((account) => account.platform === platform).map((account) => account.id));
 
-  const [master, setMaster] = useState(initial?.body ?? "");
+  const [master, setMaster] = useState(initial?.body ?? initialBody ?? "");
   const [link, setLink] = useState("");
   const [mediaIds, setMediaIds] = useState<string[]>(initial?.mediaIds ?? []);
   const [selected, setSelected] = useState<string[]>(
-    [...new Set(initialChannels.map(({ account }) => account.id))],
+    [...new Set([...initialChannels.map(({ account }) => account.id), ...initialPlatformAccountIds])],
   );
   const [overrides, setOverrides] = useState<Partial<Record<string, string>>>(
     Object.fromEntries(initialChannels.map(({ channel, account }) => [account.id, channel.content])),
