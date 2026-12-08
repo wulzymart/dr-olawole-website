@@ -60,6 +60,8 @@ export interface AnalyticsAccount {
   platform: Platform;
   provider: string | null;
   externalId: string | null;
+  /** The latest stored bucket, or null when the account was never captured. */
+  lastBucket: string | null;
 }
 
 /** The pool or an open transaction: both expose the same insert builder. */
@@ -79,11 +81,12 @@ export async function upsertAnalytics(
   db: AnalyticsDb = getDb(),
 ): Promise<void> {
   const values = metricRecord(metrics);
+  const capturedAt = new Date().toISOString();
   await db.insert(socialAnalytics)
-    .values({ target_id: targetId, bucket, metrics: values })
+    .values({ target_id: targetId, bucket, metrics: values, captured_at: capturedAt })
     .onConflictDoUpdate({
       target: [socialAnalytics.target_id, socialAnalytics.bucket],
-      set: { metrics: values },
+      set: { metrics: values, captured_at: capturedAt },
     });
 }
 
@@ -149,7 +152,7 @@ function recordFailure(id: string, error: unknown): void {
 async function listAnalyticsTargets(limit: number): Promise<AnalyticsTarget[]> {
   const db = getDb();
   const lastCapture = db
-    .select({ targetId: socialAnalytics.target_id, last: max(socialAnalytics.bucket).as("last") })
+    .select({ targetId: socialAnalytics.target_id, last: max(socialAnalytics.captured_at).as("last") })
     .from(socialAnalytics)
     .groupBy(socialAnalytics.target_id)
     .as("last_capture");
@@ -160,7 +163,7 @@ async function listAnalyticsTargets(limit: number): Promise<AnalyticsTarget[]> {
     provider: socialPostTargets.provider,
     providerPostId: socialPostTargets.provider_post_id,
     publishedAt: socialPostTargets.published_at,
-    lastBucket: lastCapture.last,
+    lastCapturedAt: lastCapture.last,
   })
     .from(socialPostTargets)
     .leftJoin(lastCapture, eq(lastCapture.targetId, socialPostTargets.id))
@@ -174,20 +177,28 @@ async function listAnalyticsTargets(limit: number): Promise<AnalyticsTarget[]> {
     provider: row.provider,
     providerPostId: row.providerPostId,
     publishedAt: row.publishedAt,
-    // A date bucket is stored; anchor it at UTC midnight for the freshness rule.
-    lastCapturedAt: row.lastBucket ? `${row.lastBucket}T00:00:00.000Z` : null,
+    lastCapturedAt: row.lastCapturedAt,
   }));
 }
 
-/** Connected accounts whose platform id lets an adapter read account metrics. */
+/** Connected accounts with their latest stored bucket, for the daily guard. */
 async function listAnalyticsAccounts(): Promise<AnalyticsAccount[]> {
-  return getDb().select({
+  const db = getDb();
+  const lastCapture = db
+    .select({ accountId: socialAccountAnalytics.account_id, last: max(socialAccountAnalytics.bucket).as("last") })
+    .from(socialAccountAnalytics)
+    .groupBy(socialAccountAnalytics.account_id)
+    .as("account_last_capture");
+
+  return db.select({
     id: socialAccounts.id,
     platform: socialAccounts.platform,
     provider: socialAccounts.provider,
     externalId: socialAccounts.external_id,
+    lastBucket: lastCapture.last,
   })
     .from(socialAccounts)
+    .leftJoin(lastCapture, eq(lastCapture.accountId, socialAccounts.id))
     .where(eq(socialAccounts.status, "connected"))
     .orderBy(asc(socialAccounts.platform), asc(socialAccounts.created_at));
 }
@@ -268,6 +279,8 @@ export async function syncAccountFollowers(
   let stored = 0;
   for (const account of await d.listAccounts()) {
     if (!account.externalId) continue;
+    // One snapshot per account per day: the bucket is already stored.
+    if (account.lastBucket && account.lastBucket >= bucket) continue;
     const adapter = d.adapterFor(account.provider, account.platform);
     if (!adapter) continue;
     try {

@@ -1,0 +1,1 @@
+ALTER TABLE "social_analytics" ADD COLUMN "captured_at" timestamp with time zone DEFAULT now() NOT NULL;

@@ -572,6 +572,7 @@ export const socialAnalytics = pgTable("social_analytics", {
   bucket: date().notNull(),
   metrics: jsonb().$type<Record<string, number>>().notNull().default({}),
   raw: jsonb(),
+  captured_at: isoTimestamp("captured_at").notNull().default(sql`now()`),
 }, (t) => [
   unique("social_analytics_target_id_bucket_key").on(t.target_id, t.bucket),
 ]);

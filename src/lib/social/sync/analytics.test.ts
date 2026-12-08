@@ -24,6 +24,13 @@ it("buckets by the site's local day", () => {
   expect(bucketFor("2026-12-01T10:00:00Z", "America/New_York")).toBe("2026-12-01");
 });
 
+it("keeps a target fresh for six hours after the real capture instant", () => {
+  const captured = { providerPostId: "p1", lastCapturedAt: "2026-12-08T05:30:00.000Z" };
+  expect(analyticsDue(captured, "2026-12-08T06:00:00.000Z")).toBe(false);
+  expect(analyticsDue(captured, "2026-12-08T11:29:59.000Z")).toBe(false);
+  expect(analyticsDue(captured, "2026-12-08T11:30:00.000Z")).toBe(true);
+});
+
 const NOW = "2026-12-08T12:00:00.000Z";
 
 function target(id: string, extra: Partial<AnalyticsTarget> = {}): AnalyticsTarget {
@@ -127,9 +134,9 @@ it("stores account followers once per day", async () => {
 
   const count = await syncAccountFollowers({
     listAccounts: async () => [
-      { id: "a1", platform: "instagram", provider: "composio", externalId: "ig-1" },
-      { id: "a2", platform: "instagram", provider: "composio", externalId: null },
-      { id: "a3", platform: "linkedin", provider: "composio", externalId: "li-1" },
+      { id: "a1", platform: "instagram", provider: "composio", externalId: "ig-1", lastBucket: null },
+      { id: "a2", platform: "instagram", provider: "composio", externalId: null, lastBucket: null },
+      { id: "a3", platform: "linkedin", provider: "composio", externalId: "li-1", lastBucket: null },
     ],
     adapterFor: (_provider, platform) => (platform === "instagram" ? engagement(analytics) : null),
     recordCall: vi.fn(),
@@ -144,6 +151,29 @@ it("stores account followers once per day", async () => {
   expect(count).toBe(1);
   expect(analytics).toHaveBeenCalledTimes(1);
   expect(upserts).toEqual([{ id: "a1", bucket: "2026-12-09", metrics: { followers: 1200 } }]);
+});
+
+it("skips an account that already has today's bucket", async () => {
+  const analytics = vi.fn(async () => ({ followers: 5 }));
+  const upsert = vi.fn();
+
+  const count = await syncAccountFollowers({
+    listAccounts: async () => [
+      { id: "a1", platform: "instagram", provider: "composio", externalId: "ig-1", lastBucket: "2026-12-09" },
+      { id: "a2", platform: "instagram", provider: "composio", externalId: "ig-2", lastBucket: "2026-12-08" },
+    ],
+    adapterFor: () => engagement(analytics),
+    recordCall: vi.fn(),
+    upsert,
+    timezone: async () => "Africa/Lagos",
+    now: () => new Date("2026-12-08T23:30:00.000Z"),
+    recordFailure: () => {},
+  });
+
+  expect(count).toBe(1);
+  expect(analytics).toHaveBeenCalledTimes(1);
+  expect(upsert).toHaveBeenCalledTimes(1);
+  expect(upsert).toHaveBeenCalledWith("a2", "2026-12-09", { followers: 5 });
 });
 
 it("stores only numeric metrics for one target and bucket", async () => {
@@ -162,6 +192,13 @@ it("stores only numeric metrics for one target and bucket", async () => {
 
   await upsertAnalytics("t1", "2026-12-08", { likes: 2, reach: undefined, comments: Number.NaN }, db as never);
 
-  expect(rows).toEqual([{ target_id: "t1", bucket: "2026-12-08", metrics: { likes: 2 } }]);
-  expect(conflicts[0]).toMatchObject({ set: { metrics: { likes: 2 } } });
+  expect(rows[0]).toMatchObject({
+    target_id: "t1",
+    bucket: "2026-12-08",
+    metrics: { likes: 2 },
+    captured_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+  });
+  expect(conflicts[0]).toMatchObject({
+    set: { metrics: { likes: 2 }, captured_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+  });
 });
