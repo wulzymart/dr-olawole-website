@@ -430,6 +430,8 @@ export const keywordResearchCache = pgTable("keyword_research_cache", {
 type SocialProvider = "composio" | "direct";
 type SocialSource = "dashboard" | "api" | "mcp" | "article" | "assistant" | "rss";
 type IdeaStatus = "inbox" | "used" | "archived";
+type InboxKind = "comment" | "dm" | "mention" | "review";
+type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
 
 const inList = (values: readonly string[]) =>
   sql.join(values.map((value) => sql.raw(`'${value}'`)), sql`, `);
@@ -563,6 +565,93 @@ export const socialHashtagSets = pgTable("social_hashtag_sets", {
   created_at: createdAt(),
   updated_at: updatedAt(),
 });
+
+export const socialAnalytics = pgTable("social_analytics", {
+  id: uuid().primaryKey().defaultRandom(),
+  target_id: uuid().notNull().references(() => socialPostTargets.id, { onDelete: "cascade" }),
+  bucket: date().notNull(),
+  metrics: jsonb().$type<Record<string, number>>().notNull().default({}),
+  raw: jsonb(),
+}, (t) => [
+  unique("social_analytics_target_id_bucket_key").on(t.target_id, t.bucket),
+]);
+
+export const socialAccountAnalytics = pgTable("social_account_analytics", {
+  id: uuid().primaryKey().defaultRandom(),
+  account_id: uuid().notNull().references(() => socialAccounts.id, { onDelete: "cascade" }),
+  bucket: date().notNull(),
+  metrics: jsonb().$type<Record<string, number>>().notNull().default({}),
+  raw: jsonb(),
+}, (t) => [
+  unique("social_account_analytics_account_id_bucket_key").on(t.account_id, t.bucket),
+]);
+
+export const socialExternalPosts = pgTable("social_external_posts", {
+  id: uuid().primaryKey().defaultRandom(),
+  account_id: uuid().references(() => socialAccounts.id, { onDelete: "set null" }),
+  platform: text().$type<Platform>().notNull(),
+  external_id: text().notNull(),
+  body: text().notNull().default(""),
+  media: jsonb().$type<unknown[]>().notNull().default([]),
+  permalink: text(),
+  published_at: isoTimestamp(),
+  metrics: jsonb().$type<Record<string, number>>().notNull().default({}),
+  fetched_at: isoTimestamp("fetched_at").notNull().default(sql`now()`),
+}, (t) => [
+  unique("social_external_posts_platform_external_id_key").on(t.platform, t.external_id),
+  check("social_external_posts_platform_check", sql`${t.platform} in (${inList(PLATFORMS)})`),
+]);
+
+export const socialInboxItems = pgTable("social_inbox_items", {
+  id: uuid().primaryKey().defaultRandom(),
+  account_id: uuid().notNull().references(() => socialAccounts.id, { onDelete: "cascade" }),
+  platform: text().$type<Platform>().notNull(),
+  kind: text().$type<InboxKind>().notNull(),
+  external_id: text().notNull(),
+  author_name: text().notNull().default(""),
+  author_avatar: text(),
+  body: text().notNull().default(""),
+  permalink: text(),
+  parent_external_id: text(),
+  received_at: isoTimestamp(),
+  read: boolean().notNull().default(false),
+  replied_at: isoTimestamp(),
+  reply_body: text(),
+  metadata: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+}, (t) => [
+  unique("social_inbox_items_platform_external_id_key").on(t.platform, t.external_id),
+  index("social_inbox_items_received_at_idx").on(t.received_at.desc()),
+  check("social_inbox_items_platform_check", sql`${t.platform} in (${inList(PLATFORMS)})`),
+  check("social_inbox_items_kind_check", sql`${t.kind} in ('comment', 'dm', 'mention', 'review')`),
+]);
+
+// The secret itself is only ever stored encrypted; the column holds ciphertext.
+export const socialWebhooks = pgTable("social_webhooks", {
+  id: uuid().primaryKey().defaultRandom(),
+  url: text().notNull(),
+  secret_ciphertext: text().notNull(),
+  events: text().array().notNull().default(sql`'{}'`),
+  active: boolean().notNull().default(true),
+  last_delivery_at: isoTimestamp(),
+  last_status: integer(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+});
+
+export const socialWebhookDeliveries = pgTable("social_webhook_deliveries", {
+  id: uuid().primaryKey().defaultRandom(),
+  webhook_id: uuid().notNull().references(() => socialWebhooks.id, { onDelete: "cascade" }),
+  event: text().notNull(),
+  payload: jsonb().$type<Record<string, unknown>>().notNull(),
+  status: text().$type<WebhookDeliveryStatus>().notNull().default("pending"),
+  attempts: integer().notNull().default(0),
+  last_error: text(),
+  created_at: createdAt(),
+  delivered_at: isoTimestamp(),
+}, (t) => [
+  index("social_webhook_deliveries_status_created_at_idx").on(t.status, t.created_at),
+  check("social_webhook_deliveries_status_check", sql`${t.status} in ('pending', 'delivered', 'failed')`),
+]);
 
 export const providerUsage = pgTable("provider_usage", {
   provider: text().notNull(),
