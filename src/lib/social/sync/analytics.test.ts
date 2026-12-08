@@ -1,0 +1,167 @@
+import { expect, it, vi } from "vitest";
+import type { EngagementAdapter, MetricSnapshot } from "../adapters/types";
+import {
+  analyticsDue,
+  bucketFor,
+  syncAccountFollowers,
+  syncTargetAnalytics,
+  upsertAnalytics,
+  type AnalyticsTarget,
+} from "./analytics";
+
+vi.mock("server-only", () => ({}));
+
+it("refreshes a published target at most every six hours", () => {
+  const now = "2026-12-08T12:00:00.000Z";
+  expect(analyticsDue({ providerPostId: "p1", lastCapturedAt: null }, now)).toBe(true);
+  expect(analyticsDue({ providerPostId: "p1", lastCapturedAt: "2026-12-08T09:00:00.000Z" }, now)).toBe(false);
+  expect(analyticsDue({ providerPostId: "p1", lastCapturedAt: "2026-12-08T05:00:00.000Z" }, now)).toBe(true);
+  expect(analyticsDue({ providerPostId: null, lastCapturedAt: null }, now)).toBe(false);
+});
+
+it("buckets by the site's local day", () => {
+  expect(bucketFor("2026-12-01T23:30:00Z", "Africa/Lagos")).toBe("2026-12-02");
+  expect(bucketFor("2026-12-01T10:00:00Z", "America/New_York")).toBe("2026-12-01");
+});
+
+const NOW = "2026-12-08T12:00:00.000Z";
+
+function target(id: string, extra: Partial<AnalyticsTarget> = {}): AnalyticsTarget {
+  return {
+    id,
+    platform: "x",
+    provider: "composio",
+    providerPostId: `p-${id}`,
+    publishedAt: "2026-12-08T08:00:00.000Z",
+    lastCapturedAt: null,
+    ...extra,
+  };
+}
+
+function engagement(analytics: EngagementAdapter["analytics"]): EngagementAdapter {
+  return { analytics, inboxKinds: () => [], listInbox: async () => [] };
+}
+
+it("refreshes due targets into the site-local bucket and meters the call", async () => {
+  const upserts: { id: string; bucket: string; metrics: MetricSnapshot }[] = [];
+  const calls: (string | null)[] = [];
+  const results: unknown[] = [];
+
+  const outcome = await syncTargetAnalytics(10, {
+    listTargets: async (limit) => {
+      expect(limit).toBe(10);
+      return [target("t1")];
+    },
+    adapterFor: () =>
+      engagement(async (result) => {
+        results.push(result);
+        return { likes: 3, impressions: 10 };
+      }),
+    recordCall: async (provider) => {
+      calls.push(provider);
+    },
+    upsert: async (id, bucket, metrics) => {
+      upserts.push({ id, bucket, metrics });
+    },
+    timezone: async () => "Africa/Lagos",
+    now: () => new Date("2026-12-08T23:30:00.000Z"),
+    recordFailure: () => {},
+  });
+
+  expect(outcome).toEqual({ refreshed: 1, skipped: 0 });
+  expect(results).toEqual([{ providerPostId: "p-t1", publishedAt: "2026-12-08T08:00:00.000Z" }]);
+  expect(upserts).toEqual([{ id: "t1", bucket: "2026-12-09", metrics: { likes: 3, impressions: 10 } }]);
+  expect(calls).toEqual(["composio"]);
+});
+
+it("skips targets that are not due or have no engagement adapter", async () => {
+  const upsert = vi.fn();
+  const outcome = await syncTargetAnalytics(5, {
+    listTargets: async () => [
+      target("fresh", { lastCapturedAt: "2026-12-08T10:00:00.000Z" }),
+      target("unsupported", { platform: "linkedin" }),
+    ],
+    adapterFor: (_provider, platform) =>
+      platform === "x" ? engagement(async () => ({ likes: 1 })) : null,
+    recordCall: vi.fn(),
+    upsert,
+    timezone: async () => "UTC",
+    now: () => new Date(NOW),
+    recordFailure: () => {},
+  });
+
+  expect(outcome).toEqual({ refreshed: 0, skipped: 2 });
+  expect(upsert).not.toHaveBeenCalled();
+});
+
+it("records a failure without aborting the rest of the batch", async () => {
+  const failures: string[] = [];
+  const upserted: string[] = [];
+
+  const outcome = await syncTargetAnalytics(5, {
+    listTargets: async () => [target("bad"), target("good")],
+    adapterFor: () =>
+      engagement(async (result) => {
+        if (result.providerPostId === "p-bad") throw new Error("rate limited");
+        return { likes: 1 };
+      }),
+    recordCall: vi.fn(),
+    upsert: async (id) => {
+      upserted.push(id);
+    },
+    timezone: async () => "UTC",
+    now: () => new Date(NOW),
+    recordFailure: (id) => {
+      failures.push(id);
+    },
+  });
+
+  expect(outcome).toEqual({ refreshed: 1, skipped: 1 });
+  expect(failures).toEqual(["bad"]);
+  expect(upserted).toEqual(["good"]);
+});
+
+it("stores account followers once per day", async () => {
+  const upserts: { id: string; bucket: string; metrics: MetricSnapshot }[] = [];
+  const analytics = vi.fn(async () => ({ followers: 1200 }));
+
+  const count = await syncAccountFollowers({
+    listAccounts: async () => [
+      { id: "a1", platform: "instagram", provider: "composio", externalId: "ig-1" },
+      { id: "a2", platform: "instagram", provider: "composio", externalId: null },
+      { id: "a3", platform: "linkedin", provider: "composio", externalId: "li-1" },
+    ],
+    adapterFor: (_provider, platform) => (platform === "instagram" ? engagement(analytics) : null),
+    recordCall: vi.fn(),
+    upsert: async (id, bucket, metrics) => {
+      upserts.push({ id, bucket, metrics });
+    },
+    timezone: async () => "Africa/Lagos",
+    now: () => new Date("2026-12-08T23:30:00.000Z"),
+    recordFailure: () => {},
+  });
+
+  expect(count).toBe(1);
+  expect(analytics).toHaveBeenCalledTimes(1);
+  expect(upserts).toEqual([{ id: "a1", bucket: "2026-12-09", metrics: { followers: 1200 } }]);
+});
+
+it("stores only numeric metrics for one target and bucket", async () => {
+  const rows: Record<string, unknown>[] = [];
+  const conflicts: Record<string, unknown>[] = [];
+  const db = {
+    insert: () => ({
+      values: (row: Record<string, unknown>) => ({
+        onConflictDoUpdate: async (options: Record<string, unknown>) => {
+          rows.push(row);
+          conflicts.push(options);
+        },
+      }),
+    }),
+  };
+
+  await upsertAnalytics("t1", "2026-12-08", { likes: 2, reach: undefined, comments: Number.NaN }, db as never);
+
+  expect(rows).toEqual([{ target_id: "t1", bucket: "2026-12-08", metrics: { likes: 2 } }]);
+  expect(conflicts[0]).toMatchObject({ set: { metrics: { likes: 2 } } });
+});
