@@ -21,6 +21,7 @@ import {
 } from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
+import { ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
 import {
   cancelPost,
   createPost,
@@ -390,4 +391,25 @@ export async function revokeApiKey(id: string): Promise<ApiKeyActionResult> {
   }
   revalidatePath(DEVELOPER_PATH);
   return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* Ideas                                                              */
+/* ------------------------------------------------------------------ */
+
+const IDEAS_PATH = "/dashboard/social/ideas";
+
+/** Marks an idea used and hands its plain text to the composer. */
+export async function useIdea(id: string): Promise<SocialActionResult & { text?: string }> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That idea could not be found.");
+
+  try {
+    const idea = await markIdeaUsed(id);
+    if (!idea) return fail("That idea could not be found.");
+    revalidatePath(IDEAS_PATH);
+    return { ok: true, message: "Idea ready in the composer", text: ideaToComposerText(idea) };
+  } catch {
+    return fail("Could not use the idea. Try again.");
+  }
 }

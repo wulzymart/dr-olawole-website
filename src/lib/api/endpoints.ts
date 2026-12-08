@@ -38,6 +38,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
   { method: "PATCH", path: "/articles/{id}", scope: "articles:write", summary: "Edit an article." },
   { method: "DELETE", path: "/articles/{id}", scope: "articles:write", summary: "Delete an article." },
   { method: "POST", path: "/articles/{id}/publish", scope: "articles:write", summary: "Publish an article." },
+  { method: "GET", path: "/ideas", scope: "ideas:read", summary: "List the idea backlog." },
+  { method: "POST", path: "/ideas", scope: "ideas:write", summary: "Capture an idea." },
   { method: "GET", path: "/media", scope: "media:read", summary: "List uploaded media." },
   { method: "POST", path: "/media", scope: "media:write", summary: "Upload a media file." },
   { method: "POST", path: "/media/import", scope: "media:write", summary: "Import media from a public URL." },

@@ -17,6 +17,7 @@ import { fetchImportCandidate } from "@/lib/media/import";
 import { completeUpload, initiateUpload, listEditorialMedia, receiveUpload } from "@/lib/media/storage";
 import { toPlainText } from "@/lib/sanitize";
 import { listAccounts } from "@/lib/social/accounts";
+import { createIdea, IDEA_STATUSES, ideaInput, ideaJson, listIdeas } from "@/lib/social/ideas";
 import {
   calendarEnd,
   calendarRangeDays,
@@ -68,6 +69,10 @@ const mediaListInput = z.object({
 const mediaImportInput = z.object({
   url: z.string().trim().min(1).max(2048),
   alt: z.string().trim().max(200).default(""),
+});
+
+const ideaListInput = z.object({
+  status: z.enum(IDEA_STATUSES).optional(),
 });
 
 /** The public JSON for a post, matching the REST document (internal columns stay in). */
@@ -280,6 +285,36 @@ export const studioTools: McpTool[] = [
         action: "post.cancel",
         resource: "post",
         resourceId: id,
+        ip: ctx.ip,
+      });
+      return { id };
+    },
+  },
+  {
+    name: "ideas_list",
+    description: "List the idea backlog, newest first, optionally filtered by status.",
+    scope: "ideas:read",
+    input: ideaListInput,
+    run: async (args) => {
+      const { status } = ideaListInput.parse(args);
+      const ideas = await listIdeas(status);
+      return { ideas: ideas.map(ideaJson) };
+    },
+  },
+  {
+    name: "ideas_create",
+    description: "Capture an idea with notes, platforms and tags.",
+    scope: "ideas:write",
+    input: ideaInput,
+    run: async (args, ctx) => {
+      const input = ideaInput.parse(args);
+      const { id } = await createIdea(input);
+      await audit({
+        actor: `mcp:${ctx.prefix}`,
+        action: "idea.create",
+        resource: "idea",
+        resourceId: id,
+        detail: { platforms: input.platforms.length },
         ip: ctx.ip,
       });
       return { id };
