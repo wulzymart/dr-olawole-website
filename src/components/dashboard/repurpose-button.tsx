@@ -9,9 +9,9 @@ import { repurposeArticle } from "@/app/dashboard/social/actions";
 
 /**
  * Turns a published article into social drafts on the calendar. The action
- * refuses unpublished articles, so no extra guard is needed here.
+ * refuses unpublished articles too, so the button is disabled until then.
  */
-export function RepurposeButton({ articleId }: { articleId: string }) {
+export function RepurposeButton({ articleId, published }: { articleId: string; published: boolean }) {
   const [pending, start] = useTransition();
   const [created, setCreated] = useState(0);
 
@@ -29,10 +29,11 @@ export function RepurposeButton({ articleId }: { articleId: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button type="button" variant="outline" disabled={pending} onClick={run}>
+      <Button type="button" variant="outline" disabled={pending || !published} onClick={run}>
         {pending ? <Loader2 className="animate-spin" /> : <Share2 />}
         {pending ? "Drafting social posts…" : "Repurpose for social"}
       </Button>
+      {!published && <p className="text-sm text-muted-foreground">Publish the article first.</p>}
       {created > 0 && (
         <Link
           href="/dashboard/social"

@@ -19,7 +19,7 @@ export default async function EditArticle({ params }: { params: Promise<{ id: st
   return (
     <>
       <PageHeader title="Edit article">
-        <RepurposeButton articleId={data.id} />
+        <RepurposeButton articleId={data.id} published={data.status === "published"} />
       </PageHeader>
       <PostEditor key={data.id} post={data} categories={categories} />
     </>

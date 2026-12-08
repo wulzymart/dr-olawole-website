@@ -1,10 +1,11 @@
 import "server-only";
 import { getArticle } from "@/lib/articles/service";
+import { getDb } from "@/lib/db";
 import { toPlainText } from "@/lib/sanitize";
 import { AiReplyError, clampToLimit, type AiAction } from "./ai/contracts";
 import { generateSocialAi } from "./ai/generate";
 import type { PostInput } from "./inputs";
-import { createPost, StudioError, type CreatePostOptions, type PostSource } from "./posts";
+import { createPost, StudioError, type CreatePostOptions, type DbHandle, type PostSource } from "./posts";
 import type { Platform, TargetKind } from "./types";
 
 /** Longest article body the AI contract accepts. */
@@ -32,7 +33,7 @@ export type RepurposeAction = Extract<AiAction, { action: "repurpose" }>;
 export interface RepurposeDeps {
   loadArticle?: (id: string) => Promise<RepurposeArticle | null>;
   generate?: (action: RepurposeAction) => Promise<RepurposeDraft[]>;
-  createPost?: (input: PostInput, source: PostSource, options: CreatePostOptions) => Promise<{ id: string }>;
+  createPost?: (input: PostInput, source: PostSource, options: CreatePostOptions, db: DbHandle) => Promise<{ id: string }>;
 }
 
 async function generateDrafts(action: RepurposeAction): Promise<RepurposeDraft[]> {
@@ -43,7 +44,8 @@ async function generateDrafts(action: RepurposeAction): Promise<RepurposeDraft[]
 
 /**
  * Turns a published article into one draft post per AI draft, each linked to
- * the article and left unscheduled so it can be scheduled on its own.
+ * the article and left unscheduled so it can be scheduled on its own. All
+ * posts are written in one transaction: a failure keeps none of them.
  */
 export async function articleToSocialDrafts(
   articleId: string,
@@ -64,23 +66,26 @@ export async function articleToSocialDrafts(
     text: clampToLimit(toPlainText(article.content_html), REPURPOSE_TEXT_LIMIT),
   });
 
-  const postIds: string[] = [];
-  for (const draft of drafts) {
-    const { id } = await savePost({
-      title: article.title,
-      body: draft.content,
-      linkUrl: null,
-      scheduledAt: null,
-      tags: [],
-      targets: [{
-        platform: draft.platform,
-        kind: draft.kind,
-        content: draft.content,
-        mediaIds: [],
-        options: {},
-      }],
-    }, "article", { articleId: article.id });
-    postIds.push(id);
-  }
+  const postIds = await getDb().transaction(async (tx) => {
+    const ids: string[] = [];
+    for (const draft of drafts) {
+      const { id } = await savePost({
+        title: article.title,
+        body: draft.content,
+        linkUrl: null,
+        scheduledAt: null,
+        tags: [],
+        targets: [{
+          platform: draft.platform,
+          kind: draft.kind,
+          content: draft.content,
+          mediaIds: [],
+          options: {},
+        }],
+      }, "article", { articleId: article.id }, tx);
+      ids.push(id);
+    }
+    return ids;
+  });
   return { postIds };
 }

@@ -51,7 +51,7 @@ const WORKER_LAST_RUN_KEY = "social_worker_last_run";
 type AccountRow = Pick<typeof socialAccounts.$inferSelect, "id" | "platform" | "provider">;
 
 /** The pool or an open transaction: both expose the same query builders. */
-type DbHandle = Pick<ReturnType<typeof getDb>, "select" | "insert">;
+export type DbHandle = Pick<ReturnType<typeof getDb>, "select" | "insert">;
 
 interface ResolvedTarget {
   platform: Platform;
@@ -93,8 +93,8 @@ async function insertPostMedia(db: DbHandle, postId: string, targets: { mediaIds
 }
 
 /** Finds the post a previous request stored under this idempotency key, if any. */
-async function findByIdempotencyKey(key: string): Promise<{ id: string } | null> {
-  const [post] = await getDb().select({ id: socialPosts.id }).from(socialPosts)
+async function findByIdempotencyKey(key: string, db: DbHandle = getDb()): Promise<{ id: string } | null> {
+  const [post] = await db.select({ id: socialPosts.id }).from(socialPosts)
     .where(eq(socialPosts.idempotency_key, key)).limit(1);
   return post ?? null;
 }
@@ -110,22 +110,24 @@ export async function createPost(
   input: PostInput,
   source: PostSource = "dashboard",
   options: CreatePostOptions = {},
+  /** The pool, or the transaction that should own every write of this create. */
+  db: DbHandle = getDb(),
 ): Promise<{ id: string }> {
   const data = postInput.parse(input);
   const idempotencyKey = options.idempotencyKey;
 
   if (idempotencyKey) {
-    const existing = await findByIdempotencyKey(idempotencyKey);
+    const existing = await findByIdempotencyKey(idempotencyKey, db);
     if (existing) return existing;
   }
 
-  const targets = await resolveTargets(getDb(), data.targets);
+  const targets = await resolveTargets(db, data.targets);
   const scheduledAt = data.scheduledAt;
   const status: "scheduled" | "draft" = scheduledAt ? "scheduled" : "draft";
 
   let postId: string;
   try {
-    const [post] = await getDb().insert(socialPosts).values({
+    const [post] = await db.insert(socialPosts).values({
       title: data.title,
       body: data.body,
       link_url: data.linkUrl,
@@ -141,13 +143,13 @@ export async function createPost(
     // Two requests with the same key raced: the other one inserted first, so
     // the unique constraint fired. Return what it created.
     if (idempotencyKey && postgresCode(error) === "23505") {
-      const existing = await findByIdempotencyKey(idempotencyKey);
+      const existing = await findByIdempotencyKey(idempotencyKey, db);
       if (existing) return existing;
     }
     throw error;
   }
 
-  await getDb().insert(socialPostTargets).values(targets.map((target) => ({
+  await db.insert(socialPostTargets).values(targets.map((target) => ({
     post_id: postId,
     account_id: target.accountId,
     platform: target.platform,
@@ -159,7 +161,7 @@ export async function createPost(
     scheduled_at: scheduledAt,
     provider: target.provider,
   })));
-  await insertPostMedia(getDb(), postId, targets);
+  await insertPostMedia(db, postId, targets);
 
   return { id: postId };
 }
