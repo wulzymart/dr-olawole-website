@@ -595,3 +595,30 @@ export const auditEvents = pgTable("audit_events", {
   ip: text(),
   created_at: createdAt(),
 }, (t) => [index("audit_events_created_at_idx").on(t.created_at.desc())]);
+
+// --- Assistant ---
+
+export const assistantConversations = pgTable("assistant_conversations", {
+  id: uuid().primaryKey().defaultRandom(),
+  title: text().notNull().default("New conversation"),
+  hermes_session_id: text(),
+  hermes_session_key: text().notNull().unique(),
+  model: text(),
+  archived: boolean().notNull().default(false),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+});
+
+export const assistantMessages = pgTable("assistant_messages", {
+  id: uuid().primaryKey().defaultRandom(),
+  conversation_id: uuid().notNull().references(() => assistantConversations.id, { onDelete: "cascade" }),
+  role: text().notNull(),
+  content: text().notNull().default(""),
+  parts: jsonb().notNull().default([]),
+  hermes_run_id: text(),
+  idempotency_key: text().unique(),
+  created_at: createdAt(),
+}, (t) => [
+  index("assistant_messages_conversation_created_at_idx").on(t.conversation_id, t.created_at),
+  check("assistant_messages_role_check", sql`${t.role} in ('user', 'assistant', 'system', 'tool')`),
+]);
