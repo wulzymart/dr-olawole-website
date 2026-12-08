@@ -4,6 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
+import { AiCompletionError } from "@/lib/ai/complete";
 import { apiKeyInput } from "@/lib/api/key-input";
 import { createApiKeyRecord, revokeApiKeyRecord } from "@/lib/api/key-service";
 import { requireAdmin } from "@/lib/auth";
@@ -20,6 +21,7 @@ import {
   setAccountExternalId,
 } from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
+import { AiReplyError } from "@/lib/social/ai/contracts";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
 import { ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
 import {
@@ -32,6 +34,7 @@ import {
   StudioError,
   updatePost,
 } from "@/lib/social/posts";
+import { articleToSocialDrafts } from "@/lib/social/repurpose";
 
 export type SocialActionResult =
   | { ok: true; message?: string; url?: string }
@@ -411,5 +414,32 @@ export async function useIdea(id: string): Promise<SocialActionResult & { text?:
     return { ok: true, message: "Idea ready in the composer", text: ideaToComposerText(idea) };
   } catch {
     return fail("Could not use the idea. Try again.");
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Articles                                                           */
+/* ------------------------------------------------------------------ */
+
+export type RepurposeActionResult = SocialActionResult & { postIds?: string[] };
+
+/**
+ * Turns a published article into draft social posts, one per generated
+ * draft. Nothing is published: every post lands in the calendar as a draft.
+ */
+export async function repurposeArticle(id: string): Promise<RepurposeActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That article could not be found.");
+
+  try {
+    const { postIds } = await articleToSocialDrafts(id);
+    revalidatePath(CALENDAR_PATH);
+    const count = postIds.length;
+    return { ok: true, message: `${count} social draft${count === 1 ? "" : "s"} created`, postIds };
+  } catch (error) {
+    if (error instanceof StudioError || error instanceof AiCompletionError || error instanceof AiReplyError) {
+      return fail(error.message);
+    }
+    return fail("Could not draft social posts from this article. Try again.");
   }
 }

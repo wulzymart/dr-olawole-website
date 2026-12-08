@@ -20,6 +20,18 @@ it("describes the output contract in every prompt", () => {
   expect(request.messages.at(-1)!.content).toContain("parts");
 });
 
+it("puts the article title and text in the repurpose prompt", () => {
+  const request = promptFor({
+    action: "repurpose",
+    articleId: "11111111-1111-4111-8111-111111111111",
+    title: "Sleep and blood pressure",
+    text: "Short nights raise it.",
+  });
+  const prompt = request.messages.at(-1)!.content;
+  expect(prompt).toContain("Sleep and blood pressure");
+  expect(prompt).toContain("Short nights raise it.");
+});
+
 it("makes one attempt and lets provider errors through", async () => {
   const complete = vi.fn(async (_request: CompleteRequest): Promise<string> => {
     throw new AiCompletionError("The provider is down.", 502);

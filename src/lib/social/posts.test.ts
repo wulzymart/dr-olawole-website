@@ -306,6 +306,16 @@ it("reports an ambiguous account choice as a 400 client error", async () => {
   } satisfies Partial<StudioError>);
 });
 
+it("links a repurposed post to its article", async () => {
+  const { inserts } = mockDb({ accounts: [ACCOUNT] });
+  const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });
+
+  await createPost(input, "article", { articleId: "11111111-1111-4111-8111-111111111111" });
+
+  const post = inserts.find((entry) => entry.table === "social_posts")!.values as Record<string, unknown>;
+  expect(post).toMatchObject({ article_id: "11111111-1111-4111-8111-111111111111", source: "article" });
+});
+
 it("replays a create with the same idempotency key", async () => {
   const { inserts } = mockDb({ accounts: [ACCOUNT], postReads: [undefined, { id: "post-1" }] });
   const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });

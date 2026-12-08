@@ -102,6 +102,8 @@ async function findByIdempotencyKey(key: string): Promise<{ id: string } | null>
 export interface CreatePostOptions {
   /** A client-chosen key: a replay returns the post the first request created. */
   idempotencyKey?: string;
+  /** The article this post was repurposed from. */
+  articleId?: string;
 }
 
 export async function createPost(
@@ -131,6 +133,7 @@ export async function createPost(
       scheduled_at: scheduledAt,
       source,
       tags: data.tags,
+      article_id: options.articleId ?? null,
       idempotency_key: idempotencyKey ?? null,
     }).returning({ id: socialPosts.id });
     postId = post.id;

@@ -56,7 +56,7 @@ function content(action: AiAction): string {
     case "seo":
       return `Title:\n${action.title}\n\nBody:\n${action.body}`;
     case "repurpose":
-      return `Article ID: ${action.articleId}`;
+      return `Title:\n${action.title}\n\nArticle:\n${action.text}`;
     case "expand":
       return `Post ID: ${action.postId}`;
     default:

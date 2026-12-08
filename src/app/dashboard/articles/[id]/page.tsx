@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db";
 import { posts } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { RepurposeButton } from "@/components/dashboard/repurpose-button";
 import { PostEditor } from "@/components/dashboard/post-editor";
 
 export default async function EditArticle({ params }: { params: Promise<{ id: string }> }) {
@@ -17,7 +18,9 @@ export default async function EditArticle({ params }: { params: Promise<{ id: st
   const categories = cats.flatMap(({ category }) => category ? [category] : []);
   return (
     <>
-      <PageHeader title="Edit article" />
+      <PageHeader title="Edit article">
+        <RepurposeButton articleId={data.id} />
+      </PageHeader>
       <PostEditor key={data.id} post={data} categories={categories} />
     </>
   );

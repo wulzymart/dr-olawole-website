@@ -23,7 +23,12 @@ export const aiActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("carousel"), text: promptText(8_000), platform }),
   z.object({ action: z.literal("hashtags"), text: promptText(4_000), platform }),
   z.object({ action: z.literal("seo"), title: promptText(300), body: promptText(20_000) }),
-  z.object({ action: z.literal("repurpose"), articleId: z.uuid() }),
+  z.object({
+    action: z.literal("repurpose"),
+    articleId: z.uuid(),
+    title: z.string().max(300),
+    text: z.string().max(20_000),
+  }),
   z.object({ action: z.literal("expand"), postId: z.uuid() }),
 ]);
 
