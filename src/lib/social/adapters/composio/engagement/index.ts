@@ -1,4 +1,3 @@
-import { linkedin } from "./linkedin";
 import { facebook, instagram } from "./meta";
 import { threads } from "./threads";
 import { tiktok } from "./tiktok";
@@ -11,7 +10,7 @@ export const INSIGHT_MAPPINGS: InsightMappings = {
   youtube,
   facebook,
   instagram,
-  linkedin,
+  linkedin: {},
   tiktok,
   x,
   threads,

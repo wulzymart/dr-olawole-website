@@ -27,10 +27,13 @@ function shareStatistics(value: unknown): MetricSnapshot {
   return metrics;
 }
 
+// Not registered in INSIGHT_MAPPINGS yet: LINKEDIN_GET_SHARE_STATS is
+// organization-scoped and needs an organization URN, while a PublishResult
+// carries a share/post id and InsightMapping.input receives nothing else.
+// Register this once a share-scoped stats tool exists or the contract exposes
+// the account's author URN.
 const post: InsightMapping = {
   tool: COMPOSIO_TOOLS.linkedin.shareStats,
-  // Share statistics are organization-scoped; the stored provider id is the
-  // only identifier the mapping contract receives.
   input: (result) => ({ organizational_entity: result.providerPostId }),
   metrics: shareStatistics,
 };

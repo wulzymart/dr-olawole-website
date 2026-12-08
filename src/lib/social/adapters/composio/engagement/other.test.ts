@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { INSIGHT_MAPPINGS } from "./index";
+import { linkedin } from "./linkedin";
 
 it("normalizes X public metrics", () => {
   expect(INSIGHT_MAPPINGS.x.post!.metrics({ data: { public_metrics: { impression_count: 50, like_count: 4, reply_count: 1, retweet_count: 2 } } }))
@@ -7,8 +8,12 @@ it("normalizes X public metrics", () => {
 });
 
 it("normalizes LinkedIn share statistics", () => {
-  expect(INSIGHT_MAPPINGS.linkedin.post!.metrics({ elements: [{ totalShareStatistics: { impressionCount: 80, likeCount: 3, commentCount: 1 } }] }))
+  expect(linkedin.post!.metrics({ elements: [{ totalShareStatistics: { impressionCount: 80, likeCount: 3, commentCount: 1 } }] }))
     .toEqual({ impressions: 80, likes: 3, comments: 1 });
+});
+
+it("does not register the organization-scoped LinkedIn mapping", () => {
+  expect(INSIGHT_MAPPINGS.linkedin).toEqual({});
 });
 
 it("normalizes Threads post insights", () => {
