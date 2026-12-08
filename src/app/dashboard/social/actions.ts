@@ -35,6 +35,7 @@ import {
   updatePost,
 } from "@/lib/social/posts";
 import { articleToSocialDrafts } from "@/lib/social/repurpose";
+import { socialPostToArticleDraft } from "@/lib/social/expand";
 
 export type SocialActionResult =
   | { ok: true; message?: string; url?: string }
@@ -441,5 +442,31 @@ export async function repurposeArticle(id: string): Promise<RepurposeActionResul
       return fail(error.message);
     }
     return fail("Could not draft social posts from this article. Try again.");
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Expand                                                             */
+/* ------------------------------------------------------------------ */
+
+export type ExpandActionResult = SocialActionResult & { articleId?: string };
+
+/**
+ * Expands a saved social post into an article draft. Nothing is published:
+ * the article opens in the editor as a draft for review.
+ */
+export async function expandSocialPost(id: string): Promise<ExpandActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That post could not be found.");
+
+  try {
+    const { articleId } = await socialPostToArticleDraft(id);
+    revalidatePath("/dashboard/articles");
+    return { ok: true, message: "Article draft created", articleId };
+  } catch (error) {
+    if (error instanceof StudioError || error instanceof AiCompletionError || error instanceof AiReplyError) {
+      return fail(error.message);
+    }
+    return fail("Could not expand this post into an article. Try again.");
   }
 }

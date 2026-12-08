@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DateTime } from "luxon";
 import { toast } from "sonner";
-import { Check, Copy, Loader2, Sparkles, Wand2, X } from "lucide-react";
+import { Check, Copy, FileText, Loader2, Sparkles, Wand2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { createSocialPost, cancelSocialPost, deleteSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
+import { createSocialPost, cancelSocialPost, deleteSocialPost, expandSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
 import { publishableKinds } from "@/lib/social/capabilities";
 import { buildTargets } from "@/lib/social/composer";
 import { resolveTargetContent, validateTarget } from "@/lib/social/content";
@@ -352,6 +352,20 @@ export function Composer({
       }
       toast.success(result.message ?? "Post deleted");
       router.push("/dashboard/social");
+    });
+  }
+
+  /** Turns the saved post into a draft article and opens it in the article editor. */
+  function expand() {
+    if (!postId) return;
+    start(async () => {
+      const result = await expandSocialPost(postId);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(result.message ?? "Article draft created");
+      if (result.articleId) router.push(`/dashboard/articles/${result.articleId}`);
     });
   }
 
@@ -691,6 +705,9 @@ export function Composer({
                 </Button>
                 <Button type="button" variant="coral" disabled={pending} onClick={() => submit("now")}>
                   Publish now
+                </Button>
+                <Button type="button" variant="outline" disabled={pending} onClick={expand}>
+                  <FileText /> Expand into article
                 </Button>
                 <Button type="button" variant="destructive" disabled={pending} onClick={cancel}>
                   Cancel post

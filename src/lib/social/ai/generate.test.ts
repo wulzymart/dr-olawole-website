@@ -32,6 +32,15 @@ it("puts the article title and text in the repurpose prompt", () => {
   expect(prompt).toContain("Short nights raise it.");
 });
 
+it("puts the post text in the expand prompt", () => {
+  const request = promptFor({
+    action: "expand",
+    postId: "11111111-1111-4111-8111-111111111111",
+    text: "Short nights raise blood pressure.",
+  });
+  expect(request.messages.at(-1)!.content).toContain("Short nights raise blood pressure.");
+});
+
 it("makes one attempt and lets provider errors through", async () => {
   const complete = vi.fn(async (_request: CompleteRequest): Promise<string> => {
     throw new AiCompletionError("The provider is down.", 502);

@@ -29,7 +29,7 @@ export const aiActionSchema = z.discriminatedUnion("action", [
     title: z.string().max(300),
     text: z.string().max(20_000),
   }),
-  z.object({ action: z.literal("expand"), postId: z.uuid() }),
+  z.object({ action: z.literal("expand"), postId: z.uuid(), text: z.string().max(20_000) }),
 ]);
 
 export type AiAction = z.infer<typeof aiActionSchema>;
