@@ -16,6 +16,15 @@ it("accepts variants for only the requested platforms", () => {
     .toEqual({ variants: { x: "Short post" } });
 });
 
+it("rejects a degenerate expanded article", () => {
+  expect(() => parseAiJson('{"title":"Hi","excerpt":"","contentHtml":"<p>Body</p>"}', aiOutputSchemas.expand))
+    .toThrow("The AI reply did not match the expected shape.");
+  expect(() => parseAiJson('{"title":"A real title","excerpt":"","contentHtml":"   "}', aiOutputSchemas.expand))
+    .toThrow("The AI reply did not match the expected shape.");
+  expect(parseAiJson('{"title":"  A real title  ","excerpt":"","contentHtml":" <p>Body</p> "}', aiOutputSchemas.expand))
+    .toEqual({ title: "A real title", excerpt: "", contentHtml: "<p>Body</p>" });
+});
+
 it("tags reply errors with a 502 status", () => {
   expect.assertions(2);
   try {

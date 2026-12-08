@@ -11,7 +11,8 @@ function json(value: unknown, status = 200) {
 /** Errors from the AI layer carry a status; their message is never forwarded unless it is ours. */
 function errorStatus(error: unknown): number {
   const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" ? status : 503;
+  // Only a server-error status is meaningful here; anything else becomes a plain 503.
+  return typeof status === "number" && Number.isInteger(status) && status >= 500 && status <= 599 ? status : 503;
 }
 
 export async function POST(request: Request) {

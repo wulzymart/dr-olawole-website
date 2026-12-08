@@ -39,3 +39,17 @@ it("returns a clean error when the provider fails", async () => {
   expect(response.status).toBe(502);
   expect(await response.json()).toMatchObject({ error: "AI is temporarily unavailable." });
 });
+
+it("turns an arbitrary error status into a 503", async () => {
+  vi.doMock("@/lib/social/ai/generate", () => ({
+    generateSocialAi: async () => { throw Object.assign(new Error("Teapot."), { status: 418 }); },
+  }));
+  vi.resetModules();
+  const { POST } = await import("./route");
+  const response = await POST(new Request("http://x/api/social/ai", {
+    method: "POST", headers: { origin: "http://x", "content-type": "application/json" },
+    body: JSON.stringify({ action: "hooks", text: "sleep", platform: "x" }),
+  }));
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: "AI is temporarily unavailable." });
+});

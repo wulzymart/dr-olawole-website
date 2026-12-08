@@ -1,5 +1,5 @@
 import type { CompleteMessage, CompleteRequest } from "@/lib/ai/complete";
-import { PLATFORM_LABELS, textLimit } from "../platforms";
+import { PLATFORM_LABELS, PLATFORM_LIMITS, textLimit } from "../platforms";
 import type { Platform } from "../types";
 import type { AiAction } from "./contracts";
 
@@ -26,6 +26,23 @@ function platformContext(platform: Platform): string {
   return `${PLATFORM_LABELS[platform]} (text limit ${textLimit(platform)} characters)`;
 }
 
+function repurposePlatformContext(platform: Platform): string {
+  return `${platformContext(platform)}, supported kinds: ${PLATFORM_LIMITS[platform].kinds.join(", ")}`;
+}
+
+/** Enough room for the longest reply each action can ask for, so a valid reply is never truncated. */
+const MAX_TOKENS: Record<AiAction["action"], number> = {
+  hooks: 1500,
+  caption: 1500,
+  hashtags: 1500,
+  seo: 1500,
+  variants: 2000,
+  thread: 3000,
+  carousel: 3000,
+  repurpose: 3000,
+  expand: 6000,
+};
+
 function instruction(action: AiAction): string {
   switch (action.action) {
     case "hooks":
@@ -45,7 +62,9 @@ function instruction(action: AiAction): string {
     case "seo":
       return "Write an SEO title (max 120 characters), an SEO description (max 300 characters) and a URL slug (max 90 characters) for this article.";
     case "repurpose":
-      return "Turn this article into ready-to-post drafts for several platforms, each with its platform, target kind and content.";
+      return `Turn this article into ready-to-post drafts for these connected platforms only: ${action.platforms
+        .map(repurposePlatformContext)
+        .join("; ")}. Each draft names its platform, a target kind that platform supports, and content within its text limit.`;
     case "expand":
       return "Expand this post idea into a full post with a title, an excerpt and HTML content.";
   }
@@ -81,5 +100,5 @@ export function promptFor(action: AiAction): CompleteRequest {
     { role: "system", content: SYSTEM },
     { role: "user", content: userMessage(action) },
   ];
-  return { messages };
+  return { messages, maxTokens: MAX_TOKENS[action.action] };
 }

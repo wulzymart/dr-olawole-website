@@ -20,16 +20,20 @@ it("describes the output contract in every prompt", () => {
   expect(request.messages.at(-1)!.content).toContain("parts");
 });
 
-it("puts the article title and text in the repurpose prompt", () => {
+it("puts the article, its text and the connected platforms in the repurpose prompt", () => {
   const request = promptFor({
     action: "repurpose",
     articleId: "11111111-1111-4111-8111-111111111111",
     title: "Sleep and blood pressure",
     text: "Short nights raise it.",
+    platforms: ["x", "linkedin"],
   });
   const prompt = request.messages.at(-1)!.content;
   expect(prompt).toContain("Sleep and blood pressure");
   expect(prompt).toContain("Short nights raise it.");
+  expect(prompt).toContain("X (text limit 280 characters)");
+  expect(prompt).toContain("LinkedIn (text limit 3000 characters)");
+  expect(prompt).toContain("supported kinds: post, thread");
 });
 
 it("puts the post text in the expand prompt", () => {
@@ -39,6 +43,11 @@ it("puts the post text in the expand prompt", () => {
     text: "Short nights raise blood pressure.",
   });
   expect(request.messages.at(-1)!.content).toContain("Short nights raise blood pressure.");
+});
+
+it("gives expand enough tokens for a long article", () => {
+  const request = promptFor({ action: "expand", postId: crypto.randomUUID(), text: "x" });
+  expect(request.maxTokens).toBeGreaterThanOrEqual(4000);
 });
 
 it("makes one attempt and lets provider errors through", async () => {

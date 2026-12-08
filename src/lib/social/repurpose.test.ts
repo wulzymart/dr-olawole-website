@@ -7,6 +7,7 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 
 const deps = {
   loadArticle: async () => ({ id: "art-1", title: "Sleep", content_html: "<p>Body</p>", status: "published" as const }),
+  loadAccounts: async () => [{ platform: "x" as const }, { platform: "linkedin" as const }],
   generate: async () => [{ platform: "x" as const, kind: "post" as const, content: "Hello" }],
   createPost: async () => ({ id: "p1" }),
 };
@@ -57,6 +58,38 @@ it("returns every created id and links each post to the article", async () => {
   expect(result).toEqual({ postIds: ["p1", "p2"] });
   expect(created.map((entry) => entry.options)).toEqual([{ articleId: "art-1" }, { articleId: "art-1" }]);
   expect(created.every((entry) => entry.db === tx)).toBe(true);
+});
+
+it("keeps only drafts for connected platforms with a supported kind", async () => {
+  const created: unknown[] = [];
+  const result = await articleToSocialDrafts("art-1", {
+    ...deps,
+    loadAccounts: async () => [{ platform: "x" as const }],
+    generate: async () => [
+      { platform: "x" as const, kind: "post" as const, content: "Connected" },
+      { platform: "instagram" as const, kind: "post" as const, content: "Not connected" },
+      { platform: "x" as const, kind: "story" as const, content: "Unsupported kind" },
+    ],
+    createPost: async (input) => { created.push(input.targets[0]); return { id: `p${created.length}` }; },
+  });
+
+  expect(result).toEqual({ postIds: ["p1"] });
+  expect(created).toEqual([expect.objectContaining({ platform: "x", kind: "post", content: "Connected" })]);
+});
+
+it("refuses a reply naming only unconnected platforms and creates nothing", async () => {
+  const createPost = vi.fn(async () => ({ id: "p1" }));
+  await expect(articleToSocialDrafts("art-1", {
+    ...deps,
+    loadAccounts: async () => [{ platform: "x" as const }],
+    generate: async () => [
+      { platform: "instagram" as const, kind: "post" as const, content: "One" },
+      { platform: "tiktok" as const, kind: "video" as const, content: "Two" },
+    ],
+    createPost,
+  })).rejects.toThrow("The AI suggested platforms you have not connected. Connect one or try again.");
+
+  expect(createPost).not.toHaveBeenCalled();
 });
 
 it("keeps nothing when a later draft fails", async () => {

@@ -28,6 +28,7 @@ export const aiActionSchema = z.discriminatedUnion("action", [
     articleId: z.uuid(),
     title: z.string().max(300),
     text: z.string().max(20_000),
+    platforms: z.array(platform).min(1),
   }),
   z.object({ action: z.literal("expand"), postId: z.uuid(), text: z.string().max(20_000) }),
 ]);
@@ -57,9 +58,9 @@ const repurposeOutput = z.object({
   })).min(1).max(14),
 });
 const expandOutput = z.object({
-  title: z.string().max(160),
+  title: z.string().trim().min(3).max(160),
   excerpt: z.string().max(300),
-  contentHtml: z.string().max(50_000),
+  contentHtml: z.string().trim().min(1).max(50_000),
 });
 
 /** Validated output contract for each action, keyed by its action name. */

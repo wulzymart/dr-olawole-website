@@ -6,6 +6,8 @@ vi.mock("server-only", () => ({}));
 it("normalizes hashtags", () => {
   expect(normalizeHashtags(["#sleep", "sleep", " #BP ", "", "x".repeat(80)]))
     .toEqual(["#sleep", "#BP"]);
+  expect(normalizeHashtags(["sleep hygiene", "#blood pressure", "  "]))
+    .toEqual(["#sleephygiene", "#bloodpressure"]);
   expect(normalizeHashtags(Array.from({ length: 40 }, (_, i) => `tag${i}`))).toHaveLength(30);
 });
 
