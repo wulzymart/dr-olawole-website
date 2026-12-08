@@ -99,6 +99,7 @@ it("streams normalized events and persists the reply", async () => {
   expect(response.headers.get("content-type")).toBe("text/event-stream");
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(response.headers.get("x-accel-buffering")).toBe("no");
+  expect(response.headers.get("x-run-id")).toBe("r1");
   expect(await response.text()).toBe(
     'data: {"type":"text","text":"Hel"}\n\n'
     + 'data: {"type":"text","text":"lo"}\n\n'

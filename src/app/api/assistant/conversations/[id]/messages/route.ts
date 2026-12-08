@@ -178,6 +178,8 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
         "Cache-Control": "no-store",
         "Connection": "keep-alive",
         "X-Accel-Buffering": "no",
+        // The chat needs the run id to call the stop and approval routes.
+        "X-Run-Id": runId,
       },
     });
   } catch (error) {

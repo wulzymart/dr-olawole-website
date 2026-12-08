@@ -3,33 +3,23 @@
 import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bot, PlugZap, Send } from "lucide-react";
+import { ArrowRight, Bot, PlugZap } from "lucide-react";
 import { archiveConversationAction } from "@/app/dashboard/assistant/actions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
+import { Chat, type ChatMessage } from "./chat";
 import { ConversationList, type ConversationSummary } from "./conversation-list";
 
 export type AssistantHealth = "ok" | "unreachable" | "unauthorized";
 
-export type AssistantMessageSummary = { id: string; role: string; content: string };
-
 export type InitialConversation = {
   id: string;
   title: string;
-  messages: AssistantMessageSummary[];
+  messages: ChatMessage[];
 } | null;
 
 const ASSISTANT_PATH = "/dashboard/assistant";
 const DEVELOPER_PATH = "/dashboard/social/developer";
-
-const ROLE_LABELS: Record<string, string> = {
-  user: "You",
-  assistant: "Assistant",
-  system: "System",
-  tool: "Tool",
-};
 
 function Code({ children }: { children: ReactNode }) {
   return <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em]">{children}</code>;
@@ -107,29 +97,6 @@ function SetupCard({ health }: { health: Exclude<AssistantHealth, "ok"> }) {
   );
 }
 
-function MessageBubble({ message }: { message: AssistantMessageSummary }) {
-  const fromUser = message.role === "user";
-  const fromMachine = message.role === "tool" || message.role === "system";
-  return (
-    <li className={cn("flex", fromUser ? "justify-end" : "justify-start")}>
-      <div
-        className={cn(
-          "max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-3",
-          fromUser ? "bg-pine-900 text-cream" : "bg-mint-50 text-pine-900",
-          fromMachine && "bg-muted font-mono text-xs text-muted-foreground",
-        )}
-      >
-        {fromMachine && (
-          <p className="mb-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] opacity-70">
-            {ROLE_LABELS[message.role] ?? message.role}
-          </p>
-        )}
-        {message.content || <span className="italic opacity-60">No content</span>}
-      </div>
-    </li>
-  );
-}
-
 function ChatArea({ initial }: { initial: InitialConversation }) {
   if (!initial) {
     return (
@@ -152,33 +119,7 @@ function ChatArea({ initial }: { initial: InitialConversation }) {
       <header className="border-b border-border px-5 py-4">
         <h2 className="truncate font-display text-xl font-semibold">{initial.title}</h2>
       </header>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
-        {initial.messages.length === 0 ? (
-          <p className="py-16 text-center text-muted-foreground">This conversation is empty.</p>
-        ) : (
-          <ol aria-label="Conversation transcript" className="grid gap-4">
-            {initial.messages.map((message) => (
-              <MessageBubble key={message.id} message={message} />
-            ))}
-          </ol>
-        )}
-      </div>
-
-      <div className="border-t border-border p-4">
-        <Textarea
-          rows={3}
-          disabled
-          aria-label="Message the assistant"
-          placeholder="Ask the assistant to draft, plan or schedule something..."
-        />
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">Sending messages is not available yet.</p>
-          <Button type="button" size="sm" disabled>
-            <Send aria-hidden /> Send
-          </Button>
-        </div>
-      </div>
+      <Chat key={initial.id} conversationId={initial.id} messages={initial.messages} />
     </Card>
   );
 }
