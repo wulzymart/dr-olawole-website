@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { UiEvent } from "@/lib/assistant/events";
 import { parseSseFrame } from "@/lib/assistant/sse";
 import { cn } from "@/lib/utils";
+import { ApprovalCard, type ApprovalChoice } from "./approval-card";
 import { ToolProgress, type ToolProgressData } from "./tool-progress";
 
 /** A tool row persisted with a message (`assistant_messages.parts`). */
@@ -23,6 +24,9 @@ export type ChatMessage = {
 
 type ToolRow = ToolProgressData & { key: string };
 
+/** An approval request tied to the run that asked for it. */
+type ApprovalRequest = Extract<UiEvent, { type: "approval" }> & { runId: string };
+
 type StreamState = {
   /** Id of the last persisted message when the run started; a reload moves past it. */
   baseId: string | null;
@@ -30,6 +34,8 @@ type StreamState = {
   text: string;
   interim: string | null;
   tools: ToolRow[];
+  /** The latest approval request of the run; a new one replaces it. */
+  approval: ApprovalRequest | null;
   error: string | null;
   done: boolean;
 };
@@ -45,7 +51,7 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 function emptyStream(baseId: string | null, userText: string): StreamState {
-  return { baseId, userText, text: "", interim: null, tools: [], error: null, done: false };
+  return { baseId, userText, text: "", interim: null, tools: [], approval: null, error: null, done: false };
 }
 
 /** Folds a tool event into the rows: a completion updates its running row, otherwise it appends. */
@@ -110,7 +116,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 }
 
 function StreamBubble({ stream }: { stream: StreamState }) {
-  const thinking = !stream.done && !stream.text && !stream.interim
+  const thinking = !stream.done && !stream.approval && !stream.text && !stream.interim
     && stream.tools.length === 0 && !stream.error;
 
   return (
@@ -196,25 +202,25 @@ export function Chat({ conversationId, messages }: {
         setStream((current) => current && { ...current, tools: mergeTool(current.tools, event, key) });
         return false;
       }
-      case "approval":
-        // Task 9 replaces this with an approval card.
-        setStream((current) => current && {
-          ...current,
-          interim: event.prompt || "The assistant is waiting for approval.",
-        });
+      case "approval": {
+        const runId = runIdRef.current;
+        if (!runId) return false;
+        setStream((current) => current && { ...current, approval: { ...event, runId } });
         return false;
+      }
       case "done":
         setStream((current) => current && {
           ...current,
           text: event.output ?? current.text,
           interim: null,
+          approval: null,
           done: true,
         });
         if (event.status === "failed") setError("The assistant run failed. Try again.");
         return true;
       case "error":
         setError(event.message);
-        setStream((current) => current && { ...current, error: event.message, done: true });
+        setStream((current) => current && { ...current, error: event.message, approval: null, done: true });
         return true;
       default:
         return false;
@@ -287,12 +293,12 @@ export function Chat({ conversationId, messages }: {
       runIdRef.current = response.headers.get("X-Run-Id");
       if (!response.body) throw new Error("The assistant returned an empty response.");
       await readStream(response.body);
-      setStream((current) => current && { ...current, done: true });
+      setStream((current) => current && { ...current, done: true, approval: null });
       router.refresh();
     } catch (reason) {
       if (controller.signal.aborted) {
         // Stopped by the user: the partial reply is not persisted.
-        setStream((current) => current && { ...current, done: true });
+        setStream((current) => current && { ...current, done: true, approval: null });
         router.refresh();
       } else {
         setError(reason instanceof Error ? reason.message : "The assistant is unavailable. Try again.");
@@ -329,6 +335,28 @@ export function Chat({ conversationId, messages }: {
     setStopping(false);
   }
 
+  /** Sends one explicit approval decision; a failure rejects so the card can re-enable. */
+  async function decide(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {
+    let response: Response;
+    try {
+      response = await fetch(`/api/assistant/runs/${encodeURIComponent(approval.runId)}/approval`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: approval.requestId,
+          executionGeneration: approval.executionGeneration,
+          choice,
+        }),
+      });
+    } catch {
+      throw new Error("The decision could not be sent. Check your connection and try again.");
+    }
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? "The decision could not be sent. Try again.");
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     if (sending) return;
@@ -337,6 +365,8 @@ export function Chat({ conversationId, messages }: {
   }
 
   const empty = messages.length === 0 && !visible;
+  // The latest approval of the run; the card is replaced when a new request arrives.
+  const approval = visible?.approval ?? null;
 
   return (
     <>
@@ -358,6 +388,17 @@ export function Chat({ conversationId, messages }: {
                   message={{ id: "pending-user", role: "user", content: visible.userText }}
                 />
                 <StreamBubble stream={visible} />
+                {approval && (
+                  <li className="flex justify-start">
+                    <ApprovalCard
+                      key={approval.requestId}
+                      runId={approval.runId}
+                      requestId={approval.requestId}
+                      prompt={approval.prompt}
+                      onDecide={(choice) => decide(approval, choice)}
+                    />
+                  </li>
+                )}
               </>
             )}
           </ol>
