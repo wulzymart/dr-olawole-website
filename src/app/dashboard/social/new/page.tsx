@@ -7,14 +7,18 @@ import { getIdea, ideaToComposerText } from "@/lib/social/ideas";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Composer, type ComposerAccount } from "@/components/dashboard/social/composer";
 
+/** The composer prefill is capped so a huge query string cannot bloat the page. */
+const MAX_PREFILL = 4000;
+
 export default async function NewSocialPostPage({
   searchParams,
 }: {
-  searchParams: Promise<{ idea?: string | string[] }>;
+  searchParams: Promise<{ idea?: string | string[]; body?: string | string[] }>;
 }) {
   await requireAdmin();
   const params = await searchParams;
   const ideaId = typeof params.idea === "string" ? params.idea : "";
+  const body = typeof params.body === "string" ? params.body.slice(0, MAX_PREFILL) : "";
   const [accounts, media, { site }, idea] = await Promise.all([
     listAccounts(),
     listEditorialMedia("", undefined, 1),
@@ -38,7 +42,7 @@ export default async function NewSocialPostPage({
         accounts={composerAccounts}
         media={media.items}
         timezone={site.timezone}
-        initialBody={idea ? ideaToComposerText(idea) : undefined}
+        initialBody={body || (idea ? ideaToComposerText(idea) : undefined)}
         initialPlatforms={idea?.platforms}
       />
     </>

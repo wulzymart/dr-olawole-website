@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Send, Square } from "lucide-react";
+import { Loader2, PenLine, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { UiEvent } from "@/lib/assistant/events";
 import { parseSseFrame } from "@/lib/assistant/sse";
 import { cn } from "@/lib/utils";
 import { ApprovalCard, type ApprovalChoice } from "./approval-card";
+import { QuickActions } from "./quick-actions";
 import { ToolProgress, type ToolProgressData } from "./tool-progress";
 
 /** A tool row persisted with a message (`assistant_messages.parts`). */
@@ -41,7 +43,14 @@ type StreamState = {
 };
 
 const MAX_MESSAGE = 8000;
+const MAX_COMPOSER_BODY = 4000;
 const NEAR_BOTTOM = 72;
+const COMPOSER_PATH = "/dashboard/social/new";
+
+/** The composer prefill link for an assistant reply, capped the way the page reads it. */
+function composerHref(content: string): string {
+  return `${COMPOSER_PATH}?body=${encodeURIComponent(content.slice(0, MAX_COMPOSER_BODY))}`;
+}
 
 const ROLE_LABELS: Record<string, string> = {
   user: "You",
@@ -110,6 +119,15 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           </ul>
         )}
         {message.content || (tools.length === 0 && <span className="italic opacity-60">No content</span>)}
+        {message.role === "assistant" && message.content && (
+          <div className="mt-2">
+            <Button asChild variant="ghost" size="sm" className="-ml-2 text-pine-700">
+              <Link href={composerHref(message.content)}>
+                <PenLine aria-hidden /> Send to composer
+              </Link>
+            </Button>
+          </div>
+        )}
       </div>
     </li>
   );
@@ -262,13 +280,13 @@ export function Chat({ conversationId, messages }: {
     }
   }
 
-  async function send() {
-    const text = draft.trim();
+  async function send(override?: string) {
+    const text = (override ?? draft).trim();
     if (!text || inFlight.current) return;
     inFlight.current = true;
 
     setError(null);
-    setDraft("");
+    if (override === undefined) setDraft("");
     setStream(emptyStream(lastMessageId, text));
     setSending(true);
     nearBottom.current = true;
@@ -417,6 +435,7 @@ export function Chat({ conversationId, messages }: {
             {error}
           </p>
         )}
+        <QuickActions onSelect={(prompt) => void send(prompt)} disabled={sending} />
         <Textarea
           rows={3}
           value={draft}
