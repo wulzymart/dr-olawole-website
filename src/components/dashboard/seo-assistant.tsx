@@ -5,6 +5,7 @@ import { Check, Loader2, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { aiOutputSchemas } from "@/lib/social/ai/contracts";
+import { slugify } from "@/lib/utils";
 import type { EditorValue } from "@/components/editor/rich-editor";
 
 /** Fields the assistant can fill. Only the keys present are applied. */
@@ -54,10 +55,12 @@ function plainEditorText({ html, json }: EditorValue): string {
   return text.replace(/\s+/g, " ").trim().slice(0, MAX_BODY_CHARS);
 }
 
-function SuggestionRow({ label, value, guide, onApply }: {
+function SuggestionRow({ label, value, guide, hint, disabled, onApply }: {
   label: string;
   value: string;
   guide: number;
+  hint?: string;
+  disabled?: boolean;
   onApply: () => void;
 }) {
   const over = value.length > guide;
@@ -72,12 +75,13 @@ function SuggestionRow({ label, value, guide, onApply }: {
           >
             {value.length}/{guide}
           </Badge>
-          <Button type="button" size="sm" variant="outline" disabled={!value} aria-label={`Apply suggested ${label.toLowerCase()}`} onClick={onApply}>
+          <Button type="button" size="sm" variant="outline" disabled={!value || disabled} aria-label={`Apply suggested ${label.toLowerCase()}`} onClick={onApply}>
             <Check /> Apply
           </Button>
         </span>
       </div>
       <p className="break-words text-sm text-muted-foreground">{value || "No suggestion for this field."}</p>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </li>
   );
 }
@@ -86,10 +90,12 @@ function SuggestionRow({ label, value, guide, onApply }: {
  * Proposes a search title, description and slug for the article. Suggestions
  * are proposals: each field is written only when its own Apply button is used.
  */
-export function SeoAssistant({ title, getBody, onApply }: {
+export function SeoAssistant({ title, getBody, canEditSlug, onApply }: {
   title: string;
   /** The editor body lives in a ref (typing does not re-render the form), so it is read when the request starts. */
   getBody: () => EditorValue;
+  /** Slugs are fixed after the first save, so the slug row is only actionable on new articles. */
+  canEditSlug: boolean;
   onApply: (fields: SeoFields) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -123,7 +129,7 @@ export function SeoAssistant({ title, getBody, onApply }: {
         setError("Could not read the AI reply. Try again.");
         return;
       }
-      setSuggestion(parsed.data);
+      setSuggestion({ ...parsed.data, slug: slugify(parsed.data.slug) });
     } catch {
       setError("Could not reach AI. Check your connection and try again.");
     } finally {
@@ -149,7 +155,7 @@ export function SeoAssistant({ title, getBody, onApply }: {
         <ul className="grid gap-2">
           <SuggestionRow label="Search title" value={suggestion.seoTitle} guide={TITLE_GUIDE} onApply={() => onApply({ seoTitle: suggestion.seoTitle })} />
           <SuggestionRow label="Search description" value={suggestion.seoDescription} guide={DESCRIPTION_GUIDE} onApply={() => onApply({ seoDescription: suggestion.seoDescription })} />
-          <SuggestionRow label="Web address ending" value={suggestion.slug} guide={SLUG_GUIDE} onApply={() => onApply({ slug: suggestion.slug })} />
+          <SuggestionRow label="Web address ending" value={suggestion.slug} guide={SLUG_GUIDE} hint={canEditSlug ? undefined : "New articles only"} disabled={!canEditSlug} onApply={() => onApply({ slug: suggestion.slug })} />
         </ul>
       )}
     </section>

@@ -287,6 +287,7 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
             <SeoAssistant
               title={title}
               getBody={() => body.current}
+              canEditSlug={!id}
               onApply={(fields) => {
                 if (fields.seoTitle !== undefined) updateEditorialValue(setSeoTitle, fields.seoTitle);
                 if (fields.seoDescription !== undefined) updateEditorialValue(setSeoDesc, fields.seoDescription);
