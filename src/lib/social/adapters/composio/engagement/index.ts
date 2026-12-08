@@ -15,3 +15,5 @@ export const INSIGHT_MAPPINGS: InsightMappings = {
   x,
   threads,
 };
+
+export { INBOX_MAPPINGS } from "./inbox";

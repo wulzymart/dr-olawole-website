@@ -8,12 +8,16 @@ export const COMPOSIO_TOOLS = {
     createReel: "FACEBOOK_PUBLISH_PAGE_REEL",
     // Verify against Composio's toolkit listing before first live sync.
     postInsights: "FACEBOOK_GET_POST_INSIGHTS",
+    listComments: "FACEBOOK_GET_COMMENTS",
+    replyComment: "FACEBOOK_CREATE_COMMENT",
   },
   instagram: {
     createContainer: "INSTAGRAM_POST_IG_USER_MEDIA",
     publish: "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH",
     // Verify against Composio's toolkit listing before first live sync.
     mediaInsights: "INSTAGRAM_GET_IG_MEDIA_INSIGHTS",
+    listComments: "INSTAGRAM_GET_IG_MEDIA_COMMENTS",
+    replyComment: "INSTAGRAM_POST_IG_COMMENT_REPLIES",
   },
   linkedin: {
     createPost: "LINKEDIN_CREATE_LINKED_IN_POST",
@@ -24,11 +28,14 @@ export const COMPOSIO_TOOLS = {
     createPost: "TWITTER_CREATION_OF_A_POST",
     // Verify against Composio's toolkit listing before first live sync.
     postLookup: "TWITTER_POST_LOOKUP_BY_POST_ID",
+    listMentions: "TWITTER_GET_USER_MENTIONS",
   },
   threads: {
     createPost: "THREADS_CREATE_POST",
     // Verify against Composio's toolkit listing before first live sync.
     postInsights: "THREADS_GET_POST_INSIGHTS",
+    listMentions: "THREADS_LIST_MY_MENTIONS",
+    replyMention: "THREADS_CREATE_REPLY",
   },
   // Verify against Composio's toolkit listing before first live publish.
   youtube: {
