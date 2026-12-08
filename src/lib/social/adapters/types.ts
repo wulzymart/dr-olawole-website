@@ -34,3 +34,37 @@ export interface PublishAdapter {
   supports(platform: Platform, kind: TargetKind): boolean;
   publish(input: PublishInput): Promise<PublishResult>;
 }
+
+export interface MetricSnapshot {
+  impressions?: number;
+  reach?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  clicks?: number;
+  followers?: number;
+}
+
+export type InboxKind = "comment" | "dm" | "mention" | "review";
+
+export interface InboxRecord {
+  externalId: string;
+  kind: InboxKind;
+  authorName: string;
+  authorAvatar?: string | null;
+  body: string;
+  permalink?: string | null;
+  parentExternalId?: string | null;
+  receivedAt: string;
+}
+
+export interface EngagementAdapter {
+  analytics(result: PublishResult): Promise<MetricSnapshot>;
+  inboxKinds(): InboxKind[];
+  listInbox(since: string): Promise<InboxRecord[]>;
+  listHistory?(): Promise<
+    { externalId: string; body: string; permalink: string | null; publishedAt: string; metrics: MetricSnapshot }[]
+  >;
+  reply?(item: InboxRecord, body: string): Promise<void>;
+}
