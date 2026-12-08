@@ -11,6 +11,11 @@ it("rejects malformed or off-contract replies", () => {
   expect(() => parseAiJson("{\"hooks\":[]}", aiOutputSchemas.hooks)).toThrow("The AI reply did not match the expected shape.");
 });
 
+it("accepts variants for only the requested platforms", () => {
+  expect(parseAiJson("{\"variants\":{\"x\":\"Short post\"}}", aiOutputSchemas.variants))
+    .toEqual({ variants: { x: "Short post" } });
+});
+
 it("tags reply errors with a 502 status", () => {
   expect.assertions(2);
   try {

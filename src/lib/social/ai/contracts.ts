@@ -31,7 +31,7 @@ export type AiAction = z.infer<typeof aiActionSchema>;
 
 const hookOutput = z.object({ hooks: z.array(z.string().min(1).max(400)).min(3).max(10) });
 const captionOutput = z.object({ caption: z.string().min(1).max(5_000) });
-const variantsOutput = z.object({ variants: z.record(z.enum(PLATFORMS), z.string().min(1)) });
+const variantsOutput = z.object({ variants: z.partialRecord(z.enum(PLATFORMS), z.string().min(1)) });
 const threadOutput = z.object({ parts: z.array(z.string().min(1)).min(1).max(25) });
 const carouselOutput = z.object({
   slides: z.array(z.object({ title: z.string().max(120), body: z.string().max(600) })).min(2).max(10),
