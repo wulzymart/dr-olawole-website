@@ -120,6 +120,13 @@ export async function listConversations() {
   }).from(assistantConversations).orderBy(desc(assistantConversations.updated_at));
 }
 
+/** Hides a conversation from the assistant list without deleting its history. */
+export async function archiveConversation(id: string): Promise<void> {
+  await getDb().update(assistantConversations)
+    .set({ archived: true })
+    .where(eq(assistantConversations.id, id));
+}
+
 /** One conversation with its Hermes session, or null when it does not exist. */
 export async function getConversation(id: string) {
   const [conversation] = await getDb().select().from(assistantConversations)
