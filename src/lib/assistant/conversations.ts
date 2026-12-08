@@ -68,6 +68,7 @@ export type AppendMessageInput = {
   content: string;
   parts?: unknown;
   runId?: string;
+  idempotencyKey?: string;
 };
 
 /** Persists a message and bumps the conversation so it sorts to the top of the list. */
@@ -79,11 +80,29 @@ export async function appendMessage(input: AppendMessageInput): Promise<{ id: st
     content: input.content,
     parts: input.parts ?? [],
     hermes_run_id: input.runId ?? null,
+    idempotency_key: input.idempotencyKey ?? null,
   }).returning({ id: assistantMessages.id });
   await db.update(assistantConversations)
     .set({ updated_at: new Date().toISOString() })
     .where(eq(assistantConversations.id, input.conversationId));
   return message;
+}
+
+/** A stored message that already used this idempotency key, or null. */
+export async function messageByIdempotencyKey(key: string) {
+  const [message] = await getDb().select({
+    id: assistantMessages.id,
+    conversationId: assistantMessages.conversation_id,
+    runId: assistantMessages.hermes_run_id,
+  }).from(assistantMessages).where(eq(assistantMessages.idempotency_key, key)).limit(1);
+  return message ?? null;
+}
+
+/** Records the Hermes run started for a stored user message. */
+export async function setMessageRunId(messageId: string, runId: string): Promise<void> {
+  await getDb().update(assistantMessages)
+    .set({ hermes_run_id: runId })
+    .where(eq(assistantMessages.id, messageId));
 }
 
 /** Conversations for the sidebar, most recently active first. */

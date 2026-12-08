@@ -70,6 +70,11 @@ export async function hermesRequest<T>(path: string, init?: RequestInit): Promis
   return body as T;
 }
 
+/** The configured gateway URL and model, without reading the API key. */
+export function hermesEndpoint(): { url: string; model: string } {
+  return { url: gatewayUrl(), model: gatewayModel() };
+}
+
 /** Probes the gateway without throwing: ok, unreachable or unauthorized. */
 export async function hermesHealth(): Promise<"ok" | "unreachable" | "unauthorized"> {
   const key = await getSecret("hermes_api_key");
