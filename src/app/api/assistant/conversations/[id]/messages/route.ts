@@ -3,6 +3,7 @@ import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
 import { assistantInstructions, getBrandVoice } from "@/lib/assistant/brand-voice";
 import {
   appendMessage,
+  deleteMessage,
   getConversation,
   messageByIdempotencyKey,
   setMessageRunId,
@@ -18,6 +19,7 @@ const messageSchema = z.object({
 const idSchema = z.uuid();
 
 const UNAVAILABLE = "The assistant is temporarily unavailable.";
+const ALREADY_SENT = "This message was already sent.";
 
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -27,6 +29,21 @@ function json(value: unknown, status = 200) {
 function errorStatus(error: unknown): number {
   const status = (error as { status?: unknown } | null)?.status;
   return typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502;
+}
+
+/** Postgres unique violation, possibly wrapped in the driver's cause. */
+function isUniqueViolation(error: unknown): boolean {
+  const record = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  return record?.code === "23505" || record?.cause?.code === "23505";
+}
+
+/** Frees an idempotency key after a start failed; the original error still surfaces. */
+async function releaseMessage(messageId: string): Promise<void> {
+  try {
+    await deleteMessage(messageId);
+  } catch {
+    console.error("Could not release the assistant message.");
+  }
 }
 
 type RunStreamOptions = { conversationId: string; runId: string; signal: AbortSignal };
@@ -113,25 +130,44 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
     const { text, idempotencyKey } = input.data;
     if (idempotencyKey) {
       const existing = await messageByIdempotencyKey(idempotencyKey);
-      if (existing) return json({ error: "This message was already sent.", runId: existing.runId }, 409);
+      if (existing?.runId) return json({ error: ALREADY_SENT, runId: existing.runId }, 409);
+      // A row without a run id is a crashed attempt; release it so the retry can proceed.
+      if (existing) await deleteMessage(existing.id);
     }
 
-    const message = await appendMessage({
-      conversationId: id,
-      role: "user",
-      content: text,
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-    });
+    let message: { id: string };
+    try {
+      message = await appendMessage({
+        conversationId: id,
+        role: "user",
+        content: text,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      });
+    } catch (error) {
+      // A concurrent request may have won the key between the lookup and this insert.
+      if (idempotencyKey && isUniqueViolation(error)) {
+        const existing = await messageByIdempotencyKey(idempotencyKey);
+        return json({ error: ALREADY_SENT, runId: existing?.runId ?? null }, 409);
+      }
+      throw error;
+    }
 
-    const today = new Date().toISOString().slice(0, 10);
-    const instructions = assistantInstructions(await getBrandVoice(), today);
-    const { runId } = await startRun({
-      input: text,
-      sessionId: conversation.hermes_session_id,
-      instructions,
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-    });
-    await setMessageRunId(message.id, runId);
+    let runId: string;
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const instructions = assistantInstructions(await getBrandVoice(), today);
+      ({ runId } = await startRun({
+        input: text,
+        sessionId: conversation.hermes_session_id,
+        instructions,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      }));
+      await setMessageRunId(message.id, runId);
+    } catch (error) {
+      // Do not leave the key pointing at a message that never got a run.
+      await releaseMessage(message.id);
+      throw error;
+    }
 
     const upstream = await runEvents(runId, request.signal);
     if (!upstream.body) return json({ error: UNAVAILABLE }, 502);

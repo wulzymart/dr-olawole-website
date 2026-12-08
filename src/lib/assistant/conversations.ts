@@ -105,6 +105,11 @@ export async function setMessageRunId(messageId: string, runId: string): Promise
     .where(eq(assistantMessages.id, messageId));
 }
 
+/** Deletes a stored message, releasing its idempotency key after a failed start. */
+export async function deleteMessage(messageId: string): Promise<void> {
+  await getDb().delete(assistantMessages).where(eq(assistantMessages.id, messageId));
+}
+
 /** Conversations for the sidebar, most recently active first. */
 export async function listConversations() {
   return getDb().select({

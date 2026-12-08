@@ -11,6 +11,7 @@ const conversations = vi.hoisted(() => ({
   appendMessage: vi.fn(),
   messageByIdempotencyKey: vi.fn(),
   setMessageRunId: vi.fn(),
+  deleteMessage: vi.fn(),
 }));
 vi.mock("@/lib/assistant/conversations", () => conversations);
 
@@ -54,6 +55,7 @@ beforeEach(() => {
   conversations.messageByIdempotencyKey.mockResolvedValue(null);
   conversations.appendMessage.mockResolvedValue({ id: "m1" });
   conversations.setMessageRunId.mockResolvedValue(undefined);
+  conversations.deleteMessage.mockResolvedValue(undefined);
   hermes.startRun.mockResolvedValue({ runId: "r1" });
   voice.getBrandVoice.mockResolvedValue("Warm and direct.");
   voice.assistantInstructions.mockReturnValue("INSTRUCTIONS");
@@ -133,6 +135,46 @@ it("returns 409 with the existing run for a repeated idempotency key", async () 
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({ error: "This message was already sent.", runId: "r0" });
   expect(conversations.appendMessage).not.toHaveBeenCalled();
+  expect(hermes.startRun).not.toHaveBeenCalled();
+});
+
+it("releases the idempotency key when the run cannot start, so a retry proceeds", async () => {
+  const { POST } = await import("./route");
+  hermes.runEvents.mockResolvedValue(new Response(upstream([])));
+  hermes.startRun.mockRejectedValueOnce(Object.assign(new Error("raw gateway detail"), { status: 502 }));
+
+  const first = await POST(request({ text: "Hello", idempotencyKey }), context);
+  expect(first.status).toBe(502);
+  expect(conversations.deleteMessage).toHaveBeenCalledWith("m1");
+
+  const second = await POST(request({ text: "Hello", idempotencyKey }), context);
+  expect(second.status).toBe(200);
+  expect(hermes.startRun).toHaveBeenCalledTimes(2);
+  await second.text();
+});
+
+it("clears a crashed attempt that never stored a run id", async () => {
+  const { POST } = await import("./route");
+  conversations.messageByIdempotencyKey.mockResolvedValueOnce({ id: "m0", conversationId, runId: null });
+  hermes.runEvents.mockResolvedValue(new Response(upstream([])));
+
+  const response = await POST(request({ text: "Hello", idempotencyKey }), context);
+  expect(response.status).toBe(200);
+  expect(conversations.deleteMessage).toHaveBeenCalledWith("m0");
+  expect(hermes.startRun).toHaveBeenCalledTimes(1);
+  await response.text();
+});
+
+it("returns 409 when a concurrent insert wins the idempotency key", async () => {
+  const { POST } = await import("./route");
+  conversations.appendMessage.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+  conversations.messageByIdempotencyKey
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ id: "m0", conversationId, runId: "r0" });
+
+  const response = await POST(request({ text: "Hello", idempotencyKey }), context);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "This message was already sent.", runId: "r0" });
   expect(hermes.startRun).not.toHaveBeenCalled();
 });
 
