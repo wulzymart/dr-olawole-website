@@ -429,6 +429,7 @@ export const keywordResearchCache = pgTable("keyword_research_cache", {
 
 type SocialProvider = "composio" | "direct";
 type SocialSource = "dashboard" | "api" | "mcp" | "article" | "assistant" | "rss";
+type IdeaStatus = "inbox" | "used" | "archived";
 
 const inList = (values: readonly string[]) =>
   sql.join(values.map((value) => sql.raw(`'${value}'`)), sql`, `);
@@ -530,6 +531,38 @@ export const socialScheduleSlots = pgTable("social_schedule_slots", {
   check("social_schedule_slots_capacity_check", sql`${t.capacity} > 0`),
   check("social_schedule_slots_platform_check", sql`${t.platform} is null or ${t.platform} in (${inList(PLATFORMS)})`),
 ]);
+
+export const socialIdeas = pgTable("social_ideas", {
+  id: uuid().primaryKey().defaultRandom(),
+  title: text().notNull(),
+  notes: text().notNull().default(""),
+  platforms: text().array().$type<Platform[]>().notNull().default(sql`'{}'`),
+  status: text().$type<IdeaStatus>().notNull().default("inbox"),
+  tags: text().array().notNull().default(sql`'{}'`),
+  used_at: isoTimestamp(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("social_ideas_status_check", sql`${t.status} in ('inbox', 'used', 'archived')`),
+]);
+
+export const socialTemplates = pgTable("social_templates", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  kind: text().notNull().default("post"),
+  body: text().notNull().default(""),
+  platforms: text().array().$type<Platform[]>().notNull().default(sql`'{}'`),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+});
+
+export const socialHashtagSets = pgTable("social_hashtag_sets", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  tags: text().array().notNull().default(sql`'{}'`),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+});
 
 export const providerUsage = pgTable("provider_usage", {
   provider: text().notNull(),
