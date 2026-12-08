@@ -3,36 +3,18 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { socialHashtagSets, socialTemplates } from "@/lib/db/schema";
+import { normalizeHashtags } from "./hashtags";
 import { PLATFORMS, TARGET_KINDS } from "./types";
+
+// The normalizer is client-safe and lives in its own module so the composer can
+// reuse it; server callers keep importing it from here.
+export { normalizeHashtags };
 
 /** One template row as stored. */
 export type Template = typeof socialTemplates.$inferSelect;
 
 /** One hashtag set row as stored. */
 export type HashtagSet = typeof socialHashtagSets.$inferSelect;
-
-const MAX_HASHTAGS = 30;
-const MAX_HASHTAG_LENGTH = 60;
-
-/**
- * Cleans a list of hashtags: trims, strips leading `#`s, drops empties and
- * over-long tokens, de-duplicates case-insensitively keeping the first
- * spelling, re-prefixes `#`, and caps the list at 30.
- */
-export function normalizeHashtags(tags: string[]): string[] {
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const raw of tags) {
-    const tag = raw.trim().replace(/^#+/, "").trim();
-    if (!tag || tag.length > MAX_HASHTAG_LENGTH) continue;
-    const key = tag.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    normalized.push(`#${tag}`);
-    if (normalized.length === MAX_HASHTAGS) break;
-  }
-  return normalized;
-}
 
 export const templateInput = z.object({
   name: z.string().trim().min(1).max(120),

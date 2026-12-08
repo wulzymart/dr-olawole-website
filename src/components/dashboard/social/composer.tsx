@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { createSocialPost, cancelSocialPost, deleteSocialPost, expandSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
+import type { TargetKeyword } from "@/lib/seo/keyword-types";
 import { publishableKinds } from "@/lib/social/capabilities";
 import { buildTargets } from "@/lib/social/composer";
 import { resolveTargetContent, validateTarget } from "@/lib/social/content";
@@ -133,6 +134,8 @@ export function Composer({
   const [hookIdeas, setHookIdeas] = useState<string[]>([]);
   // Carousel outlines are planning aids, kept per account.
   const [outlines, setOutlines] = useState<Partial<Record<string, AiSlide[]>>>({});
+  // One target keyword for the post, shared by every channel's AI panel.
+  const [targetKeyword, setTargetKeyword] = useState<TargetKeyword | null>(null);
 
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const groups = PLATFORMS
@@ -334,6 +337,7 @@ export function Composer({
       setSelected([]);
       setOverrides({});
       setKinds({});
+      setTargetKeyword(null);
       setScheduleAt("");
     });
   }
@@ -600,6 +604,8 @@ export function Composer({
                     <AiPanel
                       platform={account.platform}
                       text={text}
+                      keyword={targetKeyword}
+                      onKeywordChange={setTargetKeyword}
                       onApply={(patch) => applyAi(account, patch)}
                     />
                     {outline.length > 0 && (

@@ -1,10 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Loader2, Sparkles, X } from "lucide-react";
+import { Check, Loader2, Search, Sparkles, X } from "lucide-react";
+import { KeywordResearch } from "@/components/dashboard/keyword-research";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import type { TargetKeyword } from "@/lib/seo/keyword-types";
 import { aiOutputSchemas, clampToLimit, type AiAction } from "@/lib/social/ai/contracts";
+import { normalizeHashtags } from "@/lib/social/hashtags";
 import { PLATFORM_LABELS, textLimit } from "@/lib/social/platforms";
 import type { Platform } from "@/lib/social/types";
 
@@ -148,16 +152,22 @@ function SuggestionPreview({ suggestion }: { suggestion: Suggestion }) {
 export function AiPanel({
   platform,
   text,
+  keyword,
+  onKeywordChange,
   onApply,
 }: {
   platform: Platform;
   text: string;
+  /** Target keyword chosen in the composer, shared by its channel tabs. */
+  keyword: TargetKeyword | null;
+  onKeywordChange: (keyword: TargetKeyword | null) => void;
   onApply: (patch: AiPatch) => void;
 }) {
   const [busy, setBusy] = useState<PanelAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shortened, setShortened] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [keywordsOpen, setKeywordsOpen] = useState(false);
 
   const disabled = !text.trim() || busy !== null;
 
@@ -168,11 +178,15 @@ export function AiPanel({
     setError(null);
     setShortened(null);
     setSuggestions([]);
+    // The keyword rides along as context without pushing the text over the
+    // action's contract limit.
+    const suffix = keyword ? `\n\nTarget keyword: ${keyword.keyword}` : "";
+    const prompt = `${clampToLimit(text, spec.maxText - suffix.length)}${suffix}`;
     try {
       const response = await fetch("/api/social/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestFor(action, text.slice(0, spec.maxText), platform)),
+        body: JSON.stringify(requestFor(action, prompt, platform)),
       });
       const data = (await response.json().catch(() => null)) as { result?: unknown; error?: string } | null;
       if (!response.ok) {
@@ -251,6 +265,55 @@ export function AiPanel({
           <p role="status" className="text-sm text-muted-foreground">
             Generating {ACTIONS.find((item) => item.action === busy)?.label.toLowerCase()}…
           </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Dialog open={keywordsOpen} onOpenChange={setKeywordsOpen}>
+          <DialogTrigger asChild>
+            <Button type="button" variant="outline" size="sm">
+              <Search /> Keywords
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-w-4xl">
+            <DialogHeader>
+              <DialogTitle>Keyword research</DialogTitle>
+              <DialogDescription>
+                Find a target keyword for this post. It is added to every AI prompt and can be reused as a hashtag.
+              </DialogDescription>
+            </DialogHeader>
+            <KeywordResearch
+              selected={keyword}
+              onSelect={(next) => {
+                onKeywordChange(next);
+                if (next) setKeywordsOpen(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+        {keyword && (
+          <>
+            <Badge variant="soft" className="max-w-full" title={`${keyword.country} · ${keyword.language}`}>
+              <span className="truncate">Target keyword: {keyword.keyword}</span>
+            </Badge>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Clear target keyword"
+              onClick={() => onKeywordChange(null)}
+            >
+              <X /> Clear
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onApply({ hashtags: normalizeHashtags([keyword.keyword]) })}
+            >
+              Use as hashtag
+            </Button>
+          </>
         )}
       </div>
 
