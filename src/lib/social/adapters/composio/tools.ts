@@ -17,12 +17,18 @@ export const COMPOSIO_TOOLS = {
   },
   linkedin: {
     createPost: "LINKEDIN_CREATE_LINKED_IN_POST",
+    // Verify against Composio's toolkit listing before first live sync.
+    shareStats: "LINKEDIN_GET_SHARE_STATS",
   },
   x: {
     createPost: "TWITTER_CREATION_OF_A_POST",
+    // Verify against Composio's toolkit listing before first live sync.
+    postLookup: "TWITTER_POST_LOOKUP_BY_POST_ID",
   },
   threads: {
     createPost: "THREADS_CREATE_POST",
+    // Verify against Composio's toolkit listing before first live sync.
+    postInsights: "THREADS_GET_POST_INSIGHTS",
   },
   // Verify against Composio's toolkit listing before first live publish.
   youtube: {
@@ -34,5 +40,7 @@ export const COMPOSIO_TOOLS = {
   tiktok: {
     uploadVideo: "TIKTOK_UPLOAD_VIDEO",
     uploadPhotos: "TIKTOK_UPLOAD_PHOTOS",
+    // Verify against Composio's toolkit listing before first live sync.
+    queryVideos: "TIKTOK_QUERY_VIDEOS",
   },
 } as const;
