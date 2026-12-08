@@ -68,7 +68,16 @@ async function resolveTargets(db: DbHandle, targets: TargetDraft[]): Promise<Res
   const accounts: AccountRow[] = await db
     .select({ id: socialAccounts.id, platform: socialAccounts.platform, provider: socialAccounts.provider })
     .from(socialAccounts);
-  return resolveTargetAccounts(targets, accounts).map((target) => ({
+
+  let resolved: ReturnType<typeof resolveTargetAccounts>;
+  try {
+    resolved = resolveTargetAccounts(targets, accounts);
+  } catch (error) {
+    // A missing or ambiguous account is a client mistake, not a server fault.
+    throw new StudioError(400, error instanceof Error ? error.message : "Check the target accounts.");
+  }
+
+  return resolved.map((target) => ({
     ...target,
     provider: accounts.find((account) => account.id === target.accountId)?.provider ?? null,
   }));

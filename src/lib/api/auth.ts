@@ -110,7 +110,11 @@ export async function requireApiKey(request: Request, scope?: Scope, deps: AuthD
 
   const lastUsedAt = row?.last_used_at;
   if (lastUsedAt !== undefined && (lastUsedAt === null || Date.now() - Date.parse(lastUsedAt) >= TOUCH_INTERVAL_MS)) {
-    await (authDeps.touch ?? dbTouch)(keyId);
+    try {
+      await (authDeps.touch ?? dbTouch)(keyId);
+    } catch {
+      // Usage telemetry must never fail an otherwise valid request.
+    }
   }
 
   return { keyId, prefix: row?.prefix ?? prefix, scopes: verified.scopes, ip: clientIp(request) };

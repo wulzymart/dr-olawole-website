@@ -17,7 +17,10 @@ const db = vi.hoisted(() => {
 });
 vi.mock("@/lib/db", () => ({ getDb: () => ({ select: db.select, transaction: db.transaction }) }));
 
-const { key, hash } = generateApiKey();
+const { audit } = vi.hoisted(() => ({ audit: vi.fn() }));
+vi.mock("@/lib/api/audit", () => ({ audit }));
+
+const { key, prefix, hash } = generateApiKey();
 const context = { params: Promise.resolve({}) };
 let scopes: string[] = [];
 
@@ -86,6 +89,7 @@ it("rejects an invalid slot before replacing anything", async () => {
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ error: { code: "invalid_request" } });
   expect(db.transaction).not.toHaveBeenCalled();
+  expect(audit).not.toHaveBeenCalled();
 });
 
 it("replaces every slot in one transaction", async () => {
@@ -104,4 +108,11 @@ it("replaces every slot in one transaction", async () => {
     { weekday: 1, time: "09:00", platform: "x", account_id: "11111111-1111-4111-8111-111111111111", capacity: 2, active: true },
     { weekday: 5, time: "17:30", platform: null, account_id: null, capacity: 1, active: true },
   ]);
+  expect(audit).toHaveBeenCalledWith({
+    actor: `api:${prefix}`,
+    action: "slots.replace",
+    resource: "social_schedule_slots",
+    detail: { count: 2 },
+    ip: null,
+  });
 });

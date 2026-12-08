@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { audit } from "@/lib/api/audit";
 import { articleInput, articlePatchInput, fromArticleRow, mergeArticlePatch, toEditorInput } from "@/lib/api/article-input";
+import { consumePublishBudget } from "@/lib/api/rate-limit";
 import {
   articleEditorInput,
   articleUrl,
@@ -16,6 +17,13 @@ import { fetchImportCandidate } from "@/lib/media/import";
 import { completeUpload, initiateUpload, listEditorialMedia, receiveUpload } from "@/lib/media/storage";
 import { toPlainText } from "@/lib/sanitize";
 import { listAccounts } from "@/lib/social/accounts";
+import {
+  calendarEnd,
+  calendarRangeDays,
+  calendarStart,
+  calendarTimeInput,
+  MAX_CALENDAR_RANGE_DAYS,
+} from "@/lib/social/calendar-time";
 import { postInput, postPatchInput } from "@/lib/social/inputs";
 import {
   cancelPost,
@@ -37,14 +45,14 @@ const DEFAULT_RANGE_DAYS = 14;
 const idInput = z.object({ id: z.uuid() });
 
 const calendarListInput = z.object({
-  from: z.iso.datetime({ offset: true }).optional(),
-  to: z.iso.datetime({ offset: true }).optional(),
+  from: calendarTimeInput.optional(),
+  to: calendarTimeInput.optional(),
 });
 
 const postScheduleInput = z.object({
   id: z.uuid(),
   /** Pin a time (null clears it); omit to fill the next free queue slots. */
-  scheduledAt: z.iso.datetime().nullable().optional(),
+  scheduledAt: calendarTimeInput.nullable().optional(),
 });
 
 const postUpdateInput = postPatchInput.extend({ id: z.uuid() });
@@ -130,8 +138,13 @@ export const studioTools: McpTool[] = [
     input: calendarListInput,
     run: async (args) => {
       const input = calendarListInput.parse(args);
-      const from = input.from ?? new Date().toISOString();
-      const to = input.to ?? new Date(Date.parse(from) + DEFAULT_RANGE_DAYS * DAY_MS).toISOString();
+      const from = input.from ? calendarStart(input.from) : new Date().toISOString();
+      const to = input.to ? calendarEnd(input.to) : new Date(Date.parse(from) + DEFAULT_RANGE_DAYS * DAY_MS).toISOString();
+      const span = calendarRangeDays(from, to);
+      if (span < 0) throw new StudioError(400, "from must be on or before to.");
+      if (span > MAX_CALENDAR_RANGE_DAYS) {
+        throw new StudioError(400, `The range must be ${MAX_CALENDAR_RANGE_DAYS} days or fewer.`);
+      }
       const posts = await listPosts({ from, to });
       return {
         from,
@@ -201,7 +214,10 @@ export const studioTools: McpTool[] = [
     scope: "calendar:write",
     input: postScheduleInput,
     run: async (args, ctx) => {
-      const { id, scheduledAt } = postScheduleInput.parse(args);
+      const { id, scheduledAt: rawScheduledAt } = postScheduleInput.parse(args);
+      const scheduledAt = rawScheduledAt === undefined || rawScheduledAt === null
+        ? rawScheduledAt
+        : calendarStart(rawScheduledAt);
       if (scheduledAt === undefined) {
         const at = await enqueueTargets(id);
         await audit({
@@ -234,6 +250,8 @@ export const studioTools: McpTool[] = [
     input: idInput,
     run: async (args, ctx) => {
       const { id } = idInput.parse(args);
+      const budget = consumePublishBudget(ctx.keyId);
+      if (!budget.ok) throw new StudioError(429, "Publish limit reached. Try again in a minute.");
       await publishPost(id);
       await audit({
         actor: `mcp:${ctx.prefix}`,
@@ -252,6 +270,8 @@ export const studioTools: McpTool[] = [
     input: idInput,
     run: async (args, ctx) => {
       const { id } = idInput.parse(args);
+      const budget = consumePublishBudget(ctx.keyId);
+      if (!budget.ok) throw new StudioError(429, "Publish limit reached. Try again in a minute.");
       const post = await getPost(id);
       if (!post) throw notFound("Post");
       await cancelPost(id);

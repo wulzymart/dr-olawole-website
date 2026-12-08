@@ -148,6 +148,23 @@ it("creates a post with the idempotency key and audits it", async () => {
   expect(await response.json()).toEqual({ id: postId });
 });
 
+it("maps an account-resolution failure to a 400 with its message", async () => {
+  scopes = ["posts:write"];
+  social.createPost.mockRejectedValue(new social.StudioError(400, "Connect an account for X."));
+
+  const { POST } = await import("./route");
+  const response = await POST(
+    jsonRequest("/api/v1/posts", "POST", { targets: [{ platform: "x", kind: "post" }] }),
+    context,
+  );
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: { code: "invalid_request", message: "Connect an account for X." },
+  });
+  expect(audit).not.toHaveBeenCalled();
+});
+
 it("rejects an over-long idempotency key", async () => {
   scopes = ["posts:write"];
   const { POST } = await import("./route");

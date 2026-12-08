@@ -63,6 +63,27 @@ it("enforces a resource's scope", async () => {
     .toMatchObject({ result: { contents: [{ uri: "studio://calendar" }] } });
 });
 
+it("lists only the resources the caller's scopes allow", async () => {
+  const resources = [
+    { uri: "studio://limits", name: "Limits", read: async () => ({}) },
+    { uri: "studio://upcoming-calendar", name: "Calendar", scope: "calendar:read" as const, read: async () => ({}) },
+  ];
+
+  const listed = await handleRpc(
+    { jsonrpc: "2.0", id: 16, method: "resources/list" },
+    { tools: [], resources, prompts: [], context },
+  );
+  expect((listed?.result as { resources: { uri: string }[] }).resources.map((resource) => resource.uri))
+    .toEqual(["studio://limits"]);
+
+  const allowed = await handleRpc(
+    { jsonrpc: "2.0", id: 17, method: "resources/list" },
+    { tools: [], resources, prompts: [], context: { ...context, scopes: ["calendar:read"] } },
+  );
+  expect((allowed?.result as { resources: { uri: string }[] }).resources.map((resource) => resource.uri))
+    .toEqual(["studio://limits", "studio://upcoming-calendar"]);
+});
+
 it("requires a prompt's required arguments", async () => {
   const prompt = { name: "hook", arguments: [{ name: "topic", required: true }], get: async () => "Hooks" };
   const response = await handleRpc(

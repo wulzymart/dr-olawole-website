@@ -271,6 +271,29 @@ it("keeps the stored document when a patch changes only the title", async () => 
   expect(response.status).toBe(200);
 });
 
+it("keeps the stored external cover URL when a patch only changes the title", async () => {
+  scopes = ["articles:write"];
+  articles.getArticle.mockResolvedValue({
+    ...articleRow,
+    cover_media_id: null,
+    cover_url: "https://example.com/cover.jpg",
+  });
+  articles.saveArticle.mockResolvedValue({ id: articleId, slug: "sleep-and-blood-pressure" });
+
+  const { PATCH } = await import("./[id]/route");
+  const response = await PATCH(
+    jsonRequest(`/api/v1/articles/${articleId}`, "PATCH", { title: "New title" }),
+    idContext(),
+  );
+
+  expect(articles.saveArticle).toHaveBeenCalledWith(expect.objectContaining({
+    id: articleId,
+    title: "New title",
+    cover_url: "https://example.com/cover.jpg",
+  }));
+  expect(response.status).toBe(200);
+});
+
 it("prefers a patched HTML body over the stored JSON document", async () => {
   scopes = ["articles:write"];
   articles.getArticle.mockResolvedValue({ ...articleRow, content_json: { type: "doc", content: [] } });

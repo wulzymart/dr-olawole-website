@@ -98,6 +98,19 @@ it("touches last_used_at at most once a minute", async () => {
   expect(touched).toHaveLength(2);
 });
 
+it("keeps a request working when the last-used touch fails", async () => {
+  const { key, hash } = generateApiKey();
+  const touch = vi.fn(async () => {
+    throw new Error("database unavailable");
+  });
+
+  await expect(requireApiKey(bearer(key), undefined, {
+    lookup: async () => ({ key_hash: hash, scopes: [], revoked_at: null, last_used_at: null }),
+    touch,
+  })).resolves.toMatchObject({ scopes: [] });
+  expect(touch).toHaveBeenCalledTimes(1);
+});
+
 it("converts errors into the API envelope", async () => {
   const { key, hash } = generateApiKey();
   const request = bearer(key);

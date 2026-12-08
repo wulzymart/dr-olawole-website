@@ -1,5 +1,6 @@
 import { asc } from "drizzle-orm";
 import { z } from "zod";
+import { audit } from "@/lib/api/audit";
 import { withApiKey } from "@/lib/api/auth";
 import { apiJson, readJson } from "@/lib/api/http";
 import { getDb } from "@/lib/db";
@@ -34,7 +35,7 @@ export function GET(request: Request, _context: RouteContext<"/api/v1/slots">): 
 
 /** Replaces the whole queue with the posted slots. */
 export function PUT(request: Request, _context: RouteContext<"/api/v1/slots">): Promise<Response> {
-  return withApiKey(request, "calendar:write", async () => {
+  return withApiKey(request, "calendar:write", async (ctx) => {
     const { slots } = await readJson(request, replaceSlotsInput);
     await getDb().transaction(async (tx) => {
       await tx.delete(socialScheduleSlots);
@@ -48,6 +49,13 @@ export function PUT(request: Request, _context: RouteContext<"/api/v1/slots">): 
           active: slot.active,
         })));
       }
+    });
+    await audit({
+      actor: `api:${ctx.prefix}`,
+      action: "slots.replace",
+      resource: "social_schedule_slots",
+      detail: { count: slots.length },
+      ip: ctx.ip,
     });
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
   });

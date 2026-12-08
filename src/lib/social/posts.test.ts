@@ -284,6 +284,28 @@ it("reschedules a pending target and moves the post to its next time", async () 
   expect(updates[0]).toMatchObject({ scheduled_at: "2026-12-10T09:00:00.000Z", status: "scheduled" });
 });
 
+it("reports a missing connected account as a 400 client error", async () => {
+  mockDb({ accounts: [] });
+  const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });
+
+  await expect(createPost(input)).rejects.toMatchObject({
+    name: "StudioError",
+    status: 400,
+    message: "Connect an account for X.",
+  } satisfies Partial<StudioError>);
+});
+
+it("reports an ambiguous account choice as a 400 client error", async () => {
+  mockDb({ accounts: [ACCOUNT, { ...ACCOUNT, id: "a2" }] });
+  const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });
+
+  await expect(createPost(input)).rejects.toMatchObject({
+    name: "StudioError",
+    status: 400,
+    message: "Choose an account for X.",
+  } satisfies Partial<StudioError>);
+});
+
 it("replays a create with the same idempotency key", async () => {
   const { inserts } = mockDb({ accounts: [ACCOUNT], postReads: [undefined, { id: "post-1" }] });
   const input = postInput.parse({ body: "Hello", targets: [{ platform: "x", kind: "post" }] });

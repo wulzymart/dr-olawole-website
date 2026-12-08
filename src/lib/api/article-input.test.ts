@@ -69,6 +69,35 @@ it("maps a stored article row back to the API input shape", () => {
   expect(articleInput.parse(input)).toEqual(input);
 });
 
+it("keeps a stored external cover URL when a patch touches neither cover field", () => {
+  const stored = fromArticleRow({
+    slug: "sleep-and-blood-pressure",
+    title: "Sleep and blood pressure",
+    excerpt: "",
+    content_html: "<p>Body</p>",
+    content_json: null,
+    cover_media_id: null,
+    cover_url: "https://example.com/cover.jpg",
+    cover_alt: null,
+    category: null,
+    tags: [],
+    seo_title: null,
+    seo_description: null,
+    og_title: null,
+    og_description: null,
+    og_image_url: null,
+    status: "published",
+  });
+
+  const merged = mergeArticlePatch(stored, articlePatchInput.parse({ title: "New title" }));
+
+  expect(toEditorInput(merged)).toMatchObject({
+    title: "New title",
+    cover_url: "https://example.com/cover.jpg",
+    cover_media_id: null,
+  });
+});
+
 it("drops the stored JSON document when a patch supplies HTML", () => {
   const stored = articleInput.parse({ title: "Sleep and blood pressure", contentJson: { type: "doc", content: [] } });
   const patch = articlePatchInput.parse({ contentHtml: "<p>New body</p>" });

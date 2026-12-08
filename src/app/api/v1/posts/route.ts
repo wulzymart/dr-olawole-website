@@ -3,7 +3,7 @@ import { audit } from "@/lib/api/audit";
 import { withApiKey } from "@/lib/api/auth";
 import { apiError, apiJson, readJson } from "@/lib/api/http";
 import { postInput } from "@/lib/social/inputs";
-import { createPost, listPosts, type PostFilters } from "@/lib/social/posts";
+import { createPost, listPosts, StudioError, type PostFilters } from "@/lib/social/posts";
 import { PLATFORMS, POST_STATUSES } from "@/lib/social/types";
 import { postJson } from "./_serialize";
 
@@ -52,7 +52,15 @@ export function POST(request: Request, _context: RouteContext<"/api/v1/posts">):
       return apiError(400, "invalid_request", `Idempotency-Key must be ${IDEMPOTENCY_KEY_MAX} characters or fewer.`);
     }
 
-    const { id } = await createPost(input, "api", { idempotencyKey });
+    let id: string;
+    try {
+      ({ id } = await createPost(input, "api", { idempotencyKey }));
+    } catch (error) {
+      // Account resolution reports a client mistake as a StudioError.
+      if (error instanceof StudioError) return apiError(error.status, "invalid_request", error.message);
+      throw error;
+    }
+
     await audit({
       actor: `api:${ctx.prefix}`,
       action: "post.create",

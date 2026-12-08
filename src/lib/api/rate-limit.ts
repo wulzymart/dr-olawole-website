@@ -27,6 +27,18 @@ export function rateLimit(key: string, limit: number, now: number = Date.now()):
   return { ok: true };
 }
 
+/** Publish actions are the expensive ones, so they get their own tight budget. */
+export const PUBLISH_LIMIT = 10;
+
+/**
+ * Counts one publish action against a key's budget. Publish and cancel share
+ * it on every surface (REST and MCP), since both move targets through the
+ * worker.
+ */
+export function consumePublishBudget(keyId: string, now: number = Date.now()): RateLimitResult {
+  return rateLimit(`publish:${keyId}`, PUBLISH_LIMIT, now);
+}
+
 /** Clears every counter; meant for tests. */
 export function resetRateLimits(): void {
   buckets.clear();

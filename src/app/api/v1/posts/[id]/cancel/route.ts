@@ -2,14 +2,12 @@ import { z } from "zod";
 import { audit } from "@/lib/api/audit";
 import { withApiKey } from "@/lib/api/auth";
 import { apiError, apiJson } from "@/lib/api/http";
-import { rateLimit } from "@/lib/api/rate-limit";
+import { consumePublishBudget } from "@/lib/api/rate-limit";
 import { cancelPost, getPost } from "@/lib/social/posts";
 
 export const dynamic = "force-dynamic";
 
 const idSchema = z.uuid();
-/** Shares the publish budget: both move targets through the worker. */
-const PUBLISH_LIMIT = 10;
 
 /** Cancels the post's queued targets. Published and publishing targets stay. */
 export function POST(request: Request, context: RouteContext<"/api/v1/posts/[id]/cancel">): Promise<Response> {
@@ -19,7 +17,7 @@ export function POST(request: Request, context: RouteContext<"/api/v1/posts/[id]
       return apiError(400, "invalid_request", "The post id must be a UUID.");
     }
 
-    const limit = rateLimit(`publish:${ctx.keyId}`, PUBLISH_LIMIT);
+    const limit = consumePublishBudget(ctx.keyId);
     if (!limit.ok) {
       const response = apiError(429, "rate_limited", "Too many publish requests.", { retryAfter: limit.retryAfter });
       response.headers.set("Retry-After", String(limit.retryAfter));

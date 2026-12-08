@@ -179,7 +179,12 @@ export async function handleRpc(request: unknown, deps: McpDeps): Promise<RpcRes
       case "tools/call":
         return await callTool(id, params, deps);
       case "resources/list":
-        return rpcResult(id, { resources: deps.resources.map(resourceJson) });
+        // Like tools/list: a key only sees what it could actually read.
+        return rpcResult(id, {
+          resources: deps.resources
+            .filter((resource) => !resource.scope || deps.context.scopes.includes(resource.scope))
+            .map(resourceJson),
+        });
       case "resources/read":
         return await readResource(id, params, deps);
       case "prompts/list":

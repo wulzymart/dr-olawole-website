@@ -13,6 +13,7 @@ const articleFields = {
   contentHtml: z.string().max(400_000),
   contentJson: z.unknown(),
   coverMediaId: z.uuid(),
+  coverUrl: z.string().trim().max(600),
   coverAlt: z.string().trim().max(200),
   category: z.string().trim().max(60),
   tags: z.array(z.string().trim().min(1).max(40)).max(12),
@@ -37,6 +38,7 @@ export const articleInput = z.object({
   contentHtml: articleFields.contentHtml.default(""),
   contentJson: articleFields.contentJson.optional(),
   coverMediaId: articleFields.coverMediaId.optional(),
+  coverUrl: articleFields.coverUrl.nullish(),
   coverAlt: articleFields.coverAlt.nullish(),
   category: articleFields.category.nullish(),
   tags: articleFields.tags.default([]),
@@ -62,6 +64,7 @@ type ArticleRow = {
   content_html: string;
   content_json: unknown;
   cover_media_id: string | null;
+  cover_url?: string | null;
   cover_alt: string | null;
   category: string | null;
   tags: string[];
@@ -82,6 +85,7 @@ export function fromArticleRow(row: ArticleRow): ArticleInput {
     contentHtml: row.content_html,
     contentJson: row.content_json ?? undefined,
     coverMediaId: row.cover_media_id ?? undefined,
+    coverUrl: row.cover_url ?? undefined,
     coverAlt: row.cover_alt,
     category: row.category,
     tags: row.tags,
@@ -111,15 +115,16 @@ export function mergeArticlePatch(stored: ArticleInput, patch: ArticlePatchInput
 
 /**
  * Maps the API document onto the editor's snake_case shape. `id` stays absent:
- * the route that updates an article adds it from the path. There is no cover
- * URL field in the API; covers are chosen from the media library by id.
+ * the route that updates an article adds it from the path. A cover chosen from
+ * the media library wins in `saveArticle`, but an external cover URL survives
+ * a patch that does not touch either cover field.
  */
 export function toEditorInput(input: ArticleInput): ArticleEditorInput {
   return {
     title: input.title,
     slug: input.slug,
     excerpt: input.excerpt,
-    cover_url: null,
+    cover_url: input.coverUrl ?? null,
     cover_media_id: input.coverMediaId ?? null,
     cover_alt: input.coverAlt ?? null,
     content_html: input.contentHtml,
