@@ -1,8 +1,8 @@
 import "server-only";
 import { z } from "zod";
+import { AiCompletionError, completeText, type CompleteMessage } from "@/lib/ai/complete";
 import { MAX_KEYWORD_LENGTH } from "@/lib/seo/keyword-types";
 import { editorialFieldLimits, type EditorialAiInput, type EditorialField } from "./ai-suggestion";
-import { resolveAiConfig } from "./config";
 
 const fieldNames = z.enum(["title", "excerpt", "body", "seoTitle", "seoDescription", "socialTitle", "socialDescription"]);
 
@@ -35,50 +35,13 @@ export const editorialAiRequestSchema = z.strictObject({
   text.length <= editorialFieldLimits[field] && Boolean(field === "body" ? text : text || title || excerpt)
 ));
 
-export class EditorialAiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
-
-const chatResult = z.object({
-  choices: z.array(z.object({
-    finish_reason: z.literal("stop"),
-    message: z.object({ content: z.string(), refusal: z.null().optional() }),
-  })).length(1),
-});
-const responsesResult = z.object({
-  status: z.literal("completed"),
-  output: z.array(z.object({
-    type: z.string(),
-    status: z.string().optional(),
-    role: z.string().optional(),
-    content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
-  })),
-});
-
-function responseText(value: unknown, protocol: "chat" | "responses") {
-  if (protocol === "chat") {
-    const completion = chatResult.safeParse(value);
-    return completion.success ? completion.data.choices[0].message.content : "";
-  }
-  const response = responsesResult.safeParse(value);
-  if (!response.success) return "";
-  const blocks = response.data.output
-    .filter((item) => item.type === "message" && item.role === "assistant" && item.status === "completed")
-    .flatMap((item) => item.content ?? []);
-  if (blocks.some(({ type }) => type === "refusal")) return "";
-  return blocks.filter(({ type }) => type === "output_text").map(({ text }) => text ?? "").join(" ");
-}
+export { AiCompletionError as EditorialAiError };
 
 export async function suggestEditorialText(input: EditorialAiInput) {
-  const { config } = await resolveAiConfig();
-  if (!config) throw new EditorialAiError("Editorial AI is not configured. Set it up in Settings → Publishing.", 503);
-
   const { field, text, title, excerpt, targetKeyword } = input;
   const keyword = targetKeyword && { keyword: targetKeyword.keyword, country: targetKeyword.country, language: targetKeyword.language };
   const context = field === "body" ? { text, targetKeyword: keyword } : { text, title, excerpt, targetKeyword: keyword };
-  const messages = [
+  const messages: CompleteMessage[] = [
     { role: "system", content: [
       "You are a copy editor for a medical practice's public article site.",
       fieldInstructions[field],
@@ -88,42 +51,15 @@ export async function suggestEditorialText(input: EditorialAiInput) {
     ].join(" ") },
     { role: "user", content: JSON.stringify(context) },
   ];
-  const payload = config.protocol === "chat"
-    ? { model: config.model, messages, max_tokens: 2048 }
-    : { model: config.model, input: messages, max_output_tokens: 2048, store: false };
 
-  const headers = new Headers({ Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" });
-  if (config.name === "opencode-go") {
-    headers.set("User-Agent", "dr-olawole-website/0.1 (article editorial suggestions)");
-    headers.set("x-opencode-session", input.editorSessionId);
-  }
-
-  const unavailable = "Could not get a suggestion from the editorial AI provider. Try again.";
-  let response: Response;
-  try {
-    response = await fetch(config.url, {
-      method: "POST",
-      headers,
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    throw new EditorialAiError(unavailable, 502);
-  }
-
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    if (response.status === 429) throw new EditorialAiError("The editorial AI provider has reached a request limit. Try again later.", 429);
-    throw new EditorialAiError(unavailable, 502);
-  }
-
-  const value: unknown = await response.json().catch(() => null);
-  const suggestion = responseText(value, config.protocol).trim().replace(/\s+/gu, " ");
+  const suggestion = await completeText({
+    messages,
+    sessionId: input.editorSessionId,
+    userAgent: "dr-olawole-website/0.1 (article editorial suggestions)",
+  });
   const minimum = field === "title" ? 3 : 1;
   if (suggestion.length < minimum || suggestion.length > editorialFieldLimits[field] || /\p{Cc}/u.test(suggestion)) {
-    throw new EditorialAiError("The editorial AI provider did not return a usable suggestion. Try again.", 502);
+    throw new AiCompletionError("The editorial AI provider did not return a usable suggestion. Try again.", 502);
   }
   return suggestion;
 }
