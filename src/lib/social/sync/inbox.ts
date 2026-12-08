@@ -2,7 +2,6 @@ import "server-only";
 import { and, asc, desc, eq, gte, inArray, isNotNull, max } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { socialAccounts, socialInboxItems, socialPostTargets } from "@/lib/db/schema";
-import { recordProviderCall } from "../adapters/composio/usage";
 import { getEngagementAdapter } from "../adapters/registry";
 import type { InboxKind, InboxRecord } from "../adapters/types";
 import type { Platform, TargetKind } from "../types";
@@ -193,13 +192,18 @@ async function loadInboxAccounts(windowStart: string): Promise<InboxAccount[]> {
   }));
 }
 
-/** One provider inbox read through the account's adapter, metered like a publish. */
+/**
+ * One provider inbox read through the account's adapter. The adapter meters
+ * every tool call it makes (one per post), so the sync never counts them.
+ */
 async function readInbox(account: InboxAccount, input: InboxListInput): Promise<InboxRecord[]> {
   const adapter = getEngagementAdapter(providerOf(account.provider), account.platform);
   if (!adapter || adapter.inboxKinds().length === 0) return [];
-  const records = await adapter.listInbox(input);
-  if (providerOf(account.provider) === "composio") await recordProviderCall("composio");
-  return records;
+  return adapter.listInbox({
+    since: input.since,
+    account: { externalId: account.externalId },
+    posts: input.posts,
+  });
 }
 
 /**

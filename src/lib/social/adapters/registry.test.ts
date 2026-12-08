@@ -35,7 +35,11 @@ it("throws a clear error when nothing is registered", () => {
 it("returns an engagement adapter only when one is registered", () => {
   registerAdapter("composio:*", adapter); // adapter implements no engagement methods
   expect(getEngagementAdapter("composio", "x")).toBeNull();
-  const engagement = { analytics: async () => ({ likes: 1 }), inboxKinds: () => ["comment" as const], listInbox: async () => [] };
+  const engagement: EngagementAdapter = {
+    analytics: async () => ({ likes: 1 }),
+    inboxKinds: () => ["comment"],
+    listInbox: async () => [],
+  };
   registerEngagementAdapter("composio:*", engagement);
   expect(getEngagementAdapter("composio", "x")).toBe(engagement);
 });

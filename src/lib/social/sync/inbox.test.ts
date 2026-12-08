@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { EngagementAdapter, InboxKind, InboxRecord } from "../adapters/types";
 import { registerEngagementAdapter, resetEngagementAdapters } from "../adapters/registry";
-import { recordProviderCall } from "../adapters/composio/usage";
 import {
   capPosts,
   mergeInboxItem,
@@ -11,11 +10,9 @@ import {
 } from "./inbox";
 
 vi.mock("server-only", () => ({}));
-vi.mock("../adapters/composio/usage", () => ({ recordProviderCall: vi.fn(async () => undefined) }));
 
 const NOW = new Date("2026-12-08T12:00:00.000Z");
 const WINDOW_START = "2026-11-24T12:00:00.000Z";
-const meter = vi.mocked(recordProviderCall);
 
 it("keeps local reply state when the platform resends an item", () => {
   const merged = mergeInboxItem(
@@ -157,8 +154,7 @@ it("records a failing account and keeps syncing the others", async () => {
   expect(upserted).toEqual(["c9"]);
 });
 
-it("meters the provider call when the default read runs", async () => {
-  meter.mockClear();
+it("passes the account and the window to the adapter", async () => {
   const listInbox = vi.fn(async () => [record("c1")]);
   registerEngagementAdapter("composio:instagram", engagement(listInbox));
   try {
@@ -172,9 +168,9 @@ it("meters the provider call when the default read runs", async () => {
     expect(outcome).toEqual({ fetched: 1, inserted: 1, updated: 0 });
     expect(listInbox).toHaveBeenCalledWith({
       since: WINDOW_START,
+      account: { externalId: "ig-1" },
       posts: [{ providerPostId: "p1", kind: "post" }],
     });
-    expect(meter).toHaveBeenCalledWith("composio");
   } finally {
     resetEngagementAdapters();
   }

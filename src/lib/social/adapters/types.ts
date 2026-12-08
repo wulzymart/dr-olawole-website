@@ -64,6 +64,8 @@ export interface EngagementAdapter {
   inboxKinds(): InboxKind[];
   listInbox(input: {
     since: string;
+    /** The platform-side account the read runs for; mappings build their tool payload from it. */
+    account: { externalId: string | null };
     posts: { providerPostId: string; kind: TargetKind }[];
   }): Promise<InboxRecord[]>;
   listHistory?(): Promise<
