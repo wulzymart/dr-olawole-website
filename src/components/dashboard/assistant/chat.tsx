@@ -7,9 +7,11 @@ import { Loader2, PenLine, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { UiEvent } from "@/lib/assistant/events";
+import { postStop, RunControl } from "@/lib/assistant/run-control";
 import { parseSseFrame } from "@/lib/assistant/sse";
 import { cn } from "@/lib/utils";
 import { ApprovalCard, type ApprovalChoice } from "./approval-card";
+import { composerHref } from "./composer";
 import { QuickActions } from "./quick-actions";
 import { ToolProgress, type ToolProgressData } from "./tool-progress";
 
@@ -43,14 +45,7 @@ type StreamState = {
 };
 
 const MAX_MESSAGE = 8000;
-const MAX_COMPOSER_BODY = 4000;
 const NEAR_BOTTOM = 72;
-const COMPOSER_PATH = "/dashboard/social/new";
-
-/** The composer prefill link for an assistant reply, capped the way the page reads it. */
-function composerHref(content: string): string {
-  return `${COMPOSER_PATH}?body=${encodeURIComponent(content.slice(0, MAX_COMPOSER_BODY))}`;
-}
 
 const ROLE_LABELS: Record<string, string> = {
   user: "You",
@@ -177,13 +172,22 @@ export function Chat({ conversationId, messages }: {
   const [stream, setStream] = useState<StreamState | null>(null);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const inFlight = useRef(false);
+  const mounted = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | null>(null);
+  const controlRef = useRef<RunControl | null>(null);
+  const retryRef = useRef<{ key: string; text: string } | null>(null);
+
+  function control(): RunControl {
+    controlRef.current ??= new RunControl();
+    return controlRef.current;
+  }
 
   // A reload has landed when the last persisted message is no longer the one the
   // run started after; the local rows are then covered by server data. While the
@@ -198,7 +202,22 @@ export function Chat({ conversationId, messages }: {
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages, stream]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const controller = abortRef.current;
+      if (!controller) return;
+      const runId = runIdRef.current;
+      if (runId) {
+        // Best effort: a keepalive request can outlive the page and stop the run.
+        void postStop(runId, true).catch(() => {});
+        controller.abort();
+      }
+      // Without a run id the request is left to finish: send() stops the run as
+      // soon as the headers arrive, otherwise the server drains it.
+    };
+  }, []);
 
   function handleScroll() {
     const element = scrollRef.current;
@@ -291,16 +310,23 @@ export function Chat({ conversationId, messages }: {
     setSending(true);
     nearBottom.current = true;
 
+    // A resend of the restored draft reuses its key: the first attempt may still
+    // be starting the run, and a fresh key would start a second one.
+    const retry = override === undefined && retryRef.current?.text === text ? retryRef.current : null;
+    const idempotencyKey = retry?.key ?? crypto.randomUUID();
+
     const controller = new AbortController();
     abortRef.current = controller;
     runIdRef.current = null;
+    control().reset();
+    setRunId(null);
     let persisted = false;
 
     try {
       const response = await fetch(`/api/assistant/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, idempotencyKey: crypto.randomUUID() }),
+        body: JSON.stringify({ text, idempotencyKey }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -308,12 +334,35 @@ export function Chat({ conversationId, messages }: {
         throw new Error(body?.error ?? "The assistant could not answer. Try again.");
       }
       persisted = true;
-      runIdRef.current = response.headers.get("X-Run-Id");
+      retryRef.current = null;
+
+      const id = response.headers.get("X-Run-Id");
+      if (id) {
+        runIdRef.current = id;
+        setRunId(id);
+        const stopNow = control().attach(id);
+        if (!mounted.current) {
+          void postStop(id, true).catch(() => {});
+          controller.abort();
+        } else if (stopNow) {
+          // Stop was pressed before the headers arrived; stop the run now.
+          try {
+            const stopped = await postStop(stopNow);
+            if (!stopped.ok) setError("The run could not be stopped. It may have already finished.");
+          } catch {
+            setError("The run could not be stopped. Check your connection and try again.");
+          }
+          controller.abort();
+        }
+      }
+
       if (!response.body) throw new Error("The assistant returned an empty response.");
       await readStream(response.body);
+      if (!mounted.current) return;
       setStream((current) => current && { ...current, done: true, approval: null });
       router.refresh();
     } catch (reason) {
+      if (!mounted.current) return;
       if (controller.signal.aborted) {
         // Stopped by the user: the partial reply is not persisted.
         setStream((current) => current && { ...current, done: true, approval: null });
@@ -321,15 +370,23 @@ export function Chat({ conversationId, messages }: {
       } else {
         setError(reason instanceof Error ? reason.message : "The assistant is unavailable. Try again.");
         setStream(null);
-        if (!persisted) setDraft((current) => current || text);
-        else router.refresh();
+        if (!persisted) {
+          setDraft((current) => current || text);
+          retryRef.current = { key: idempotencyKey, text };
+        } else {
+          router.refresh();
+        }
       }
     } finally {
       abortRef.current = null;
       runIdRef.current = null;
+      control().reset();
       inFlight.current = false;
-      setSending(false);
-      setStopping(false);
+      if (mounted.current) {
+        setRunId(null);
+        setSending(false);
+        setStopping(false);
+      }
     }
   }
 
@@ -337,20 +394,21 @@ export function Chat({ conversationId, messages }: {
     if (!sending || stopping) return;
     setStopping(true);
 
-    const runId = runIdRef.current;
-    if (runId) {
-      try {
-        const response = await fetch(`/api/assistant/runs/${encodeURIComponent(runId)}/stop`, {
-          method: "POST",
-        });
-        if (!response.ok) setError("The run could not be stopped. It may have already finished.");
-      } catch {
-        setError("The run could not be stopped. Check your connection and try again.");
-      }
+    const runId = control().requestStop();
+    if (!runId) {
+      // The headers have not arrived yet; send() fires the stop as soon as they do.
+      return;
+    }
+
+    try {
+      const response = await postStop(runId);
+      if (!response.ok) setError("The run could not be stopped. It may have already finished.");
+    } catch {
+      setError("The run could not be stopped. Check your connection and try again.");
     }
 
     abortRef.current?.abort();
-    setStopping(false);
+    if (mounted.current) setStopping(false);
   }
 
   /** Sends one explicit approval decision; a failure rejects so the card can re-enable. */
@@ -439,7 +497,11 @@ export function Chat({ conversationId, messages }: {
         <Textarea
           rows={3}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setDraft(value);
+            if (retryRef.current && value !== retryRef.current.text) retryRef.current = null;
+          }}
           onKeyDown={handleKeyDown}
           maxLength={MAX_MESSAGE}
           aria-label="Message the assistant"
@@ -449,7 +511,14 @@ export function Chat({ conversationId, messages }: {
           <p className="text-xs text-muted-foreground">Enter to send, Shift+Enter for a new line.</p>
           <div className="flex items-center gap-2">
             {sending && (
-              <Button type="button" variant="outline" size="sm" onClick={() => void stop()} disabled={stopping}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void stop()}
+                disabled={stopping}
+                title={runId ? undefined : "Stops the run as soon as it starts"}
+              >
                 {stopping
                   ? <Loader2 className="animate-spin" aria-hidden />
                   : <Square aria-hidden />}

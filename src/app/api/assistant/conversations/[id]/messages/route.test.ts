@@ -129,6 +129,38 @@ it("streams normalized events and persists the reply", async () => {
   });
 });
 
+it("does not persist partial text when the stream closes without a terminal event", async () => {
+  const { POST } = await import("./route");
+  hermes.runEvents.mockResolvedValue(new Response(upstream([
+    'event: message.delta\ndata: {"text":"Par"}\n\n',
+    'event: message.delta\ndata: {"text":"tial"}\n\n',
+  ])));
+
+  const response = await POST(request({ text: "Hello" }), context);
+  expect(await response.text()).toBe(
+    'data: {"type":"text","text":"Par"}\n\ndata: {"type":"text","text":"tial"}\n\n',
+  );
+  expect(conversations.appendMessage).toHaveBeenCalledTimes(1);
+  expect(conversations.appendMessage).toHaveBeenCalledWith({
+    conversationId,
+    role: "user",
+    content: "Hello",
+  });
+});
+
+it("does not persist partial text when the run is cancelled", async () => {
+  const { POST } = await import("./route");
+  hermes.runEvents.mockResolvedValue(new Response(upstream([
+    'event: message.delta\ndata: {"text":"Par"}\n\n',
+    'event: run.cancelled\ndata: {"status":"cancelled"}\n\n',
+  ])));
+
+  const response = await POST(request({ text: "Hello" }), context);
+  await response.text();
+  expect(conversations.appendMessage).toHaveBeenCalledTimes(1);
+  expect(conversations.appendMessage).toHaveBeenCalledWith(expect.objectContaining({ role: "user" }));
+});
+
 it("returns 409 with the existing run for a repeated idempotency key", async () => {
   const { POST } = await import("./route");
   conversations.messageByIdempotencyKey.mockResolvedValueOnce({ id: "m0", conversationId, runId: "r0" });
@@ -156,7 +188,12 @@ it("releases the idempotency key when the run cannot start, so a retry proceeds"
 
 it("clears a crashed attempt that never stored a run id", async () => {
   const { POST } = await import("./route");
-  conversations.messageByIdempotencyKey.mockResolvedValueOnce({ id: "m0", conversationId, runId: null });
+  conversations.messageByIdempotencyKey.mockResolvedValueOnce({
+    id: "m0",
+    conversationId,
+    runId: null,
+    createdAt: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
+  });
   hermes.runEvents.mockResolvedValue(new Response(upstream([])));
 
   const response = await POST(request({ text: "Hello", idempotencyKey }), context);
@@ -164,6 +201,22 @@ it("clears a crashed attempt that never stored a run id", async () => {
   expect(conversations.deleteMessage).toHaveBeenCalledWith("m0");
   expect(hermes.startRun).toHaveBeenCalledTimes(1);
   await response.text();
+});
+
+it("keeps a keyed message whose run may still be starting", async () => {
+  const { POST } = await import("./route");
+  conversations.messageByIdempotencyKey.mockResolvedValueOnce({
+    id: "m0",
+    conversationId,
+    runId: null,
+    createdAt: new Date().toISOString(),
+  });
+
+  const response = await POST(request({ text: "Hello", idempotencyKey }), context);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "This message was already sent.", runId: null });
+  expect(conversations.deleteMessage).not.toHaveBeenCalled();
+  expect(hermes.startRun).not.toHaveBeenCalled();
 });
 
 it("returns 409 when a concurrent insert wins the idempotency key", async () => {

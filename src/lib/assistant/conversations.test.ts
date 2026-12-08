@@ -1,7 +1,12 @@
-import { expect, it, vi } from "vitest";
-import { createConversation, memoryKey, titleFrom } from "./conversations";
+import { beforeEach, expect, it, vi } from "vitest";
+import { appendMessage, createConversation, memoryKey, titleFrom } from "./conversations";
 
 vi.mock("server-only", () => ({}));
+
+const db = vi.hoisted(() => ({ insert: vi.fn(), update: vi.fn(), select: vi.fn() }));
+vi.mock("@/lib/db", () => ({ getDb: () => db }));
+
+beforeEach(() => vi.resetAllMocks());
 
 it("builds a stable memory key and a title", () => {
   expect(memoryKey("abc")).toBe("studio:assistant:abc");
@@ -18,4 +23,45 @@ it("creates a Hermes session and stores the mapping", async () => {
   });
   expect(result).toEqual({ id: "c1", hermesSessionId: "hs1" });
   expect(inserted).toMatchObject({ hermes_session_id: "hs1", hermes_session_key: "studio:assistant:c1" });
+});
+
+/** A fake DB for appendMessage; returns the patches written to the conversation. */
+function stubMessageDb(title: string): Array<Record<string, unknown>> {
+  const patches: Array<Record<string, unknown>> = [];
+  db.insert.mockReturnValue({
+    values: () => ({ returning: async () => [{ id: "m1" }] }),
+  });
+  db.select.mockReturnValue({
+    from: () => ({
+      where: () => ({ limit: async () => [{ title }] }),
+    }),
+  });
+  db.update.mockReturnValue({
+    set: (patch: Record<string, unknown>) => {
+      patches.push(patch);
+      return { where: async () => undefined };
+    },
+  });
+  return patches;
+}
+
+it("titles a conversation from its first user message", async () => {
+  const patches = stubMessageDb("New conversation");
+  const saved = await appendMessage({ conversationId: "c1", role: "user", content: "Plan my week\nwith sleep posts" });
+  expect(saved).toEqual({ id: "m1" });
+  expect(patches[0].title).toBe("Plan my week with sleep posts");
+  expect(patches[0].updated_at).toEqual(expect.any(String));
+});
+
+it("keeps a title that is no longer the default", async () => {
+  const patches = stubMessageDb("A title the owner chose");
+  await appendMessage({ conversationId: "c1", role: "user", content: "Another message" });
+  expect(patches[0].title).toBeUndefined();
+});
+
+it("does not rename the conversation for an assistant message", async () => {
+  const patches = stubMessageDb("New conversation");
+  await appendMessage({ conversationId: "c1", role: "assistant", content: "Hello" });
+  expect(db.select).not.toHaveBeenCalled();
+  expect(patches[0].title).toBeUndefined();
 });

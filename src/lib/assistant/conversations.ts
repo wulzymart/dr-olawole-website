@@ -82,8 +82,18 @@ export async function appendMessage(input: AppendMessageInput): Promise<{ id: st
     hermes_run_id: input.runId ?? null,
     idempotency_key: input.idempotencyKey ?? null,
   }).returning({ id: assistantMessages.id });
+
+  const patch: { updated_at: string; title?: string } = { updated_at: new Date().toISOString() };
+  if (input.role === "user") {
+    const [conversation] = await db.select({ title: assistantConversations.title })
+      .from(assistantConversations)
+      .where(eq(assistantConversations.id, input.conversationId))
+      .limit(1);
+    // The first user message names the conversation; a title already set is kept.
+    if (conversation?.title === DEFAULT_TITLE) patch.title = titleFrom(input.content);
+  }
   await db.update(assistantConversations)
-    .set({ updated_at: new Date().toISOString() })
+    .set(patch)
     .where(eq(assistantConversations.id, input.conversationId));
   return message;
 }
@@ -94,6 +104,7 @@ export async function messageByIdempotencyKey(key: string) {
     id: assistantMessages.id,
     conversationId: assistantMessages.conversation_id,
     runId: assistantMessages.hermes_run_id,
+    createdAt: assistantMessages.created_at,
   }).from(assistantMessages).where(eq(assistantMessages.idempotency_key, key)).limit(1);
   return message ?? null;
 }

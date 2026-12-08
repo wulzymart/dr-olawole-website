@@ -20,6 +20,8 @@ const idSchema = z.uuid();
 
 const UNAVAILABLE = "The assistant is temporarily unavailable.";
 const ALREADY_SENT = "This message was already sent.";
+// A keyed row without a run id may still be starting its run; only a stale one is released.
+const START_GRACE_MS = 2 * 60 * 1000;
 
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -59,9 +61,10 @@ function runStream(upstream: ReadableStream<Uint8Array>, { conversationId, runId
   let buffer = "";
   let output = "";
   let persisted = false;
+  let completed = false;
 
   async function persist(): Promise<void> {
-    if (persisted) return;
+    if (persisted || !completed) return;
     persisted = true;
     try {
       await appendMessage({ conversationId, role: "assistant", content: output, runId });
@@ -78,7 +81,10 @@ function runStream(upstream: ReadableStream<Uint8Array>, { conversationId, runId
 
     if (event.type === "text") output += event.text;
     if (event.type === "done") {
-      if (event.output !== undefined) output = event.output;
+      // Only a completed run has a final answer; a failed, cancelled or
+      // interrupted one leaves partial deltas that must not be persisted.
+      completed = event.status === "completed";
+      if (completed && event.output !== undefined) output = event.output;
       // Persist before telling the client the run is over so a reload sees the reply.
       await persist();
     }
@@ -98,7 +104,8 @@ function runStream(upstream: ReadableStream<Uint8Array>, { conversationId, runId
     async flush(controller) {
       buffer = (buffer + decoder.decode()).replace(/\r\n/g, "\n");
       if (buffer.trim()) await emit(buffer, controller);
-      await persist();
+      // No persist here: a stream that closes without run.completed has no final
+      // answer, and its partial text is dropped.
     },
   }), { signal });
 }
@@ -131,8 +138,16 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
     if (idempotencyKey) {
       const existing = await messageByIdempotencyKey(idempotencyKey);
       if (existing?.runId) return json({ error: ALREADY_SENT, runId: existing.runId }, 409);
-      // A row without a run id is a crashed attempt; release it so the retry can proceed.
-      if (existing) await deleteMessage(existing.id);
+      if (existing) {
+        // A very recent row without a run id is an attempt whose startRun is still
+        // in flight: replaying it must not start a second run or delete its message.
+        const startedAt = existing.createdAt ? new Date(existing.createdAt).getTime() : Number.NaN;
+        if (Number.isFinite(startedAt) && Date.now() - startedAt < START_GRACE_MS) {
+          return json({ error: ALREADY_SENT, runId: null }, 409);
+        }
+        // Older than the grace period: a crashed attempt, so release it for the retry.
+        await deleteMessage(existing.id);
+      }
     }
 
     let message: { id: string };
