@@ -5,9 +5,12 @@ import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { apiKeys, auditEvents } from "@/lib/db/schema";
 import { SCOPES, type Scope } from "@/lib/api/scopes";
+import { hermesEndpoint, hermesHealth } from "@/lib/assistant/hermes";
+import { secretStatus } from "@/lib/secrets";
 import { loadSettings } from "@/lib/booking/core";
 import { fmtDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { HermesStatus } from "@/components/dashboard/assistant/hermes-status";
 import { ApiKeysManager, type ApiKeySummary } from "@/components/dashboard/social/api-keys-manager";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,12 +30,15 @@ async function requestOrigin(): Promise<string> {
 
 export default async function DeveloperPage() {
   await requireAdmin();
-  const [origin, { site }, keyRows, eventRows] = await Promise.all([
+  const [origin, { site }, keyRows, eventRows, health, secrets] = await Promise.all([
     requestOrigin(),
     loadSettings(),
     getDb().select().from(apiKeys).orderBy(desc(apiKeys.created_at)),
     getDb().select().from(auditEvents).orderBy(desc(auditEvents.created_at)).limit(50),
+    hermesHealth(),
+    secretStatus(),
   ]);
+  const endpoint = hermesEndpoint();
 
   const keys: ApiKeySummary[] = keyRows.map((key) => ({
     id: key.id,
@@ -96,6 +102,14 @@ export default async function DeveloperPage() {
             </CardContent>
           </Card>
         </div>
+
+        <HermesStatus
+          health={health}
+          gatewayUrl={endpoint.url}
+          model={endpoint.model}
+          mcpEndpoint={`${origin}/api/mcp`}
+          keyStatus={secrets.hermes_api_key}
+        />
 
         <Card>
           <CardHeader>
