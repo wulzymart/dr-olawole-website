@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/ui/field";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { KeywordResearch } from "@/components/dashboard/keyword-research";
+import { SeoAssistant } from "@/components/dashboard/seo-assistant";
 import type { TargetKeyword } from "@/lib/seo/keyword-types";
 import { MediaPicker } from "@/components/dashboard/media-library";
 import { AiSuggestionControl } from "@/components/editor/ai-suggestion-control";
@@ -283,6 +284,15 @@ export function PostEditor({ post, categories }: { post?: Post; categories: stri
               <Textarea id="seo-d" rows={3} value={seoDesc} onChange={(e) => updateEditorialValue(setSeoDesc, e.target.value)} maxLength={editorialFieldLimits.seoDescription} />
               {suggest("seoDescription", "Suggest search description", seoDesc, setSeoDesc)}
             </Field>
+            <SeoAssistant
+              title={title}
+              getBody={() => body.current}
+              onApply={(fields) => {
+                if (fields.seoTitle !== undefined) updateEditorialValue(setSeoTitle, fields.seoTitle);
+                if (fields.seoDescription !== undefined) updateEditorialValue(setSeoDesc, fields.seoDescription);
+                if (fields.slug !== undefined) setSlug(fields.slug);
+              }}
+            />
             <Field label="Social title" htmlFor="og-t" hint="Defaults to the search title or article title.">
               <Input id="og-t" value={ogTitle} onChange={(e) => updateEditorialValue(setOgTitle, e.target.value)} maxLength={editorialFieldLimits.socialTitle} />
               {suggest("socialTitle", "Suggest social title", ogTitle, setOgTitle)}
