@@ -4,6 +4,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
+import { apiKeyInput } from "@/lib/api/key-input";
+import { createApiKeyRecord, revokeApiKeyRecord } from "@/lib/api/key-service";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
@@ -349,4 +351,43 @@ export async function publishSocialPostNow(id: string): Promise<SocialActionResu
   revalidatePath(CALENDAR_PATH);
   revalidatePath(`${CALENDAR_PATH}/${id}`);
   return ok("Publishing now");
+}
+
+/* ------------------------------------------------------------------ */
+/* Developer: API keys                                                 */
+/* ------------------------------------------------------------------ */
+
+const DEVELOPER_PATH = "/dashboard/social/developer";
+
+export type ApiKeyActionResult =
+  | { ok: true; key?: string }
+  | { ok: false; error: string };
+
+/** Creates a key and returns its plaintext exactly once; the page only keeps the prefix. */
+export async function createApiKey(raw: unknown): Promise<ApiKeyActionResult> {
+  await requireAdmin();
+  const parsed = apiKeyInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
+
+  try {
+    const { key } = await createApiKeyRecord(parsed.data);
+    revalidatePath(DEVELOPER_PATH);
+    return { ok: true, key };
+  } catch {
+    return { ok: false, error: "Could not create the key. Try again." };
+  }
+}
+
+/** Destructive: every app using the key stops working immediately. */
+export async function revokeApiKey(id: string): Promise<ApiKeyActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return { ok: false, error: "That key could not be found." };
+
+  try {
+    await revokeApiKeyRecord(id);
+  } catch {
+    return { ok: false, error: "Could not revoke the key. Try again." };
+  }
+  revalidatePath(DEVELOPER_PATH);
+  return { ok: true };
 }
