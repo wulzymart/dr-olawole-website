@@ -12,7 +12,7 @@ it("maps Instagram comments and replies", () => {
     { externalId: "c1", kind: "comment", authorName: "ada", body: "Great post", parentExternalId: null, receivedAt: "2026-12-01T10:00:00Z", permalink: null },
     expect.objectContaining({ externalId: "c2", parentExternalId: "c1" }),
   ]);
-  expect(mapping.replyInput(items[0], "Thank you")).toEqual({ comment_id: "c1", message: "Thank you" });
+  expect(mapping.replyInput(items[0], "Thank you")).toEqual({ ig_comment_id: "c1", message: "Thank you" });
 });
 
 it("declares no reply tool where the network cannot reply", () => {
@@ -111,10 +111,28 @@ it("maps Threads mentions and builds the reply payload", () => {
   });
 });
 
-it("builds list inputs from the connected account and the sync window", () => {
-  expect(INBOX_MAPPINGS.x!.listInput({ externalId: "u1" }, "2026-12-01T00:00:00Z")).toMatchObject({
+it("builds list inputs from the connected account, the post and the sync window", () => {
+  expect(INBOX_MAPPINGS.instagram!.listInput(
+    { externalId: "ig-user" },
+    { providerPostId: "m1" },
+    "2026-12-01T00:00:00Z",
+  )).toMatchObject({ ig_media_id: "m1" });
+  expect(INBOX_MAPPINGS.facebook!.listInput(
+    { externalId: "page-1" },
+    { providerPostId: "p1" },
+    "2026-12-01T00:00:00Z",
+  )).toMatchObject({ object_id: "p1", page_id: "page-1" });
+  expect(INBOX_MAPPINGS.x!.listInput(
+    { externalId: "u1" },
+    { providerPostId: "p1" },
+    "2026-12-01T00:00:00Z",
+  )).toMatchObject({
     id: "u1",
     start_time: "2026-12-01T00:00:00Z",
   });
-  expect(() => INBOX_MAPPINGS.x!.listInput({ externalId: null }, "2026-12-01T00:00:00Z")).toThrow();
+  expect(() => INBOX_MAPPINGS.x!.listInput(
+    { externalId: null },
+    { providerPostId: "p1" },
+    "2026-12-01T00:00:00Z",
+  )).toThrow();
 });

@@ -62,7 +62,10 @@ export interface InboxRecord {
 export interface EngagementAdapter {
   analytics(result: PublishResult): Promise<MetricSnapshot>;
   inboxKinds(): InboxKind[];
-  listInbox(since: string): Promise<InboxRecord[]>;
+  listInbox(input: {
+    since: string;
+    posts: { providerPostId: string; kind: TargetKind }[];
+  }): Promise<InboxRecord[]>;
   listHistory?(): Promise<
     { externalId: string; body: string; permalink: string | null; publishedAt: string; metrics: MetricSnapshot }[]
   >;

@@ -9,8 +9,16 @@ export interface InboxMapping {
   replyTool: string | null;
   /** The inbox kinds the list tool returns. */
   kinds: InboxKind[];
-  /** Builds the list payload from the connected account and the sync window. */
-  listInput: (account: { externalId: string | null }, since: string) => Record<string, unknown>;
+  /**
+   * Builds the list payload from the connected account, one published post and
+   * the sync window. The inbox sync passes at most the last 10 posts published
+   * in the last 14 days per account to stay inside the Composio quota.
+   */
+  listInput: (
+    account: { externalId: string | null },
+    post: { providerPostId: string },
+    since: string,
+  ) => Record<string, unknown>;
   /** Normalizes the list output into the records the studio stores. */
   items: (value: unknown, platform: Platform) => InboxRecord[];
   /** Builds the reply payload from the item being answered. */
@@ -147,21 +155,22 @@ export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
     listTool: COMPOSIO_TOOLS.instagram.listComments,
     replyTool: COMPOSIO_TOOLS.instagram.replyComment,
     kinds: ["comment"],
-    listInput: (account) => ({
-      ig_media_id: accountId(account),
+    // The comments edge pages by cursor, not by time; the sync bounds the
+    // window through the posts it passes.
+    listInput: (_account, post) => ({
+      ig_media_id: post.providerPostId,
       fields: "id,text,username,timestamp,parent_id,from",
     }),
     items: commentItems,
-    // The plan's contract names the comment id `comment_id`; Composio's
-    // Instagram reply action documents the same id as `ig_comment_id`.
-    replyInput: (item, body) => ({ comment_id: item.externalId, message: body }),
+    replyInput: (item, body) => ({ ig_comment_id: item.externalId, message: body }),
   },
   facebook: {
     listTool: COMPOSIO_TOOLS.facebook.listComments,
     replyTool: COMPOSIO_TOOLS.facebook.replyComment,
     kinds: ["comment"],
-    listInput: (account) => ({
-      object_id: accountId(account),
+    listInput: (account, post) => ({
+      object_id: post.providerPostId,
+      ...(account.externalId ? { page_id: account.externalId } : {}),
       fields: "id,message,created_time,from,parent,permalink_url",
       filter: "stream",
       limit: 100,
@@ -173,7 +182,7 @@ export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
     listTool: COMPOSIO_TOOLS.x.listMentions,
     replyTool: COMPOSIO_TOOLS.x.createPost,
     kinds: ["mention"],
-    listInput: (account, since) => ({
+    listInput: (account, _post, since) => ({
       id: accountId(account),
       start_time: since,
       max_results: 100,
@@ -188,7 +197,7 @@ export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
     listTool: COMPOSIO_TOOLS.threads.listMentions,
     replyTool: COMPOSIO_TOOLS.threads.replyMention,
     kinds: ["mention"],
-    listInput: (account, since) => ({
+    listInput: (account, _post, since) => ({
       user_id: account.externalId ?? "me",
       since,
       limit: 100,
