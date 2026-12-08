@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DateTime } from "luxon";
 import { toast } from "sonner";
-import { Check, Loader2, Sparkles, Wand2 } from "lucide-react";
+import { Check, Copy, Loader2, Sparkles, Wand2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +24,7 @@ import type { ComposerValues } from "@/lib/social/edit";
 import { PLATFORM_LABELS, textLimit } from "@/lib/social/platforms";
 import { PLATFORMS, type Platform, type TargetKind } from "@/lib/social/types";
 import type { MediaItem } from "@/lib/media/types";
+import { AiPanel, type AiPatch, type AiSlide } from "./ai-panel";
 import { PlatformPreview } from "./platform-preview";
 
 export interface ComposerAccount {
@@ -118,6 +119,10 @@ export function Composer({
   const [active, setActive] = useState<string | null>(null);
   const [scheduleAt, setScheduleAt] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  // Hook lines proposed by the AI panel, waiting under the master caption.
+  const [hookIdeas, setHookIdeas] = useState<string[]>([]);
+  // Carousel outlines are planning aids, kept per account.
+  const [outlines, setOutlines] = useState<Partial<Record<string, AiSlide[]>>>({});
 
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const groups = PLATFORMS
@@ -176,6 +181,58 @@ export function Composer({
       return;
     }
     setMediaIds([...mediaIds, id]);
+  }
+
+  /** Applies one AI proposal to the channel it was generated for. */
+  function applyAi(account: ComposerAccount, patch: AiPatch) {
+    const accountId = account.id;
+    const { caption, hooks, thread, slides, hashtags } = patch;
+    if (caption !== undefined) {
+      setOverrides((current) => ({ ...current, [accountId]: caption }));
+    }
+    if (thread) {
+      setOverrides((current) => ({ ...current, [accountId]: thread.join("\n---\n") }));
+    }
+    if (hashtags) {
+      setOverrides((current) => {
+        // Start from the caption this channel actually shows, so tags never
+        // replace the master text with nothing but hashtags.
+        const base = (current[accountId]?.trim() ? current[accountId] : master).trimEnd();
+        const tags = hashtags.join(" ");
+        return { ...current, [accountId]: base ? `${base}\n\n${tags}` : tags };
+      });
+    }
+    if (hooks) {
+      setHookIdeas((current) => [...current, ...hooks.filter((hook) => !current.includes(hook))]);
+    }
+    if (slides) {
+      setOutlines((current) => ({ ...current, [accountId]: slides }));
+    }
+  }
+
+  function insertHook(hook: string) {
+    setMaster((current) => (current.trim() ? `${current.trimEnd()}\n\n${hook}` : hook));
+    setHookIdeas((current) => current.filter((item) => item !== hook));
+  }
+
+  function dismissOutline(accountId: string) {
+    setOutlines((current) => {
+      const next = { ...current };
+      delete next[accountId];
+      return next;
+    });
+  }
+
+  async function copyOutline(accountId: string) {
+    const slides = outlines[accountId];
+    if (!slides?.length) return;
+    const text = slides.map((slide, index) => `${index + 1}. ${slide.title}\n${slide.body}`).join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Carousel outline copied");
+    } catch {
+      toast.error("Could not copy the outline.");
+    }
   }
 
   function submit(mode: Mode) {
@@ -353,6 +410,35 @@ export function Composer({
               onChange={(event) => setMaster(event.target.value)}
             />
           </Field>
+          {hookIdeas.length > 0 && (
+            <div className="grid gap-2 rounded-xl border border-border bg-mint-50 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold">Hook ideas</p>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setHookIdeas([])}>
+                  Clear all
+                </Button>
+              </div>
+              <ul className="grid gap-2">
+                {hookIdeas.map((hook) => (
+                  <li key={hook} className="flex items-start gap-2 rounded-lg bg-card p-2">
+                    <p className="min-w-0 flex-1 text-sm">{hook}</p>
+                    <Button type="button" variant="outline" size="sm" onClick={() => insertHook(hook)}>
+                      Use
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Dismiss hook"
+                      onClick={() => setHookIdeas((current) => current.filter((item) => item !== hook))}
+                    >
+                      <X />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">{master.length} characters</p>
             <div className="flex flex-wrap items-center gap-2">
@@ -484,8 +570,40 @@ export function Composer({
                 const text = textFor(account);
                 const limit = textLimit(account.platform);
                 const issues = issuesFor(account);
+                const outline = outlines[account.id] ?? [];
                 return (
-                  <TabsContent key={account.id} value={account.id}>
+                  <TabsContent key={account.id} value={account.id} className="grid gap-4">
+                    <AiPanel
+                      platform={account.platform}
+                      text={text}
+                      onApply={(patch) => applyAi(account, patch)}
+                    />
+                    {outline.length > 0 && (
+                      <div className="grid gap-2 rounded-xl border border-border bg-mint-50 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-semibold">Carousel outline</p>
+                          <div className="flex gap-2">
+                            <Button type="button" variant="outline" size="sm" onClick={() => void copyOutline(account.id)}>
+                              <Copy /> Copy
+                            </Button>
+                            <Button type="button" variant="ghost" size="sm" onClick={() => dismissOutline(account.id)}>
+                              Dismiss
+                            </Button>
+                          </div>
+                        </div>
+                        <ol className="grid gap-2">
+                          {outline.map((slide, index) => (
+                            <li key={`${index}-${slide.title}`} className="rounded-lg bg-card p-2 text-sm">
+                              <p className="font-semibold">{index + 1}. {slide.title || "Untitled slide"}</p>
+                              <p className="whitespace-pre-wrap text-muted-foreground">{slide.body}</p>
+                            </li>
+                          ))}
+                        </ol>
+                        <p className="text-xs text-muted-foreground">
+                          The studio publishes carousel media, not slide text. Use this outline to plan the slides.
+                        </p>
+                      </div>
+                    )}
                     <div className="grid gap-4 lg:grid-cols-2">
                       <div className="grid content-start gap-4">
                         <Field
