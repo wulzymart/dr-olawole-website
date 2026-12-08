@@ -40,6 +40,38 @@ it("returns protocol errors for unknown tools and bad params", async () => {
   expect(await handleRpc({ jsonrpc: "2.0", method: "notifications/initialized" }, { tools, resources: [], prompts: [], context })).toBeNull();
 });
 
+it("hides tools the caller's scopes do not allow", async () => {
+  const mixed = [
+    { ...tools[0] },
+    { ...tools[0], name: "write", scope: "posts:write" as const },
+  ];
+  const response = await handleRpc(
+    { jsonrpc: "2.0", id: 12, method: "tools/list" },
+    { tools: mixed, resources: [], prompts: [], context },
+  );
+  const names = (response?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
+  expect(names).toEqual(["echo"]);
+});
+
+it("enforces a resource's scope", async () => {
+  const calendar = { uri: "studio://calendar", name: "Calendar", scope: "calendar:read" as const, read: async () => ({ ok: true }) };
+  const deps = { tools: [], resources: [calendar], prompts: [], context };
+  const request = { jsonrpc: "2.0", id: 13, method: "resources/read", params: { uri: "studio://calendar" } };
+
+  expect(await handleRpc(request, deps)).toMatchObject({ error: { code: -32003 } });
+  expect(await handleRpc(request, { ...deps, context: { ...context, scopes: ["calendar:read"] } }))
+    .toMatchObject({ result: { contents: [{ uri: "studio://calendar" }] } });
+});
+
+it("requires a prompt's required arguments", async () => {
+  const prompt = { name: "hook", arguments: [{ name: "topic", required: true }], get: async () => "Hooks" };
+  const response = await handleRpc(
+    { jsonrpc: "2.0", id: 15, method: "prompts/get", params: { name: "hook", arguments: {} } },
+    { tools: [], resources: [], prompts: [prompt], context },
+  );
+  expect(response).toMatchObject({ error: { code: -32602 } });
+});
+
 it("wraps JSON results, tool failures, resources and prompts", async () => {
   const deps = {
     tools: [

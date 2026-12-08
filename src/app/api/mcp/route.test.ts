@@ -41,11 +41,15 @@ it("answers initialize requests as JSON", async () => {
   });
 });
 
-it("lists the empty tool registry", async () => {
+it("lists the studio tools the key can use", async () => {
+  setAuthDepsForTest({ lookup: async () => ({ key_hash: hash, scopes: ["posts:read"], revoked_at: null }) });
   const { POST } = await import("./route");
   const response = await POST(rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }), context);
 
-  expect(await response.json()).toEqual({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+  const { result } = await response.json();
+  const names = result.tools.map((tool: { name: string }) => tool.name);
+  expect(names).toContain("post_get");
+  expect(names).not.toContain("post_create");
 });
 
 it("returns a parse error for malformed JSON", async () => {

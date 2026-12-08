@@ -1,14 +1,11 @@
 import { withApiKey } from "@/lib/api/auth";
 import { PARSE_ERROR, rpcError } from "@/lib/mcp/errors";
+import { studioPrompts } from "@/lib/mcp/prompts";
+import { studioResources } from "@/lib/mcp/resources";
 import { handleRpc } from "@/lib/mcp/rpc";
-import type { McpPrompt, McpResource, McpTool } from "@/lib/mcp/types";
+import { studioTools } from "@/lib/mcp/tools";
 
 export const dynamic = "force-dynamic";
-
-/** Studio registries. Task 13 fills them in; the protocol works empty. */
-const tools: McpTool[] = [];
-const resources: McpResource[] = [];
-const prompts: McpPrompt[] = [];
 
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 const ALLOW_POST = { Allow: "POST" } as const;
@@ -23,7 +20,12 @@ export function POST(request: Request, _context: RouteContext<"/api/mcp">): Prom
       return Response.json(rpcError(null, PARSE_ERROR, "Parse error"), { headers: NO_STORE });
     }
 
-    const response = await handleRpc(body, { tools, resources, prompts, context });
+    const response = await handleRpc(body, {
+      tools: studioTools,
+      resources: studioResources,
+      prompts: studioPrompts,
+      context,
+    });
     if (!response) return new Response(null, { status: 202, headers: NO_STORE });
     return Response.json(response, { headers: NO_STORE });
   });

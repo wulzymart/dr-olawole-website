@@ -34,6 +34,8 @@ export type McpResource = {
   name: string;
   description?: string;
   mimeType?: string;
+  /** The scope a caller needs to read it; omitted for public reference data. */
+  scope?: Scope;
   read(ctx: ApiContext): Promise<unknown>;
 };
 

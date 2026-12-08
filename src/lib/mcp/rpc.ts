@@ -96,6 +96,10 @@ async function readResource(id: RpcId, params: JsonObject, deps: McpDeps): Promi
   const resource = deps.resources.find((candidate) => candidate.uri === uri);
   if (!resource) return rpcError(id, INVALID_PARAMS, "Invalid params", { uri: `Unknown resource: ${uri}` });
 
+  if (resource.scope && !deps.context.scopes.includes(resource.scope)) {
+    return rpcError(id, FORBIDDEN, "forbidden", { scope: resource.scope });
+  }
+
   const value = await resource.read(deps.context);
   return rpcResult(id, {
     contents: [{
@@ -116,6 +120,13 @@ async function getPrompt(id: RpcId, params: JsonObject, deps: McpDeps): Promise<
   const args = rawArguments ?? {};
   if (!isObject(args) || Object.values(args).some((value) => typeof value !== "string")) {
     return rpcError(id, INVALID_PARAMS, "Invalid params", { arguments: "Expected string arguments." });
+  }
+
+  const missing = (prompt.arguments ?? [])
+    .filter((argument) => argument.required && !(argument.name in args))
+    .map((argument) => argument.name);
+  if (missing.length > 0) {
+    return rpcError(id, INVALID_PARAMS, "Invalid params", { arguments: `Missing required: ${missing.join(", ")}` });
   }
 
   const text = await prompt.get(args as Record<string, string>, deps.context);
@@ -158,7 +169,13 @@ export async function handleRpc(request: unknown, deps: McpDeps): Promise<RpcRes
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
-        return rpcResult(id, { tools: deps.tools.map(toolJson) });
+        // A key only sees what it could call: hiding a tool is the first half
+        // of the same scope check tools/call enforces.
+        return rpcResult(id, {
+          tools: deps.tools
+            .filter((tool) => deps.context.scopes.includes(tool.scope))
+            .map(toolJson),
+        });
       case "tools/call":
         return await callTool(id, params, deps);
       case "resources/list":
