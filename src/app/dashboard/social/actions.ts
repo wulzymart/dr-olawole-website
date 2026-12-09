@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
@@ -9,7 +9,7 @@ import { apiKeyInput } from "@/lib/api/key-input";
 import { createApiKeyRecord, revokeApiKeyRecord } from "@/lib/api/key-service";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
+import { socialAccounts, socialInboxItems, socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
 import { setSecret } from "@/lib/secrets";
 import { slotsInput } from "@/lib/social/queue";
 import {
@@ -21,6 +21,8 @@ import {
   setAccountExternalId,
 } from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
+import { registerBuiltInEngagementAdapters } from "@/lib/social/adapters/composio/engagement/adapter";
+import { getEngagementAdapter } from "@/lib/social/adapters/registry";
 import { AiReplyError } from "@/lib/social/ai/contracts";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
 import { createIdea as createIdeaRecord, ideaInput, ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
@@ -42,6 +44,7 @@ import {
   StudioError,
   updatePost,
 } from "@/lib/social/posts";
+import { canReply, inboxRecordOf, providerOf } from "@/lib/social/inbox";
 import { articleToSocialDrafts } from "@/lib/social/repurpose";
 import { socialPostToArticleDraft } from "@/lib/social/expand";
 
@@ -552,4 +555,97 @@ export async function expandSocialPost(id: string): Promise<ExpandActionResult> 
     }
     return fail("Could not expand this post into an article. Try again.");
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Inbox                                                               */
+/* ------------------------------------------------------------------ */
+
+const INBOX_PATH = "/dashboard/social/inbox";
+
+/** Flips one inbox item's read flag and reports the new state. */
+export async function markInboxRead(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That inbox item could not be found.");
+
+  let read: boolean;
+  try {
+    const [row] = await getDb().update(socialInboxItems)
+      .set({ read: sql`not ${socialInboxItems.read}` })
+      .where(eq(socialInboxItems.id, id))
+      .returning({ read: socialInboxItems.read });
+    if (!row) return fail("That inbox item could not be found.");
+    read = row.read;
+  } catch {
+    return fail("Could not update the inbox item. Try again.");
+  }
+
+  revalidatePath(INBOX_PATH);
+  return ok(read ? "Marked as read" : "Marked as unread");
+}
+
+const replyInput = z.object({
+  id: z.uuid(),
+  body: z.string().trim().min(1).max(2000),
+});
+
+/**
+ * Sends a reply through the platform adapter, then stores it on the item.
+ * The stored reply is written only after the platform accepted it.
+ */
+export async function replyToInboxItem(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = replyInput.safeParse(raw);
+  if (!parsed.success) return fail("Write a reply between 1 and 2000 characters.");
+
+  const [row] = await getDb().select({
+    id: socialInboxItems.id,
+    platform: socialInboxItems.platform,
+    kind: socialInboxItems.kind,
+    external_id: socialInboxItems.external_id,
+    author_name: socialInboxItems.author_name,
+    author_avatar: socialInboxItems.author_avatar,
+    body: socialInboxItems.body,
+    permalink: socialInboxItems.permalink,
+    parent_external_id: socialInboxItems.parent_external_id,
+    received_at: socialInboxItems.received_at,
+    provider: socialAccounts.provider,
+  })
+    .from(socialInboxItems)
+    .innerJoin(socialAccounts, eq(socialInboxItems.account_id, socialAccounts.id))
+    .where(eq(socialInboxItems.id, parsed.data.id))
+    .limit(1);
+
+  if (!row) return fail("That inbox item could not be found.");
+
+  registerBuiltInEngagementAdapters();
+  const adapter = getEngagementAdapter(providerOf(row.provider), row.platform);
+  if (!adapter || !canReply(adapter, { kind: row.kind, platform: row.platform })) {
+    return fail("This network cannot reply to this item here. Open it on the network instead.");
+  }
+  const send = adapter.reply;
+  if (typeof send !== "function") {
+    return fail("This network cannot reply to this item here. Open it on the network instead.");
+  }
+
+  try {
+    await send.call(adapter, inboxRecordOf(row), parsed.data.body);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/reply tool/i.test(message)) {
+      return fail("This network has no reply tool in the studio yet. Open the item on the network to answer it.");
+    }
+    return fail("The reply could not be sent. Check that the account is still connected, then try again.");
+  }
+
+  try {
+    await getDb().update(socialInboxItems)
+      .set({ replied_at: new Date().toISOString(), reply_body: parsed.data.body })
+      .where(eq(socialInboxItems.id, row.id));
+  } catch {
+    return fail("The reply was sent but could not be saved here. Refresh the inbox to check it.");
+  }
+
+  revalidatePath(INBOX_PATH);
+  return ok("Reply sent");
 }
