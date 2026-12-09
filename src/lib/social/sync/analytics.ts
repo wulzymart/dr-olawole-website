@@ -9,9 +9,8 @@ import {
   socialAnalytics,
   socialPostTargets,
 } from "@/lib/db/schema";
-import { registerBuiltInEngagementAdapters } from "../adapters/composio/engagement/adapter";
 import { ACCOUNT_INSIGHT_MAPPINGS } from "../adapters/composio/engagement";
-import { getEngagementAdapter } from "../adapters/registry";
+import { engagementAdapterFor } from "../adapters/engagement";
 import type { EngagementAdapter, MetricSnapshot } from "../adapters/types";
 import type { Platform, TargetKind } from "../types";
 
@@ -132,8 +131,7 @@ function providerOf(provider: string | null): "composio" | "direct" {
 
 /** The platform's engagement adapter, installing the built-ins on first use. */
 export function adapterFor(provider: string | null, platform: Platform): EngagementAdapter | null {
-  registerBuiltInEngagementAdapters();
-  return getEngagementAdapter(providerOf(provider), platform);
+  return engagementAdapterFor(providerOf(provider), platform);
 }
 
 async function timezone(): Promise<string> {

@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
+import { resetEngagementAdapters } from "../adapters/registry";
 import type { EngagementAdapter, MetricSnapshot } from "../adapters/types";
 import {
+  adapterFor,
   analyticsDue,
   bucketFor,
   syncAccountFollowers,
@@ -17,6 +19,11 @@ it("refreshes a published target at most every six hours", () => {
   expect(analyticsDue({ providerPostId: "p1", lastCapturedAt: "2026-12-08T09:00:00.000Z" }, now)).toBe(false);
   expect(analyticsDue({ providerPostId: "p1", lastCapturedAt: "2026-12-08T05:00:00.000Z" }, now)).toBe(true);
   expect(analyticsDue({ providerPostId: null, lastCapturedAt: null }, now)).toBe(false);
+});
+
+it("resolves a direct engagement adapter without a prior publish run", () => {
+  resetEngagementAdapters();
+  expect(adapterFor("direct", "x")).not.toBeNull();
 });
 
 it("buckets by the site's local day", () => {

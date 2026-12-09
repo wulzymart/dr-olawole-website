@@ -2,8 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, gte, inArray, isNotNull, max } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { socialAccounts, socialInboxItems, socialPostTargets } from "@/lib/db/schema";
-import { registerBuiltInEngagementAdapters } from "../adapters/composio/engagement/adapter";
-import { getEngagementAdapter } from "../adapters/registry";
+import { engagementAdapterFor } from "../adapters/engagement";
 import type { EngagementAdapter, InboxKind, InboxRecord } from "../adapters/types";
 import type { Platform, TargetKind } from "../types";
 import { enqueueEvent } from "../webhooks/dispatch";
@@ -128,8 +127,7 @@ function providerOf(provider: string | null): "composio" | "direct" {
 
 /** The platform's engagement adapter, installing the built-ins on first use. */
 function engagementFor(provider: string | null, platform: Platform): EngagementAdapter | null {
-  registerBuiltInEngagementAdapters();
-  return getEngagementAdapter(providerOf(provider), platform);
+  return engagementAdapterFor(providerOf(provider), platform);
 }
 
 /**

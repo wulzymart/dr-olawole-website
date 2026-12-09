@@ -4,8 +4,7 @@ import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { getDb } from "@/lib/db";
 import { socialAccounts, socialInboxItems } from "@/lib/db/schema";
-import { registerBuiltInEngagementAdapters } from "@/lib/social/adapters/composio/engagement/adapter";
-import { getEngagementAdapter } from "@/lib/social/adapters/registry";
+import { engagementAdapterFor } from "@/lib/social/adapters/engagement";
 import type { InboxKind } from "@/lib/social/adapters/types";
 import {
   canReply,
@@ -135,9 +134,8 @@ export default async function SocialInboxPage({
   const page = rows.slice(0, INBOX_PAGE_SIZE);
   const nextCursor = rows.length > INBOX_PAGE_SIZE ? encodeInboxCursor(page[page.length - 1]) : null;
 
-  registerBuiltInEngagementAdapters();
   const items: InboxItemSummary[] = page.map((row) => {
-    const adapter = getEngagementAdapter(providerOf(row.provider), row.platform);
+    const adapter = engagementAdapterFor(providerOf(row.provider), row.platform);
     return {
       id: row.id,
       platform: row.platform,

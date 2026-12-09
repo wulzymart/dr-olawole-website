@@ -24,8 +24,7 @@ import {
   setAccountExternalId,
 } from "@/lib/social/accounts";
 import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
-import { registerBuiltInEngagementAdapters } from "@/lib/social/adapters/composio/engagement/adapter";
-import { getEngagementAdapter } from "@/lib/social/adapters/registry";
+import { engagementAdapterFor } from "@/lib/social/adapters/engagement";
 import { AiReplyError } from "@/lib/social/ai/contracts";
 import { parseScheduledCsv, type CsvRow } from "@/lib/social/csv";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
@@ -633,8 +632,7 @@ export async function replyToInboxItem(raw: unknown): Promise<SocialActionResult
 
   if (!row) return fail("That inbox item could not be found.");
 
-  registerBuiltInEngagementAdapters();
-  const adapter = getEngagementAdapter(providerOf(row.provider), row.platform);
+  const adapter = engagementAdapterFor(providerOf(row.provider), row.platform);
   if (!adapter || !canReply(adapter, { kind: row.kind, platform: row.platform })) {
     return fail("This network cannot reply to this item here. Open it on the network instead.");
   }
