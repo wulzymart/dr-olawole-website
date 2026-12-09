@@ -47,6 +47,9 @@ export function BulkImport({ timezone }: { timezone: string }) {
         toast.success(`${plural(result.created, "post")} scheduled`);
         router.refresh();
         if (result.errors.length === 0) setRaw("");
+      } else if (result.skipped > 0) {
+        toast.info(`${plural(result.skipped, "row")} already scheduled`);
+        if (result.errors.length === 0) setRaw("");
       } else if (result.errors.length > 0) {
         toast.error("Nothing was scheduled. Check the errors.");
       } else {

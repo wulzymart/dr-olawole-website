@@ -1,5 +1,6 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
@@ -26,7 +27,7 @@ import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/c
 import { registerBuiltInEngagementAdapters } from "@/lib/social/adapters/composio/engagement/adapter";
 import { getEngagementAdapter } from "@/lib/social/adapters/registry";
 import { AiReplyError } from "@/lib/social/ai/contracts";
-import { parseScheduledCsv } from "@/lib/social/csv";
+import { parseScheduledCsv, type CsvRow } from "@/lib/social/csv";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
 import { createIdea as createIdeaRecord, ideaInput, ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
 import {
@@ -716,15 +717,26 @@ export async function deleteRssFeed(id: string): Promise<SocialActionResult> {
 
 export interface CsvImportSummary {
   created: number;
-  /** Rows that parsed but could not be scheduled (no account, or a save failure). */
+  /** Rows that parsed but were not scheduled (already imported, no account, or a save failure). */
   skipped: number;
   errors: { line: number; message: string }[];
 }
 
 /**
+ * A stable identity for one CSV row: the same time, network, kind and content
+ * always produce the same key, so retrying an import never duplicates a post.
+ * Fixing a row's content changes the key and lets it be created.
+ */
+function csvIdempotencyKey(row: CsvRow): string {
+  const content = createHash("sha256").update(row.content).digest("hex");
+  return `csv:${row.scheduledAt}:${row.platform}:${row.kind}:${content}`;
+}
+
+/**
  * Schedules one post per valid CSV row and never publishes anything. Rows
  * with a bad line, no connected account or a failed save are reported by line
- * and skipped, so one bad row does not stop the rest of the file.
+ * and skipped, so one bad row does not stop the rest of the file. Rows already
+ * imported are skipped too: each carries a deterministic idempotency key.
  */
 export async function importCsv(raw: string): Promise<CsvImportSummary> {
   await requireAdmin();
@@ -744,9 +756,34 @@ export async function importCsv(raw: string): Promise<CsvImportSummary> {
     };
   }
 
+  // The UI keeps the CSV after a partial import, so a retry sees the rows that
+  // already went in. Their keys are skipped here; the unique idempotency index
+  // still guards the gap between this lookup and the insert.
+  const existingKeys = new Set<string>();
+  const keys = rows.map(csvIdempotencyKey);
+  if (keys.length > 0) {
+    try {
+      const stored = await getDb()
+        .select({ key: socialPosts.idempotency_key })
+        .from(socialPosts)
+        .where(inArray(socialPosts.idempotency_key, keys));
+      stored.forEach((row) => {
+        if (row.key) existingKeys.add(row.key);
+      });
+    } catch {
+      // Without the lookup the unique index still prevents duplicates; only the counts may drift.
+    }
+  }
+
   let created = 0;
   let skipped = 0;
   for (const row of rows) {
+    const key = csvIdempotencyKey(row);
+    if (existingKeys.has(key)) {
+      skipped += 1;
+      continue;
+    }
+
     let target: TargetInput & { accountId: string };
     try {
       [target] = resolveTargetAccounts([{ platform: row.platform, kind: row.kind, content: row.content }], accounts);
@@ -767,7 +804,8 @@ export async function importCsv(raw: string): Promise<CsvImportSummary> {
         scheduledAt: row.scheduledAt,
         tags: [],
         targets: [target],
-      }, "dashboard");
+      }, "dashboard", { idempotencyKey: key });
+      existingKeys.add(key);
       created += 1;
     } catch (error) {
       skipped += 1;
