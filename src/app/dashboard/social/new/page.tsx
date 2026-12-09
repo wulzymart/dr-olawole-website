@@ -4,6 +4,7 @@ import { loadSettings } from "@/lib/booking/core";
 import { listEditorialMedia } from "@/lib/media/storage";
 import { listAccounts } from "@/lib/social/accounts";
 import { getIdea, ideaToComposerText } from "@/lib/social/ideas";
+import { listHashtagSets, listTemplates } from "@/lib/social/library";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Composer, type ComposerAccount } from "@/components/dashboard/social/composer";
 
@@ -19,12 +20,14 @@ export default async function NewSocialPostPage({
   const params = await searchParams;
   const ideaId = typeof params.idea === "string" ? params.idea : "";
   const body = typeof params.body === "string" ? params.body.slice(0, MAX_PREFILL) : "";
-  const [accounts, media, { site }, idea] = await Promise.all([
+  const [accounts, media, { site }, idea, templates, hashtagSets] = await Promise.all([
     listAccounts(),
     listEditorialMedia("", undefined, 1),
     loadSettings(),
     // An invalid id would be a database error, so only real uuids are loaded.
     ideaId && z.uuid().safeParse(ideaId).success ? getIdea(ideaId) : Promise.resolve(null),
+    listTemplates(),
+    listHashtagSets(),
   ]);
 
   const composerAccounts: ComposerAccount[] = accounts.map((account) => ({
@@ -34,6 +37,12 @@ export default async function NewSocialPostPage({
     username: account.username,
     avatarUrl: account.avatar_url,
   }));
+  const composerTemplates = templates.map((template) => ({
+    id: template.id,
+    name: template.name,
+    body: template.body,
+  }));
+  const composerHashtagSets = hashtagSets.map((set) => ({ id: set.id, name: set.name, tags: set.tags }));
 
   return (
     <>
@@ -44,6 +53,8 @@ export default async function NewSocialPostPage({
         timezone={site.timezone}
         initialBody={body || (idea ? ideaToComposerText(idea) : undefined)}
         initialPlatforms={idea?.platforms}
+        templates={composerTemplates}
+        hashtagSets={composerHashtagSets}
       />
     </>
   );

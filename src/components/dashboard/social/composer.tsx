@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition, type SyntheticEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DateTime } from "luxon";
 import { toast } from "sonner";
-import { Check, Copy, FileText, Loader2, Sparkles, Wand2, X } from "lucide-react";
+import { Check, Copy, FileText, Hash, Loader2, Plus, Sparkles, Wand2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { createSocialPost, cancelSocialPost, deleteSocialPost, expandSocialPost, publishSocialPostNow, updateSocialPost } from "@/app/dashboard/social/actions";
 import type { TargetKeyword } from "@/lib/seo/keyword-types";
 import { publishableKinds } from "@/lib/social/capabilities";
-import { buildTargets } from "@/lib/social/composer";
+import { appendHashtags, buildTargets, insertAtCaret } from "@/lib/social/composer";
 import { resolveTargetContent, validateTarget } from "@/lib/social/content";
 import type { ComposerValues } from "@/lib/social/edit";
 import { PLATFORM_LABELS, textLimit } from "@/lib/social/platforms";
@@ -34,6 +34,20 @@ export interface ComposerAccount {
   displayName: string;
   username: string | null;
   avatarUrl: string | null;
+}
+
+/** A reusable caption the composer can insert. */
+export interface ComposerTemplate {
+  id: string;
+  name: string;
+  body: string;
+}
+
+/** A saved group of hashtags the composer can append. */
+export interface ComposerHashtagSet {
+  id: string;
+  name: string;
+  tags: string[];
 }
 
 type Mode = "draft" | "schedule" | "queue" | "now";
@@ -77,6 +91,8 @@ export function Composer({
   locked = false,
   initialBody,
   initialPlatforms,
+  templates = [],
+  hashtagSets = [],
 }: {
   accounts: ComposerAccount[];
   media: MediaItem[];
@@ -91,6 +107,10 @@ export function Composer({
   initialBody?: string;
   /** Platforms whose connected accounts are selected when a new post opens. */
   initialPlatforms?: Platform[];
+  /** Saved captions offered by the Insert menu. */
+  templates?: ComposerTemplate[];
+  /** Saved hashtag groups offered by the Insert menu. */
+  hashtagSets?: ComposerHashtagSet[];
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -139,6 +159,10 @@ export function Composer({
   const [outlines, setOutlines] = useState<Partial<Record<string, AiSlide[]>>>({});
   // One target keyword for the post, shared by every channel's AI panel.
   const [targetKeyword, setTargetKeyword] = useState<TargetKeyword | null>(null);
+  // The Insert menu can stay open across several inserts; the caret remembers
+  // where the last edit happened so text lands there instead of at the end.
+  const [insertOpen, setInsertOpen] = useState(false);
+  const caretRef = useRef<{ target: string; start: number } | null>(null);
 
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const groups = PLATFORMS
@@ -168,6 +192,7 @@ export function Composer({
     kind: kindFor(account),
   }));
   const activeTab = active && selected.includes(active) ? active : selected[0];
+  const activeAccount = activeTab ? accountById.get(activeTab) : undefined;
 
   const textFor = (account: ComposerAccount) =>
     resolveTargetContent(master, { content: overrides[account.id] ?? "" });
@@ -229,6 +254,54 @@ export function Composer({
   function insertHook(hook: string) {
     setMaster((current) => (current.trim() ? `${current.trimEnd()}\n\n${hook}` : hook));
     setHookIdeas((current) => current.filter((item) => item !== hook));
+  }
+
+  /** Remembers where the caret was in the textarea that owns a target id. */
+  function trackCaret(target: string, event: SyntheticEvent<HTMLTextAreaElement>) {
+    caretRef.current = { target, start: event.currentTarget.selectionStart };
+  }
+
+  /** The caret saved for a target, when the last edit happened there. */
+  function caretFor(target: string): number | null {
+    const saved = caretRef.current;
+    return saved?.target === target ? saved.start : null;
+  }
+
+  function insertTemplate(template: ComposerTemplate) {
+    if (!template.body.trim()) {
+      toast.error("This template has no text to insert.");
+      return;
+    }
+    // Read the caret before setState: the updater runs later, after the ref is cleared.
+    if (activeTab) {
+      const target = activeTab;
+      const caret = caretFor(target);
+      setOverrides((current) => ({
+        ...current,
+        [target]: insertAtCaret(current[target] ?? "", template.body, caret),
+      }));
+    } else {
+      const caret = caretFor("master");
+      setMaster((current) => insertAtCaret(current, template.body, caret));
+    }
+    caretRef.current = null;
+    setInsertOpen(false);
+  }
+
+  function insertHashtagSet(set: ComposerHashtagSet) {
+    if (activeTab) {
+      setOverrides((current) => {
+        const own = current[activeTab] ?? "";
+        // A channel with no override shows the master caption: start from that
+        // text so appending tags never hides it.
+        const base = own.trim() ? own : master;
+        return { ...current, [activeTab]: appendHashtags(base, set.tags) };
+      });
+    } else {
+      setMaster((current) => appendHashtags(current, set.tags));
+    }
+    caretRef.current = null;
+    setInsertOpen(false);
   }
 
   function dismissOutline(accountId: string) {
@@ -456,6 +529,7 @@ export function Composer({
               rows={6}
               placeholder="What do you want to say?"
               onChange={(event) => setMaster(event.target.value)}
+              onSelect={(event) => trackCaret("master", event)}
             />
           </Field>
           {hookIdeas.length > 0 && (
@@ -490,6 +564,16 @@ export function Composer({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">{master.length} characters</p>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-expanded={insertOpen}
+                aria-controls="composer-insert"
+                onClick={() => setInsertOpen((current) => !current)}
+              >
+                <Plus /> Insert
+              </Button>
               <Button type="button" variant="outline" size="sm" disabled>
                 <Sparkles /> Rewrite with AI
               </Button>
@@ -499,6 +583,69 @@ export function Composer({
               <Badge variant="muted">Later</Badge>
             </div>
           </div>
+          {insertOpen && (
+            <div id="composer-insert" className="grid gap-4 rounded-xl border border-border bg-mint-50 p-4">
+              <p className="text-sm text-muted-foreground">
+                Inserts into{" "}
+                <span className="font-semibold text-foreground">
+                  {activeAccount ? channelLabel(activeAccount) : "your caption"}
+                </span>{" "}
+                at the caret, or at the end.
+              </p>
+              <div className="grid gap-2">
+                <p className="text-sm font-semibold">Templates</p>
+                {templates.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No templates yet.{" "}
+                    <Link href="/dashboard/social/ideas" className="font-semibold underline underline-offset-4">
+                      Create one on the Ideas page
+                    </Link>.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {templates.map((template) => (
+                      <Button
+                        key={template.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        title={template.body}
+                        onClick={() => insertTemplate(template)}
+                      >
+                        <FileText /> {template.name}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="grid gap-2">
+                <p className="text-sm font-semibold">Hashtag sets</p>
+                {hashtagSets.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No hashtag sets yet.{" "}
+                    <Link href="/dashboard/social/ideas" className="font-semibold underline underline-offset-4">
+                      Create one on the Ideas page
+                    </Link>.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {hashtagSets.map((set) => (
+                      <Button
+                        key={set.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        title={set.tags.join(" ")}
+                        onClick={() => insertHashtagSet(set)}
+                      >
+                        <Hash /> {set.name}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           <Field label="Link" htmlFor="composer-link" hint="Optional. Added to networks that support a link.">
             <Input
               id="composer-link"
@@ -668,6 +815,7 @@ export function Composer({
                             rows={5}
                             placeholder="Use your caption"
                             onChange={(event) => setOverrides((current) => ({ ...current, [account.id]: event.target.value }))}
+                            onSelect={(event) => trackCaret(account.id, event)}
                           />
                         </Field>
                         <div className="grid gap-2 sm:grid-cols-2 sm:items-end">

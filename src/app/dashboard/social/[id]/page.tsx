@@ -5,6 +5,7 @@ import { loadSettings } from "@/lib/booking/core";
 import { listEditorialMedia } from "@/lib/media/storage";
 import { listAccounts } from "@/lib/social/accounts";
 import { toComposerValues } from "@/lib/social/edit";
+import { listHashtagSets, listTemplates } from "@/lib/social/library";
 import { getPost } from "@/lib/social/posts";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Composer, type ComposerAccount } from "@/components/dashboard/social/composer";
@@ -21,10 +22,12 @@ export default async function EditSocialPostPage({ params }: { params: Promise<{
   const locked = post.targets.some((target) =>
     target.status === "published" || target.status === "publishing");
 
-  const [accounts, media, { site }] = await Promise.all([
+  const [accounts, media, { site }, templates, hashtagSets] = await Promise.all([
     listAccounts(),
     listEditorialMedia("", undefined, 1),
     loadSettings(),
+    listTemplates(),
+    listHashtagSets(),
   ]);
 
   const composerAccounts: ComposerAccount[] = accounts.map((account) => ({
@@ -34,6 +37,12 @@ export default async function EditSocialPostPage({ params }: { params: Promise<{
     username: account.username,
     avatarUrl: account.avatar_url,
   }));
+  const composerTemplates = templates.map((template) => ({
+    id: template.id,
+    name: template.name,
+    body: template.body,
+  }));
+  const composerHashtagSets = hashtagSets.map((set) => ({ id: set.id, name: set.name, tags: set.tags }));
 
   return (
     <>
@@ -45,6 +54,8 @@ export default async function EditSocialPostPage({ params }: { params: Promise<{
         initial={toComposerValues(post)}
         postId={post.id}
         locked={locked}
+        templates={composerTemplates}
+        hashtagSets={composerHashtagSets}
       />
     </>
   );

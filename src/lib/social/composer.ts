@@ -1,3 +1,4 @@
+import { normalizeHashtags } from "./hashtags";
 import type { TargetInput } from "./inputs";
 import type { Platform, TargetKind } from "./types";
 
@@ -31,4 +32,32 @@ export function buildTargets(channels: ComposerChannel[], master: string, mediaI
       mediaIds: channelMedia,
     } as TargetInput];
   });
+}
+
+/**
+ * Inserts a snippet into text without losing what is already there. With a
+ * caret inside the text the snippet lands there, padded with a space when it
+ * would otherwise join two words. Without one (or at the end) it is appended
+ * as a new paragraph. An empty snippet changes nothing.
+ */
+export function insertAtCaret(text: string, snippet: string, caret?: number | null): string {
+  const insertion = snippet.trim();
+  if (!insertion) return text;
+  if (caret == null || caret >= text.length || caret < 0) {
+    if (!text.trim()) return insertion;
+    return `${text.trimEnd()}\n\n${insertion}`;
+  }
+  const before = text.slice(0, caret);
+  const after = text.slice(caret);
+  const padBefore = before && !/\s$/.test(before) ? " " : "";
+  const padAfter = after && !/^\s/.test(after) ? " " : "";
+  return `${before}${padBefore}${insertion}${padAfter}${after}`;
+}
+
+/** Appends a hashtag set, normalized and de-duplicated, as its own paragraph. */
+export function appendHashtags(text: string, tags: string[]): string {
+  const normalized = normalizeHashtags(tags);
+  if (normalized.length === 0) return text;
+  const suffix = normalized.join(" ");
+  return text.trim() ? `${text.trimEnd()}\n\n${suffix}` : suffix;
 }
