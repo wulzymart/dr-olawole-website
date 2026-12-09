@@ -8,6 +8,7 @@ import { AiCompletionError } from "@/lib/ai/complete";
 import { apiKeyInput } from "@/lib/api/key-input";
 import { createApiKeyRecord, revokeApiKeyRecord } from "@/lib/api/key-service";
 import { requireAdmin } from "@/lib/auth";
+import { loadSettings } from "@/lib/booking/core";
 import { getDb } from "@/lib/db";
 import { postgresCode } from "@/lib/db/errors";
 import { socialAccounts, socialFeeds, socialInboxItems, socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
@@ -25,6 +26,7 @@ import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/c
 import { registerBuiltInEngagementAdapters } from "@/lib/social/adapters/composio/engagement/adapter";
 import { getEngagementAdapter } from "@/lib/social/adapters/registry";
 import { AiReplyError } from "@/lib/social/ai/contracts";
+import { parseScheduledCsv } from "@/lib/social/csv";
 import { postInput, postPatchInput, resolveTargetAccounts, type TargetInput } from "@/lib/social/inputs";
 import { createIdea as createIdeaRecord, ideaInput, ideaToComposerText, markIdeaUsed } from "@/lib/social/ideas";
 import {
@@ -706,4 +708,77 @@ export async function deleteRssFeed(id: string): Promise<SocialActionResult> {
 
   revalidatePath(ACCOUNTS_PATH);
   return ok("Feed removed");
+}
+
+/* ------------------------------------------------------------------ */
+/* Bulk CSV import                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface CsvImportSummary {
+  created: number;
+  /** Rows that parsed but could not be scheduled (no account, or a save failure). */
+  skipped: number;
+  errors: { line: number; message: string }[];
+}
+
+/**
+ * Schedules one post per valid CSV row and never publishes anything. Rows
+ * with a bad line, no connected account or a failed save are reported by line
+ * and skipped, so one bad row does not stop the rest of the file.
+ */
+export async function importCsv(raw: string): Promise<CsvImportSummary> {
+  await requireAdmin();
+  if (typeof raw !== "string" || !raw.trim()) {
+    return { created: 0, skipped: 0, errors: [{ line: 1, message: "Paste a CSV or choose a file first." }] };
+  }
+
+  const { site } = await loadSettings();
+  const { rows, errors } = parseScheduledCsv(raw, site.timezone);
+
+  const accounts = await listAccounts().catch(() => null);
+  if (!accounts) {
+    return {
+      created: 0,
+      skipped: rows.length,
+      errors: [...errors, { line: 1, message: "Could not load your accounts. Try again." }],
+    };
+  }
+
+  let created = 0;
+  let skipped = 0;
+  for (const row of rows) {
+    let target: TargetInput & { accountId: string };
+    try {
+      [target] = resolveTargetAccounts([{ platform: row.platform, kind: row.kind, content: row.content }], accounts);
+    } catch (error) {
+      skipped += 1;
+      errors.push({
+        line: row.line,
+        message: error instanceof Error ? error.message : "Connect an account for this network.",
+      });
+      continue;
+    }
+
+    try {
+      await createPost({
+        title: "",
+        body: row.content,
+        linkUrl: null,
+        scheduledAt: row.scheduledAt,
+        tags: [],
+        targets: [target],
+      }, "dashboard");
+      created += 1;
+    } catch (error) {
+      skipped += 1;
+      errors.push({
+        line: row.line,
+        message: error instanceof StudioError ? error.message : "Could not save this row.",
+      });
+    }
+  }
+
+  if (created > 0) revalidatePath(CALENDAR_PATH);
+  errors.sort((a, b) => a.line - b.line);
+  return { created, skipped, errors };
 }
