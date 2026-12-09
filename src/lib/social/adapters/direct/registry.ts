@@ -4,6 +4,7 @@ import type { EngagementAdapter, PublishAdapter } from "../types";
 import { linkedinAdapter } from "./linkedin";
 import { metaAdapters } from "./meta";
 import { threadsAdapter, threadsEngagement } from "./threads";
+import { tiktokAdapter, tiktokEngagement } from "./tiktok";
 import { xAdapter, xEngagement } from "./x";
 import { youtubeAdapter, youtubeEngagement } from "./youtube";
 
@@ -27,6 +28,7 @@ const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {
   instagram: { publish: metaAdapters.instagram },
   linkedin: { publish: linkedinAdapter },
   threads: { publish: threadsAdapter, engagement: threadsEngagement },
+  tiktok: { publish: tiktokAdapter, engagement: tiktokEngagement },
   x: { publish: xAdapter, engagement: xEngagement },
   youtube: { publish: youtubeAdapter, engagement: youtubeEngagement },
 };
