@@ -48,6 +48,8 @@ it("prefers the Composio alias and keeps a missing id null", () => {
 it("consumes the OAuth callback parameter exactly once", () => {
   expect(shouldSyncAccounts({ connected: "x" })).toBe(true);
   expect(shouldSyncAccounts({})).toBe(false);
+  // A direct callback already stored the account in the route.
+  expect(shouldSyncAccounts({ connected: "x", via: "direct" })).toBe(false);
   // The post-sync clean URL carries only display-only parameters.
   expect(shouldSyncAccounts({ connectedAccount: "x" })).toBe(false);
   expect(shouldSyncAccounts({ connectError: "x" })).toBe(false);

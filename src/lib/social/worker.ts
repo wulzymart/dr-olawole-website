@@ -8,6 +8,7 @@ import {
   socialPosts,
 } from "@/lib/db/schema";
 import { ComposioAdapter } from "./adapters/composio";
+import { registerDirectAdapters } from "./adapters/direct/registry";
 import { getAdapter, registerAdapter } from "./adapters/registry";
 import type { PublishAdapter, PublishMedia, PublishResult } from "./adapters/types";
 import { resolveTargetContent } from "./content";
@@ -156,6 +157,7 @@ async function claimDueTargets(): Promise<WorkerTarget[]> {
 
 function defaultDeps(): WorkerDeps {
   registerBuiltInAdapters();
+  registerDirectAdapters();
   return {
     claim: claimDueTargets,
     adapterFor: (target) => getAdapter(providerOf(target), target.platform as Platform),

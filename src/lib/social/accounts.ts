@@ -33,16 +33,21 @@ export interface AccountsSearchParams {
   connected?: string | string[];
   connectedAccount?: string | string[];
   connectError?: string | string[];
+  /** `direct` marks a callback from the direct OAuth routes, whose account is already stored. */
+  via?: string | string[];
 }
 
 /**
  * The OAuth callback is consumed exactly once. Only the raw `connected`
- * parameter triggers an import; the display-only notice parameters left in
- * the clean URL never do, so a refresh after Disconnect cannot re-import.
+ * parameter triggers a Composio import; the display-only notice parameters
+ * left in the clean URL never do, so a refresh after Disconnect cannot
+ * re-import. A direct callback has already upserted its account in the route,
+ * so it is never a reason to call Composio.
  */
 export function shouldSyncAccounts(
   searchParams: AccountsSearchParams,
 ): searchParams is AccountsSearchParams & { connected: Platform } {
+  if (searchParams.via === "direct") return false;
   const connected = searchParams.connected;
   return typeof connected === "string" && (PLATFORMS as readonly string[]).includes(connected);
 }

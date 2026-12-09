@@ -18,6 +18,7 @@ import {
   saveAccountExternalId,
   saveComposioKey,
   saveQueueSlots,
+  startDirectConnect,
 } from "@/app/dashboard/social/actions";
 import { PLATFORM_LABELS } from "@/lib/social/platforms";
 import { PLATFORMS, type AccountStatus, type Platform } from "@/lib/social/types";
@@ -115,20 +116,27 @@ function ExternalIdForm({ account }: { account: AccountSummary }) {
 export function ConnectionsManager({
   accounts,
   composioKey,
+  directConfigured,
   notice,
 }: {
   accounts: AccountSummary[];
   composioKey: ComposioKeyStatus;
+  /** Platforms whose own OAuth app (client id and secret) is saved. */
+  directConfigured: Record<Platform, boolean>;
   notice: AccountsNotice | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [keyValue, setKeyValue] = useState("");
   const [platform, setPlatform] = useState<Platform>("instagram");
+  const [provider, setProvider] = useState<"composio" | "direct">("composio");
 
   const groups = PLATFORMS
     .map((p) => ({ platform: p, items: accounts.filter((account) => account.platform === p) }))
     .filter((group) => group.items.length > 0);
+
+  const directReady = directConfigured[platform];
+  const connectDisabled = pending || (provider === "direct" ? !directReady : !composioKey.saved);
 
   function saveKey() {
     start(async () => {
@@ -145,6 +153,12 @@ export function ConnectionsManager({
 
   function connect() {
     start(async () => {
+      if (provider === "direct") {
+        const result = await startDirectConnect(platform);
+        if (result.ok && result.url) window.location.assign(result.url);
+        else if (!result.ok) toast.error(result.error);
+        return;
+      }
       const form = new FormData();
       form.set("platform", platform);
       const result = await connectAccount(form);
@@ -184,12 +198,12 @@ export function ConnectionsManager({
         </p>
       )}
 
-      {!composioKey.saved ? (
+      {!composioKey.saved && (
         <Card>
           <CardHeader>
             <CardTitle>Composio API key</CardTitle>
             <p className="text-sm text-muted-foreground">
-              Connections go through Composio. Paste your project API key to start connecting networks.
+              Composio connections need your project API key. Direct connections use each network&apos;s own OAuth app instead.
             </p>
           </CardHeader>
           <CardContent className="grid gap-3">
@@ -211,15 +225,17 @@ export function ConnectionsManager({
             <p className="text-sm text-muted-foreground">The key is encrypted before it is stored and never shown again.</p>
           </CardContent>
         </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Add an account</CardTitle>
-            <p className="text-sm text-muted-foreground">
-              Pick a network, then finish its sign-in page. You come back here when it is done.
-            </p>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-end gap-3">
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Add an account</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Pick a network and how to connect it, then finish its sign-in page. You come back here when it is done.
+          </p>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="grid gap-2">
               <Label htmlFor="connect-platform">Network</Label>
               <Select value={platform} onValueChange={(value) => setPlatform(value as Platform)}>
@@ -233,20 +249,46 @@ export function ConnectionsManager({
                 </SelectContent>
               </Select>
             </div>
-            <Button type="button" disabled={pending} onClick={connect}>
-              {pending ? <Loader2 className="animate-spin" /> : <Plus />} Connect {PLATFORM_LABELS[platform]}
+            <div className="grid gap-2">
+              <Label htmlFor="connect-provider">Connection</Label>
+              <Select value={provider} onValueChange={(value) => setProvider(value as "composio" | "direct")}>
+                <SelectTrigger id="connect-provider" className="w-48">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="composio">Composio</SelectItem>
+                  <SelectItem value="direct">Direct OAuth app</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button type="button" disabled={connectDisabled} onClick={connect}>
+              {pending ? <Loader2 className="animate-spin" /> : <Plus />}
+              {provider === "direct" ? "Connect directly" : "Connect with Composio"}
             </Button>
-            <Badge variant="success"><Check className="size-3" /> Key saved{composioKey.hint ? ` ${composioKey.hint}` : ""}</Badge>
-          </CardContent>
-        </Card>
-      )}
+            {provider === "composio" && composioKey.saved && (
+              <Badge variant="success"><Check className="size-3" /> Key saved{composioKey.hint ? ` ${composioKey.hint}` : ""}</Badge>
+            )}
+          </div>
+          {provider === "direct" && !directReady && (
+            <p className="text-sm text-muted-foreground">
+              No {PLATFORM_LABELS[platform]} OAuth app is configured yet. Save its client ID and secret under Settings,
+              or connect with Composio.
+            </p>
+          )}
+          {provider === "composio" && !composioKey.saved && (
+            <p className="text-sm text-muted-foreground">Save your Composio key above to connect through Composio.</p>
+          )}
+        </CardContent>
+      </Card>
 
       {groups.length === 0 ? (
         <Card>
           <CardContent className="py-14 text-center">
             <p className="font-display text-xl font-semibold">No accounts connected yet</p>
             <p className="mt-1 text-muted-foreground">
-              {composioKey.saved ? "Connect your first network above." : "Save your Composio key above to connect a network."}
+              {composioKey.saved || Object.values(directConfigured).some(Boolean)
+                ? "Connect your first network above."
+                : "Save your Composio key above to connect a network."}
             </p>
           </CardContent>
         </Card>
@@ -293,10 +335,6 @@ export function ConnectionsManager({
           </section>
         ))
       )}
-
-      <p className="text-sm text-muted-foreground">
-        Direct adapters (without Composio) arrive later. For now every connection goes through Composio.
-      </p>
     </div>
   );
 }

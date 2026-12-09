@@ -47,6 +47,7 @@ import {
 import { canReply, inboxRecordOf, providerOf } from "@/lib/social/inbox";
 import { articleToSocialDrafts } from "@/lib/social/repurpose";
 import { socialPostToArticleDraft } from "@/lib/social/expand";
+import { PLATFORMS, type Platform } from "@/lib/social/types";
 
 export type SocialActionResult =
   | { ok: true; message?: string; url?: string }
@@ -98,6 +99,16 @@ export async function connectAccount(formData: FormData): Promise<SocialActionRe
   } catch (error) {
     return fail(error instanceof ComposioError ? error.message : "Could not start the connection. Try again.");
   }
+}
+
+/**
+ * Hands the browser the direct-connect route for one network. The OAuth
+ * handshake itself runs in the route handler, where it can redirect.
+ */
+export async function startDirectConnect(platform: Platform): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!(PLATFORMS as readonly string[]).includes(platform)) return fail("Choose a network to connect.");
+  return ok(undefined, { url: `/api/social/oauth/${platform}` });
 }
 
 /** Destructive: removes the account. Post targets and slots keep their history with no account. */
