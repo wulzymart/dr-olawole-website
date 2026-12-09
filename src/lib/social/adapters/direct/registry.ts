@@ -1,6 +1,7 @@
 import { PLATFORMS, type Platform } from "../../types";
 import { registerAdapter, registerEngagementAdapter } from "../registry";
 import type { EngagementAdapter, PublishAdapter } from "../types";
+import { linkedinAdapter, linkedinEngagement } from "./linkedin";
 import { youtubeAdapter, youtubeEngagement } from "./youtube";
 
 /** One platform's direct publish and engagement adapters. */
@@ -15,6 +16,7 @@ export interface DirectAdapterPair {
  * wildcard, so registration stays additive.
  */
 const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {
+  linkedin: { publish: linkedinAdapter, engagement: linkedinEngagement },
   youtube: { publish: youtubeAdapter, engagement: youtubeEngagement },
 };
 
