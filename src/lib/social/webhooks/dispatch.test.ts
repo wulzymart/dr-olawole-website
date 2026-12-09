@@ -1,10 +1,13 @@
 import { createHmac } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { encrypt } from "@/lib/crypto";
+import { querySql } from "@/lib/db/test-query";
 import {
   MAX_DELIVERY_ATTEMPTS,
   deliverDue,
   enqueueEvent,
+  retryWaitMinutes,
+  retryWaitSql,
   type DeliveryFailure,
   type DueDelivery,
 } from "./dispatch";
@@ -38,6 +41,18 @@ function fakeFetch(respond: (url: string, init: RequestInit) => Response | Promi
   };
   return { calls, fetch: fetch as typeof globalThis.fetch };
 }
+
+it("waits the cumulative backoff before each attempt", () => {
+  // Nothing has failed before the first attempt: no wait.
+  expect([0, 1, 2, 3, 4].map(retryWaitMinutes)).toEqual([0, 1, 6, 36, 156]);
+});
+
+it("renders the cumulative schedule into the due query", () => {
+  const query = querySql(retryWaitSql());
+  expect(query.sql).toContain(`"social_webhook_deliveries"."attempts"`);
+  expect(query.sql).toContain("interval '1 minute'");
+  expect(query.params).toEqual(expect.arrayContaining([0, 1, 6, 36, 156]));
+});
 
 it("posts the payload with signed headers and marks the delivery delivered", async () => {
   const { calls, fetch } = fakeFetch(() => new Response(null, { status: 200 }));
@@ -127,6 +142,34 @@ it("retries a network error with its message and no status", async () => {
 
   expect(result).toEqual({ delivered: 0, failed: 0, retried: 1 });
   expect(retries).toEqual([{ attempts: 1, status: null, error: "connection refused" }]);
+});
+
+it("fails one undecryptable delivery and still sends the next", async () => {
+  const failed: DeliveryFailure[] = [];
+  const delivered: string[] = [];
+  const { calls, fetch } = fakeFetch(() => new Response(null, { status: 200 }));
+
+  const result = await deliverDue(20, {
+    due: async () => [
+      delivery({ id: "bad", secret_ciphertext: "v1.not-a-real.iv.tag" }),
+      delivery({ id: "good" }),
+    ],
+    fetch,
+    markDelivered: async (sent) => {
+      delivered.push(sent.id);
+    },
+    markRetry: vi.fn(),
+    markFailed: async (_delivery, failure) => {
+      failed.push(failure);
+    },
+    now: () => NOW,
+  });
+
+  expect(result).toEqual({ delivered: 1, failed: 1, retried: 0 });
+  expect(failed).toEqual([{ attempts: 1, status: null, error: "Could not decrypt the webhook secret." }]);
+  expect(delivered).toEqual(["good"]);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].url).toBe("https://hooks.example/studio");
 });
 
 function fakeEnqueueDb(hooks: { id: string }[]) {

@@ -78,17 +78,29 @@ export async function enqueueEvent(
 }
 
 /**
- * The wait before the next attempt, as a SQL interval. The table has no
- * next-attempt column, so the wait is measured from `created_at`: a retry can
- * never fire earlier than its backoff, though a very old delivery may fire
- * sooner than one measured from the last attempt.
+ * Minutes from enqueue until the attempt that follows `attempts` stored
+ * failures: the backoff is cumulative (0, 1, 6, 36, 156 for attempts 0..4).
  */
-function retryWaitSql() {
+export function retryWaitMinutes(attempts: number): number {
+  let total = 0;
+  for (let i = 0; i < Math.min(Math.max(attempts, 0), RETRY_BACKOFF_MINUTES.length); i += 1) {
+    total += RETRY_BACKOFF_MINUTES[i];
+  }
+  return total;
+}
+
+/**
+ * The wait before the next attempt, as a SQL interval. The table has no
+ * next-attempt column, so the schedule is measured from `created_at`:
+ * RETRY_BACKOFF_MINUTES is the wait after each failed attempt, so the CASE
+ * values are cumulative. A retry can fire late on a very old delivery, but
+ * never before its backoff.
+ */
+export function retryWaitSql() {
   const branches = RETRY_BACKOFF_MINUTES.map(
-    (minutes, attempts) => sql`when ${attempts} then ${minutes} * interval '1 minute'`,
+    (_minutes, attempts) => sql`when ${attempts} then ${retryWaitMinutes(attempts)} * interval '1 minute'`,
   );
-  const last = RETRY_BACKOFF_MINUTES[RETRY_BACKOFF_MINUTES.length - 1];
-  return sql`case ${socialWebhookDeliveries.attempts} ${sql.join(branches, sql` `)} else ${last} * interval '1 minute' end`;
+  return sql`case ${socialWebhookDeliveries.attempts} ${sql.join(branches, sql` `)} else ${retryWaitMinutes(RETRY_BACKOFF_MINUTES.length)} * interval '1 minute' end`;
 }
 
 function dueWhere(now: Date) {
@@ -165,8 +177,21 @@ export async function deliverDue(limit = 20, deps: Partial<DeliveryDeps> = {}): 
   const result: DeliveryResult = { delivered: 0, failed: 0, retried: 0 };
 
   for (const delivery of await d.due(limit, now)) {
+    const at = now.toISOString();
+    const attempts = delivery.attempts + 1;
+
+    let secret: string;
+    try {
+      secret = decrypt(delivery.secret_ciphertext);
+    } catch {
+      // A bad ciphertext never becomes valid on its own, and its content must
+      // not leak into the error, so the delivery fails instead of retrying.
+      await d.markFailed(delivery, { attempts, status: null, error: "Could not decrypt the webhook secret." }, at);
+      result.failed += 1;
+      continue;
+    }
+
     const body = JSON.stringify(delivery.payload ?? {});
-    const signature = signatureHeader(decrypt(delivery.secret_ciphertext), timestamp, body);
     let status: number | null = null;
     let error: string | null = null;
 
@@ -177,7 +202,7 @@ export async function deliverDue(limit = 20, deps: Partial<DeliveryDeps> = {}): 
           "Content-Type": "application/json",
           "X-Studio-Event": delivery.event,
           "X-Studio-Delivery": delivery.id,
-          "X-Studio-Signature": signature,
+          "X-Studio-Signature": signatureHeader(secret, timestamp, body),
         },
         body,
         signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
@@ -188,15 +213,14 @@ export async function deliverDue(limit = 20, deps: Partial<DeliveryDeps> = {}): 
       error = thrown instanceof Error ? thrown.message : String(thrown);
     }
 
-    const at = now.toISOString();
     if (error === null) {
       await d.markDelivered(delivery, status ?? 200, at);
       result.delivered += 1;
       continue;
     }
 
-    const failure: DeliveryFailure = { attempts: delivery.attempts + 1, status, error };
-    if (failure.attempts >= MAX_DELIVERY_ATTEMPTS) {
+    const failure: DeliveryFailure = { attempts, status, error };
+    if (attempts >= MAX_DELIVERY_ATTEMPTS) {
       await d.markFailed(delivery, failure, at);
       result.failed += 1;
     } else {
