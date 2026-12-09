@@ -1,9 +1,12 @@
 import "server-only";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
+import { encrypt } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { socialAccounts } from "@/lib/db/schema";
 import { composioRequest } from "./adapters/composio/client";
+import { ensureFreshToken, type DirectAccount } from "./adapters/direct/base";
+import { StudioError } from "./posts";
 import { PLATFORMS, type AccountStatus, type Platform } from "./types";
 
 /** The form sent by the "Add account" control on the accounts page. */
@@ -85,6 +88,76 @@ export async function upsertComposioAccount(account: ComposioAccountInput): Prom
       updated_at: new Date().toISOString(),
     },
   });
+}
+
+export interface DirectAccountInput {
+  platform: Platform;
+  externalId: string;
+  displayName: string;
+  username: string | null;
+  avatarUrl: string | null;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: string;
+}
+
+/**
+ * Stores or refreshes one direct (own OAuth app) connection. `externalId` is
+ * both the platform account id and the connected-account key. Tokens are
+ * encrypted before they reach the row; a refresh token is only overwritten
+ * when the provider issued a new one.
+ */
+export async function upsertDirectAccount(account: DirectAccountInput): Promise<void> {
+  const accessTokenCiphertext = encrypt(account.accessToken);
+  const refreshTokenCiphertext = account.refreshToken ? encrypt(account.refreshToken) : null;
+  await getDb().insert(socialAccounts).values({
+    platform: account.platform,
+    provider: "direct",
+    connected_account_id: account.externalId,
+    external_id: account.externalId,
+    display_name: account.displayName,
+    username: account.username,
+    avatar_url: account.avatarUrl,
+    status: "connected",
+    access_token_ciphertext: accessTokenCiphertext,
+    refresh_token_ciphertext: refreshTokenCiphertext,
+    token_expires_at: account.expiresAt ?? null,
+  }).onConflictDoUpdate({
+    target: [socialAccounts.provider, socialAccounts.connected_account_id],
+    set: {
+      platform: account.platform,
+      external_id: account.externalId,
+      display_name: account.displayName,
+      username: account.username,
+      avatar_url: account.avatarUrl,
+      status: "connected",
+      access_token_ciphertext: accessTokenCiphertext,
+      token_expires_at: account.expiresAt ?? null,
+      ...(refreshTokenCiphertext ? { refresh_token_ciphertext: refreshTokenCiphertext } : {}),
+      updated_at: new Date().toISOString(),
+    },
+  });
+}
+
+/**
+ * Loads one direct account and returns a fresh plaintext access token for a
+ * provider call; a token near expiry is refreshed and re-encrypted first.
+ */
+export async function accountAccessToken(accountId: string): Promise<string> {
+  const [row] = await getDb().select().from(socialAccounts)
+    .where(eq(socialAccounts.id, accountId))
+    .limit(1);
+  if (!row) throw new StudioError(404, "Account not found.");
+  const account: DirectAccount = {
+    id: row.id,
+    platform: row.platform,
+    externalId: row.external_id,
+    accessTokenCiphertext: row.access_token_ciphertext,
+    refreshTokenCiphertext: row.refresh_token_ciphertext,
+    tokenExpiresAt: row.token_expires_at,
+    metadata: row.metadata,
+  };
+  return ensureFreshToken(account);
 }
 
 /** Sets the platform-side id a Composio mapping needs (page id, IG user id, author URN). */
