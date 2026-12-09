@@ -1,21 +1,24 @@
-import { asc } from "drizzle-orm";
+import { asc, desc } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { getDb } from "@/lib/db";
-import { socialScheduleSlots } from "@/lib/db/schema";
+import { socialFeeds, socialScheduleSlots } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
 import { secretStatus } from "@/lib/secrets";
 import { accountStatusLabel, listAccounts, shouldSyncAccounts, syncComposioAccounts } from "@/lib/social/accounts";
 import { DIRECT_PROVIDERS } from "@/lib/social/oauth/config";
 import { PLATFORM_LABELS } from "@/lib/social/platforms";
+import { feedTargetList } from "@/lib/social/rss/sync";
 import { PLATFORMS, type Platform } from "@/lib/social/types";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ConnectionsManager,
   QueueEditor,
+  RssFeeds,
   type AccountSummary,
   type AccountsNotice,
+  type FeedSummary,
   type QueueSlot,
 } from "@/components/dashboard/social/accounts-manager";
 
@@ -75,10 +78,11 @@ export default async function SocialAccountsPage({
     }),
   ) as Record<Platform, boolean>;
 
-  const [accounts, slotRows, { site }] = await Promise.all([
+  const [accounts, slotRows, feedRows, { site }] = await Promise.all([
     listAccounts(),
     getDb().select().from(socialScheduleSlots)
       .orderBy(asc(socialScheduleSlots.weekday), asc(socialScheduleSlots.time)),
+    getDb().select().from(socialFeeds).orderBy(desc(socialFeeds.created_at)),
     loadSettings(),
   ]);
 
@@ -101,13 +105,23 @@ export default async function SocialAccountsPage({
     active: slot.active,
   }));
 
+  const feeds: FeedSummary[] = feedRows.map((feed) => ({
+    id: feed.id,
+    url: feed.url,
+    title: feed.title,
+    channels: feedTargetList(feed.targets).map((target) => target.platform),
+    template: feed.template,
+    lastCheckedAt: feed.last_checked_at,
+  }));
+
   return (
     <>
-      <PageHeader title="Social accounts" description="Connect your networks and set the weekly queue." />
-      <Tabs defaultValue={tab === "queue" ? "queue" : "connections"}>
+      <PageHeader title="Social accounts" description="Connect your networks, set the weekly queue and import feeds." />
+      <Tabs defaultValue={tab === "queue" ? "queue" : tab === "rss" ? "rss" : "connections"}>
         <TabsList>
           <TabsTrigger value="connections">Connections</TabsTrigger>
           <TabsTrigger value="queue">Queue</TabsTrigger>
+          <TabsTrigger value="rss">RSS</TabsTrigger>
         </TabsList>
         <TabsContent value="connections">
           <ConnectionsManager
@@ -119,6 +133,9 @@ export default async function SocialAccountsPage({
         </TabsContent>
         <TabsContent value="queue">
           <QueueEditor slots={slots} timezone={site.timezone} />
+        </TabsContent>
+        <TabsContent value="rss">
+          <RssFeeds feeds={feeds} />
         </TabsContent>
       </Tabs>
     </>

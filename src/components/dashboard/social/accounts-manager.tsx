@@ -12,8 +12,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import {
+  addRssFeed,
   connectAccount,
+  deleteRssFeed,
   disconnectAccount,
   saveAccountExternalId,
   saveComposioKey,
@@ -41,6 +44,15 @@ export interface QueueSlot {
   platform: Platform | null;
   capacity: number;
   active: boolean;
+}
+
+export interface FeedSummary {
+  id: string;
+  url: string;
+  title: string;
+  channels: Platform[];
+  template: string;
+  lastCheckedAt: string | null;
 }
 
 export interface ComposioKeyStatus {
@@ -478,6 +490,157 @@ export function QueueEditor({ slots, timezone }: { slots: QueueSlot[]; timezone:
           </div>
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* RSS feeds                                                           */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_FEED_TEMPLATE = "{{title}}\n\n{{content}}\n\n{{link}}";
+
+/** A stable UTC label: the server and the browser must render the same string. */
+function checkedLabel(value: string | null): string {
+  if (!value) return "Not checked yet";
+  return `Checked ${value.slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * Adds and removes the feeds whose new items become drafts. The cron poll does
+ * the importing; this panel only manages the settings.
+ */
+export function RssFeeds({ feeds }: { feeds: FeedSummary[] }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [url, setUrl] = useState("");
+  const [channels, setChannels] = useState<Platform[]>([]);
+  const [template, setTemplate] = useState(DEFAULT_FEED_TEMPLATE);
+
+  function toggleChannel(platform: Platform, checked: boolean) {
+    setChannels((current) =>
+      checked ? [...current, platform] : current.filter((item) => item !== platform));
+  }
+
+  function add() {
+    start(async () => {
+      const result = await addRssFeed({ url, platforms: channels, template });
+      if (result.ok) {
+        setUrl("");
+        setChannels([]);
+        setTemplate(DEFAULT_FEED_TEMPLATE);
+        toast.success(result.message ?? "Feed added");
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  function remove(feed: FeedSummary) {
+    if (!window.confirm(`Remove ${feed.title || feed.url}? The drafts it already created are kept.`)) return;
+    start(async () => {
+      const result = await deleteRssFeed(feed.id);
+      if (result.ok) {
+        toast.success(result.message ?? "Feed removed");
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  return (
+    <div className="grid gap-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Add a feed</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            New items become drafts for the channels you pick. Nothing is published automatically.
+          </p>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="feed-url">Feed URL</Label>
+            <Input
+              id="feed-url"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              placeholder="https://example.com/feed.xml"
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label>Channels</Label>
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {PLATFORMS.map((platform) => (
+                <div key={platform} className="flex items-center gap-2 text-sm">
+                  <Switch
+                    id={`feed-channel-${platform}`}
+                    checked={channels.includes(platform)}
+                    onCheckedChange={(checked) => toggleChannel(platform, checked)}
+                  />
+                  <Label htmlFor={`feed-channel-${platform}`} className="font-normal">
+                    {PLATFORM_LABELS[platform]}
+                  </Label>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="feed-template">Template</Label>
+            <Textarea
+              id="feed-template"
+              rows={4}
+              value={template}
+              onChange={(event) => setTemplate(event.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Use {"{{title}}"}, {"{{link}}"} and {"{{content}}"}. Leave it empty for a title, summary and link.
+            </p>
+          </div>
+          <Button type="button" disabled={pending || !url.trim() || channels.length === 0} onClick={add}>
+            {pending ? <Loader2 className="animate-spin" /> : <Plus />} Add feed
+          </Button>
+        </CardContent>
+      </Card>
+
+      {feeds.length === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center text-muted-foreground">No feeds yet.</CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3">
+          {feeds.map((feed) => (
+            <Card key={feed.id}>
+              <CardContent className="flex flex-wrap items-start justify-between gap-3 p-5">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{feed.title || feed.url}</p>
+                  <p className="truncate text-sm text-muted-foreground">{feed.url}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {feed.channels.map((platform) => (
+                      <Badge key={platform} variant="muted">{PLATFORM_LABELS[platform]}</Badge>
+                    ))}
+                    <span className="text-xs text-muted-foreground">{checkedLabel(feed.lastCheckedAt)}</span>
+                  </div>
+                  {feed.template && (
+                    <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{feed.template}</p>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-destructive"
+                  disabled={pending}
+                  onClick={() => remove(feed)}
+                >
+                  <Trash2 /> Remove
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

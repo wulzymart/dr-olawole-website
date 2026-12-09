@@ -9,7 +9,8 @@ import { apiKeyInput } from "@/lib/api/key-input";
 import { createApiKeyRecord, revokeApiKeyRecord } from "@/lib/api/key-service";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { socialAccounts, socialInboxItems, socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
+import { postgresCode } from "@/lib/db/errors";
+import { socialAccounts, socialFeeds, socialInboxItems, socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
 import { setSecret } from "@/lib/secrets";
 import { slotsInput } from "@/lib/social/queue";
 import {
@@ -659,4 +660,50 @@ export async function replyToInboxItem(raw: unknown): Promise<SocialActionResult
 
   revalidatePath(INBOX_PATH);
   return ok("Reply sent");
+}
+
+/* ------------------------------------------------------------------ */
+/* RSS feeds                                                          */
+/* ------------------------------------------------------------------ */
+
+const rssFeedInput = z.object({
+  url: z.url().max(2000),
+  platforms: z.array(z.enum(PLATFORMS)).min(1),
+  template: z.string().max(5000).default(""),
+});
+
+/** Adds a feed whose new items become drafts for the chosen channels. */
+export async function addRssFeed(raw: unknown): Promise<SocialActionResult> {
+  await requireAdmin();
+  const parsed = rssFeedInput.safeParse(raw);
+  if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Check the feed and try again.");
+
+  try {
+    await getDb().insert(socialFeeds).values({
+      url: parsed.data.url.trim(),
+      targets: parsed.data.platforms.map((platform) => ({ platform, kind: "post" as const })),
+      template: parsed.data.template,
+    });
+  } catch (error) {
+    if (postgresCode(error) === "23505") return fail("That feed is already added.");
+    return fail("Could not add the feed. Try again.");
+  }
+
+  revalidatePath(ACCOUNTS_PATH);
+  return ok("Feed added. New items become drafts.");
+}
+
+/** Destructive: removes a feed. Drafts it already created are kept. */
+export async function deleteRssFeed(id: string): Promise<SocialActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return fail("That feed could not be found.");
+
+  try {
+    await getDb().delete(socialFeeds).where(eq(socialFeeds.id, id));
+  } catch {
+    return fail("Could not remove the feed. Try again.");
+  }
+
+  revalidatePath(ACCOUNTS_PATH);
+  return ok("Feed removed");
 }
