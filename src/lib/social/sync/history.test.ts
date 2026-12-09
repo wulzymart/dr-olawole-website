@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { socialExternalPosts } from "@/lib/db/schema";
 import type { HistoryRecord } from "../adapters/types";
 import {
@@ -64,7 +66,7 @@ it("takes every field from the incoming record when nothing is stored", () => {
 });
 
 function account(id: string, extra: Partial<HistoryAccount> = {}): HistoryAccount {
-  return { id, platform: "x", provider: "composio", externalId: `u-${id}`, ...extra };
+  return { id, platform: "x", provider: "composio", externalId: `u-${id}`, lastFetchedAt: null, ...extra };
 }
 
 function record(externalId: string, extra: Partial<HistoryRecord> = {}): HistoryRecord {
@@ -118,6 +120,28 @@ it("records one account's failure and keeps syncing the rest", async () => {
   expect(stored).toEqual(["good"]);
 });
 
+it("skips an account whose history was fetched less than six hours ago", async () => {
+  const read: string[] = [];
+
+  const outcome = await syncExternalPosts({
+    now: () => new Date("2026-12-08T12:00:00.000Z"),
+    loadAccounts: async () => [
+      account("fresh", { lastFetchedAt: "2026-12-08T08:00:00.000Z" }),
+      account("stale", { lastFetchedAt: "2026-12-08T05:59:00.000Z" }),
+      account("never"),
+    ],
+    listHistory: async (a) => {
+      read.push(a.id);
+      return [record(a.id)];
+    },
+    upsert: async () => {},
+    recordFailure: () => {},
+  });
+
+  expect(read).toEqual(["stale", "never"]);
+  expect(outcome).toEqual({ fetched: 2, stored: 2 });
+});
+
 it("upserts by platform and external id and refreshes the fetch time", async () => {
   const rows: Record<string, unknown>[] = [];
   const conflicts: Record<string, unknown>[] = [];
@@ -168,13 +192,20 @@ it("upserts by platform and external id and refreshes the fetch time", async () 
     metrics: { likes: 5 },
     fetched_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
   });
-  expect(conflicts[0]).toMatchObject({
-    target: [socialExternalPosts.platform, socialExternalPosts.external_id],
-    set: {
-      external_id: "1",
-      published_at: "2026-12-01T10:00:00.000Z",
-      metrics: { likes: 5 },
-      fetched_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-    },
+
+  const conflict = conflicts[0] as { target: unknown; set: Record<string, unknown> };
+  expect(conflict.target).toEqual([socialExternalPosts.platform, socialExternalPosts.external_id]);
+  expect(Object.keys(conflict.set).sort()).toEqual([
+    "account_id", "body", "fetched_at", "metrics", "permalink", "published_at",
+  ]);
+  expect(conflict.set).toMatchObject({
+    account_id: "a1",
+    body: "new body",
+    permalink: "https://x/1",
+    metrics: { likes: 5 },
+    fetched_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
   });
+  // The first stored date survives through coalesce, even under a concurrent insert.
+  const rendered = new PgDialect().sqlToQuery(conflict.set.published_at as SQL);
+  expect(rendered.sql).toBe('coalesce("social_external_posts"."published_at", excluded.published_at)');
 });

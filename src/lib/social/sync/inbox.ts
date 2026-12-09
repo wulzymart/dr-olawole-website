@@ -13,7 +13,7 @@ import type { WebhookEvent } from "../webhooks/service";
 export const INBOX_SYNC_WINDOW_DAYS = 14;
 
 /** At most this many recent posts per account go into one inbox read (Composio quota). */
-export const INBOX_POST_LIMIT = 10;
+export const INBOX_POST_LIMIT = 5;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -60,6 +60,24 @@ export function mergeInboxItem(existing: InboxRow | null, incoming: InboxRecord)
   };
 }
 
+/**
+ * The platform-owned columns a resend may refresh. The owner's local
+ * read/replied state is deliberately absent: a concurrent mark-read or reply
+ * must never be reverted by an inbox sync.
+ */
+export function platformInboxValues(incoming: InboxRecord): Omit<InboxValues, "read" | "replied_at" | "reply_body"> {
+  return {
+    external_id: incoming.externalId,
+    kind: incoming.kind,
+    author_name: incoming.authorName,
+    author_avatar: incoming.authorAvatar ?? null,
+    body: incoming.body,
+    permalink: incoming.permalink ?? null,
+    parent_external_id: incoming.parentExternalId ?? null,
+    received_at: incoming.receivedAt,
+  };
+}
+
 /** One published target an inbox read may use for an account. */
 export interface InboxPost {
   providerPostId: string;
@@ -73,7 +91,7 @@ export interface InboxAccount {
   provider: string | null;
   /** The platform-side account id (page id, IG user id, author URN). */
   externalId: string | null;
-  /** The newest published posts in the window, newest first, at most ten. */
+  /** The newest published posts in the window, newest first, at most `INBOX_POST_LIMIT`. */
   posts: InboxPost[];
   /** The newest stored `received_at` for this account, or null when never synced. */
   lastReceivedAt: string | null;
@@ -246,7 +264,7 @@ export async function upsertInboxItem(
     ...values,
   }).onConflictDoUpdate({
     target: [socialInboxItems.platform, socialInboxItems.external_id],
-    set: values,
+    set: { account_id: account.id, ...platformInboxValues(incoming) },
   });
 
   return existing ? "updated" : "inserted";

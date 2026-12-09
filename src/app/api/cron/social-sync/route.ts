@@ -1,14 +1,21 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
+import { loadSettings } from "@/lib/booking/core";
 import { safeEqual } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { providerUsage } from "@/lib/db/schema";
 import { usagePeriod } from "@/lib/social/adapters/composio/usage";
 import { syncAccountFollowers, syncTargetAnalytics } from "@/lib/social/sync/analytics";
 import { providerBudget } from "@/lib/social/sync/budget";
+import { INBOX_WINDOW_KEY, inboxDue, parseInboxWindow } from "@/lib/social/sync/cadence";
 import { syncExternalPosts } from "@/lib/social/sync/history";
 import { syncInbox } from "@/lib/social/sync/inbox";
-import { recordSyncRun } from "@/lib/social/sync/last-run";
+import {
+  INBOX_LAST_RUN_KEY,
+  readConfigValues,
+  recordInboxRun,
+  recordSyncRun,
+} from "@/lib/social/sync/last-run";
 import { deliverDue } from "@/lib/social/webhooks/dispatch";
 
 export const dynamic = "force-dynamic";
@@ -22,9 +29,11 @@ async function monthlyCalls(now: Date): Promise<number> {
 }
 
 /**
- * Syncs post analytics, follower counts and the inbox on a schedule, within
- * the monthly provider budget. Protected by the same bearer secret as the
- * other crons; the last fifth of the quota is reserved for publishing.
+ * Syncs post analytics, follower counts, external history and the inbox on a
+ * schedule, within the monthly provider budget. Protected by the same bearer
+ * secret as the other crons; the last fifth of the quota is reserved for
+ * publishing. Inbox and history reads fan out per post/account, so they only
+ * run when their cadence says they are due.
  */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET ?? "";
@@ -34,7 +43,19 @@ export async function GET(request: Request) {
   }
 
   const now = new Date();
+  const at = now.toISOString();
   const level = providerBudget(await monthlyCalls(now));
+
+  // Webhook delivery and the run timestamp spend no provider quota, so they
+  // still happen when the budget stops the Composio-backed syncs.
+  await recordSyncRun(at);
+  try {
+    await deliverDue();
+  } catch (error) {
+    // Delivery is a side channel: a webhook failure must not fail the sync run.
+    console.error("[social sync] webhook delivery failed:", error);
+  }
+
   if (level === "stop-sync") {
     return NextResponse.json({ analytics: null, external: null, inbox: null, followers: 0, skipped: true });
   }
@@ -42,22 +63,32 @@ export async function GET(request: Request) {
     console.warn("[social sync] provider budget is above 80%; the last fifth is reserved for publishing.");
   }
 
+  const [config, settings] = await Promise.all([
+    readConfigValues([INBOX_WINDOW_KEY, INBOX_LAST_RUN_KEY]),
+    loadSettings(),
+  ]);
+  const runInbox = inboxDue(
+    at,
+    settings.site.timezone,
+    parseInboxWindow(config.get(INBOX_WINDOW_KEY)),
+    config.get(INBOX_LAST_RUN_KEY) ?? null,
+  );
+
   const analytics = await syncTargetAnalytics();
   let external: { fetched: number; stored: number } | null = null;
   try {
+    // Only accounts whose last history fetch is stale are read inside.
     external = await syncExternalPosts();
   } catch (error) {
     // History is a side channel: a failure must not fail the rest of the sync.
     console.error("[social sync] external history failed:", error);
   }
   const followers = await syncAccountFollowers();
-  const inbox = await syncInbox();
-  await recordSyncRun(now.toISOString());
-  try {
-    await deliverDue();
-  } catch (error) {
-    // Delivery is a side channel: a webhook failure must not fail the sync run.
-    console.error("[social sync] webhook delivery failed:", error);
+
+  let inbox: { fetched: number; inserted: number; updated: number } | null = null;
+  if (runInbox) {
+    inbox = await syncInbox();
+    await recordInboxRun(at);
   }
 
   return NextResponse.json({ analytics, external, inbox, followers, skipped: false });

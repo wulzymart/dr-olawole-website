@@ -201,7 +201,7 @@ it("reads an account even when it has no recent posts", async () => {
   );
 });
 
-it("keeps the newest ten posts per account", () => {
+it("keeps the newest five posts per account", () => {
   const rows: Parameters<typeof capPosts>[0] = Array.from({ length: 12 }, (_, index) => ({
     accountId: "a1",
     providerPostId: `p${index}`,
@@ -212,7 +212,7 @@ it("keeps the newest ten posts per account", () => {
 
   const posts = capPosts(rows);
 
-  expect(posts.get("a1")).toHaveLength(10);
+  expect(posts.get("a1")).toHaveLength(5);
   expect(posts.get("a1")?.[0]).toEqual({ providerPostId: "p0", kind: "post" });
   expect(posts.get("a2")).toEqual([{ providerPostId: "other", kind: "reel" }]);
   expect([...posts.values()].flat().some((post) => post.providerPostId === "orphan")).toBe(false);
@@ -244,7 +244,7 @@ function fakeDb(existing: Record<string, unknown>[]) {
   };
 }
 
-it("writes the merged values over the stored local reply state", async () => {
+it("inserts the merged values but never overwrites local reply state on conflict", async () => {
   const { rows, conflicts, db } = fakeDb([
     { external_id: "c1", read: true, replied_at: "2026-12-02T10:00:00.000Z", reply_body: "Thanks" },
   ]);
@@ -261,9 +261,17 @@ it("writes the merged values over the stored local reply state", async () => {
     replied_at: "2026-12-02T10:00:00.000Z",
     reply_body: "Thanks",
   });
-  expect(conflicts[0]).toMatchObject({
-    set: { body: "hi", read: true, replied_at: "2026-12-02T10:00:00.000Z", reply_body: "Thanks" },
+
+  const set = (conflicts[0] as { set: Record<string, unknown> }).set;
+  expect(set).toMatchObject({
+    account_id: "a1",
+    external_id: "c1",
+    kind: "comment",
+    author_name: "ada",
+    body: "hi",
+    received_at: "2026-12-01T10:00:00.000Z",
   });
+  for (const local of ["read", "replied_at", "reply_body"]) expect(set).not.toHaveProperty(local);
 });
 
 it("inserts a never seen item unread", async () => {

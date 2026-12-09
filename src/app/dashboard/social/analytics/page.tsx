@@ -14,6 +14,7 @@ import {
 import { fmtDate } from "@/lib/format";
 import type { MetricSnapshot } from "@/lib/social/adapters/types";
 import { bestHours, engagementRate, engagements, topPosts } from "@/lib/social/analytics-summary";
+import { safeExternalHref } from "@/lib/social/links";
 import { PLATFORM_LABELS } from "@/lib/social/platforms";
 import type { Platform } from "@/lib/social/types";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -446,30 +447,35 @@ export default async function SocialAnalyticsPage() {
                   </Empty>
                 ) : (
                   <ul className="divide-y">
-                    {externalRows.map((post) => (
-                      <li key={post.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                        <Badge variant="muted" className="shrink-0">
-                          {PLATFORM_LABELS[post.platform]}
-                        </Badge>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-semibold">{post.body.trim() || "Untitled post"}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {post.publishedAt ? fmtDate(post.publishedAt, timezone) : "Date unknown"} ·{" "}
-                            {fmtCompact(engagements(post.metrics))} engagements
-                          </p>
-                        </div>
-                        {post.permalink && (
-                          <a
-                            href={post.permalink}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="shrink-0 text-xs font-semibold underline underline-offset-4"
-                          >
-                            Open
-                          </a>
-                        )}
-                      </li>
-                    ))}
+                    {externalRows.map((post) => {
+                      const href = safeExternalHref(post.permalink);
+                      return (
+                        <li key={post.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                          <Badge variant="muted" className="shrink-0">
+                            {PLATFORM_LABELS[post.platform]}
+                          </Badge>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-semibold">{post.body.trim() || "Untitled post"}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {post.publishedAt ? fmtDate(post.publishedAt, timezone) : "Date unknown"} ·{" "}
+                              {fmtCompact(engagements(post.metrics))} engagements
+                            </p>
+                          </div>
+                          {href ? (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="shrink-0 text-xs font-semibold underline underline-offset-4"
+                            >
+                              Open
+                            </a>
+                          ) : post.permalink ? (
+                            <span className="shrink-0 text-xs text-muted-foreground">{post.permalink}</span>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </CardContent>

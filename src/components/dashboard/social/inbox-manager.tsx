@@ -7,6 +7,7 @@ import { ExternalLink, Inbox, Loader2, Mail, MailOpen, Reply, Send } from "lucid
 import { markInboxRead, replyToInboxItem } from "@/app/dashboard/social/actions";
 import type { InboxKind } from "@/lib/social/adapters/types";
 import { fmtDateTime } from "@/lib/format";
+import { safeExternalHref } from "@/lib/social/links";
 import { PLATFORM_LABELS } from "@/lib/social/platforms";
 import type { Platform } from "@/lib/social/types";
 import { Badge } from "@/components/ui/badge";
@@ -71,6 +72,8 @@ function InboxItem({ item, timezone }: { item: InboxItemSummary; timezone: strin
     });
   }
 
+  const permalink = safeExternalHref(item.permalink);
+
   return (
     <li className="grid gap-3 rounded-2xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -86,13 +89,15 @@ function InboxItem({ item, timezone }: { item: InboxItemSummary; timezone: strin
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {item.permalink && (
+          {permalink ? (
             <Button asChild size="sm" variant="outline">
-              <a href={item.permalink} target="_blank" rel="noreferrer">
+              <a href={permalink} target="_blank" rel="noreferrer">
                 <ExternalLink /> Open
               </a>
             </Button>
-          )}
+          ) : item.permalink ? (
+            <span className="text-xs text-muted-foreground">{item.permalink}</span>
+          ) : null}
           <Button type="button" size="sm" variant="outline" disabled={pending} onClick={toggleRead}>
             {item.read ? <Mail /> : <MailOpen />} {item.read ? "Mark unread" : "Mark read"}
           </Button>
