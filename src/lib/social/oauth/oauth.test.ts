@@ -37,6 +37,16 @@ describe("authorize URL", () => {
     expect(url.searchParams.get("code_challenge")).toBe("challenge");
   });
 
+  it("joins scopes with the separator each provider expects", () => {
+    const space = new URL(buildAuthorizeUrl(DIRECT_PROVIDERS.x, { state: "s1", redirectUri: "https://app.example/cb" }));
+    expect(space.searchParams.get("scope")).toBe(DIRECT_PROVIDERS.x.scopes.join(" "));
+
+    for (const platform of ["tiktok", "facebook", "instagram", "threads"] as const) {
+      const comma = new URL(buildAuthorizeUrl(DIRECT_PROVIDERS[platform], { state: "s1", redirectUri: "https://app.example/cb" }));
+      expect(comma.searchParams.get("scope")).toBe(DIRECT_PROVIDERS[platform].scopes.join(","));
+    }
+  });
+
   it("adds the client id under the provider's parameter name", () => {
     const url = new URL(buildAuthorizeUrl(config, { state: "s1", redirectUri: "https://app.example/cb", clientId: "client" }));
     expect(url.searchParams.get("client_id")).toBe("client");

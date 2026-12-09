@@ -9,6 +9,8 @@ export type DirectProviderConfig = {
   authUrl: string;
   tokenUrl: string;
   scopes: string[];
+  /** How the provider wants the scope list joined; most use a space. */
+  scopeSeparator?: " " | ",";
   clientIdKey: SecretKey;
   clientSecretKey: SecretKey;
   pkce: boolean;
@@ -38,6 +40,7 @@ export const DIRECT_PROVIDERS: Record<Platform, DirectProviderConfig> = {
     authUrl: META_AUTH_URL,
     tokenUrl: META_TOKEN_URL,
     scopes: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "read_insights"],
+    scopeSeparator: ",",
     clientIdKey: "meta_app_id",
     clientSecretKey: "meta_app_secret",
     pkce: false,
@@ -46,6 +49,7 @@ export const DIRECT_PROVIDERS: Record<Platform, DirectProviderConfig> = {
     authUrl: META_AUTH_URL,
     tokenUrl: META_TOKEN_URL,
     scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement"],
+    scopeSeparator: ",",
     clientIdKey: "meta_app_id",
     clientSecretKey: "meta_app_secret",
     pkce: false,
@@ -54,6 +58,7 @@ export const DIRECT_PROVIDERS: Record<Platform, DirectProviderConfig> = {
     authUrl: META_AUTH_URL,
     tokenUrl: META_TOKEN_URL,
     scopes: ["threads_basic", "threads_content_publish", "threads_manage_insights", "threads_read_replies"],
+    scopeSeparator: ",",
     clientIdKey: "meta_app_id",
     clientSecretKey: "meta_app_secret",
     pkce: false,
@@ -78,6 +83,7 @@ export const DIRECT_PROVIDERS: Record<Platform, DirectProviderConfig> = {
     authUrl: "https://www.tiktok.com/v2/auth/authorize/",
     tokenUrl: "https://open.tiktokapis.com/v2/oauth/token/",
     scopes: ["user.info.basic", "video.publish", "video.upload", "video.list"],
+    scopeSeparator: ",",
     clientIdKey: "tiktok_client_key",
     clientSecretKey: "tiktok_client_secret",
     pkce: false,
@@ -102,7 +108,7 @@ export function buildAuthorizeUrl(
   const params = url.searchParams;
   params.set("response_type", "code");
   params.set("redirect_uri", input.redirectUri);
-  params.set("scope", config.scopes.join(" "));
+  params.set("scope", config.scopes.join(config.scopeSeparator ?? " "));
   params.set("state", input.state);
   if (input.clientId) params.set(clientIdParam(config), input.clientId);
   if (input.codeChallenge) {
