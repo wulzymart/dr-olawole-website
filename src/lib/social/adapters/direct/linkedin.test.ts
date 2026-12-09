@@ -321,7 +321,7 @@ it("registers LinkedIn publishing but not engagement until its scopes exist", as
   // which the configured LinkedIn app does not request yet.
   expect(getEngagementAdapter("direct", "linkedin")).toBeNull();
   expect(getEngagementAdapter("direct", "youtube")).toBe(youtubeEngagement);
-  expect(getEngagementAdapter("direct", "tiktok")).toBeNull();
+  expect(getEngagementAdapter("direct", "facebook")).toBeNull();
   expect(linkedinAdapter.supports("linkedin", "document")).toBe(true);
   expect(linkedinAdapter.supports("x", "post")).toBe(false);
 });

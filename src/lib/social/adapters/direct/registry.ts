@@ -2,7 +2,7 @@ import { PLATFORMS, type Platform } from "../../types";
 import { registerAdapter, registerEngagementAdapter } from "../registry";
 import type { EngagementAdapter, PublishAdapter } from "../types";
 import { linkedinAdapter } from "./linkedin";
-import { facebookEngagement, instagramEngagement, metaAdapters } from "./meta";
+import { metaAdapters } from "./meta";
 import { threadsAdapter, threadsEngagement } from "./threads";
 import { xAdapter, xEngagement } from "./x";
 import { youtubeAdapter, youtubeEngagement } from "./youtube";
@@ -16,13 +16,15 @@ export interface DirectAdapterPair {
 /**
  * The direct adapters that ship today, keyed by platform. Each per-platform
  * module adds its pair here; a platform without one keeps using the Composio
- * wildcard, so registration stays additive. LinkedIn engagement is absent on
- * purpose: analytics and comment reads need r_member_postAnalytics and
- * r_member_social, which the configured OAuth app does not request yet.
+ * wildcard, so registration stays additive. Engagement is registered only
+ * where the configured OAuth app already requests the scopes it needs:
+ * LinkedIn needs r_member_postAnalytics/r_member_social, and Facebook and
+ * Instagram comment reads/replies need pages_manage_engagement /
+ * instagram_manage_comments, which the Meta app does not request yet.
  */
 const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {
-  facebook: { publish: metaAdapters.facebook, engagement: facebookEngagement },
-  instagram: { publish: metaAdapters.instagram, engagement: instagramEngagement },
+  facebook: { publish: metaAdapters.facebook },
+  instagram: { publish: metaAdapters.instagram },
   linkedin: { publish: linkedinAdapter },
   threads: { publish: threadsAdapter, engagement: threadsEngagement },
   x: { publish: xAdapter, engagement: xEngagement },

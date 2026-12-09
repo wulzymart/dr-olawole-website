@@ -633,9 +633,10 @@ it("replies to an Instagram comment on its replies edge", async () => {
   expect(formBody(calls[0].init)).toEqual({ message: "Thanks!" });
 });
 
-it("registers the Meta adapters under direct:facebook and direct:instagram", async () => {
+it("registers the Meta publishing adapters but not engagement until its scopes exist", async () => {
   const { getAdapter, getEngagementAdapter, resetAdapters, resetEngagementAdapters } = await import("../registry");
   const { registerDirectAdapters } = await import("./registry");
+  const { youtubeEngagement } = await import("./youtube");
   resetAdapters();
   resetEngagementAdapters();
 
@@ -643,8 +644,11 @@ it("registers the Meta adapters under direct:facebook and direct:instagram", asy
 
   expect(getAdapter("direct", "facebook")).toBe(metaAdapters.facebook);
   expect(getAdapter("direct", "instagram")).toBe(metaAdapters.instagram);
-  expect(getEngagementAdapter("direct", "facebook")).toBe(facebookEngagement);
-  expect(getEngagementAdapter("direct", "instagram")).toBe(instagramEngagement);
+  // Comment reads/replies need pages_manage_engagement / instagram_manage_comments,
+  // which the configured Meta app does not request yet.
+  expect(getEngagementAdapter("direct", "facebook")).toBeNull();
+  expect(getEngagementAdapter("direct", "instagram")).toBeNull();
+  expect(getEngagementAdapter("direct", "youtube")).toBe(youtubeEngagement);
   expect(facebookAdapter.supports("facebook", "story")).toBe(true);
   expect(instagramAdapter.supports("instagram", "carousel")).toBe(true);
   expect(facebookAdapter.supports("instagram", "post")).toBe(false);

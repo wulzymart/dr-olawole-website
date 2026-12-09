@@ -692,8 +692,10 @@ function metaEngagement(platform: MetaPlatform): EngagementAdapter {
 /**
  * Meta engagement. Reads run on the page/IG token stored with the account;
  * insights need read_insights / instagram_manage_insights and comments need
- * the engagement scopes noted above, which the configured app does not all
- * request yet.
+ * pages_manage_engagement / instagram_manage_comments, which the configured
+ * app does not request yet. Like LinkedIn, these adapters stay out of
+ * `registry.ts` until that product access exists, so no call is guaranteed
+ * to 403.
  */
 export const facebookEngagement: EngagementAdapter = metaEngagement("facebook");
 export const instagramEngagement: EngagementAdapter = metaEngagement("instagram");
