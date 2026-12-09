@@ -460,6 +460,17 @@ export const socialAccounts = pgTable("social_accounts", {
   check("social_accounts_status_check", sql`${t.status} in ('connected', 'expired', 'error', 'disabled')`),
 ]);
 
+export const socialOauthStates = pgTable("social_oauth_states", {
+  state: text().primaryKey(),
+  platform: text().$type<Platform>().notNull(),
+  admin_user_id: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
+  code_verifier: text(),
+  expires_at: isoTimestamp().notNull(),
+  created_at: createdAt(),
+}, (t) => [
+  check("social_oauth_states_platform_check", sql`${t.platform} in (${inList(PLATFORMS)})`),
+]);
+
 export const socialPosts = pgTable("social_posts", {
   id: uuid().primaryKey().defaultRandom(),
   title: text().notNull().default(""),
@@ -547,6 +558,19 @@ export const socialIdeas = pgTable("social_ideas", {
 }, (t) => [
   check("social_ideas_status_check", sql`${t.status} in ('inbox', 'used', 'archived')`),
 ]);
+
+export const socialFeeds = pgTable("social_feeds", {
+  id: uuid().primaryKey().defaultRandom(),
+  url: text().notNull().unique(),
+  title: text().notNull().default(""),
+  targets: jsonb().$type<unknown[]>().notNull().default([]),
+  template: text().notNull().default(""),
+  active: boolean().notNull().default(true),
+  last_checked_at: isoTimestamp(),
+  last_seen_guid: text(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+});
 
 export const socialTemplates = pgTable("social_templates", {
   id: uuid().primaryKey().defaultRandom(),
