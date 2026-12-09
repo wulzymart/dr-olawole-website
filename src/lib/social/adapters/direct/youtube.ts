@@ -1,7 +1,4 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
-import { getDb } from "@/lib/db";
-import { socialAccounts, socialPostTargets } from "@/lib/db/schema";
 import { PLATFORM_LIMITS } from "../../platforms";
 import { StudioError } from "../../posts";
 import type {
@@ -12,14 +9,13 @@ import type {
   PublishMedia,
   PublishResult,
 } from "../types";
-import { ensureFreshToken, type DirectAccount } from "./base";
+import { directAccountFor, directTargetFor, ensureFreshToken } from "./base";
 
 const UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
 const VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
 const WATCH_URL = "https://www.youtube.com/watch?v=";
 /** Uploads move video bytes, so they get a longer leash than a JSON call. */
 const TIMEOUT_MS = 120_000;
-const RECONNECT = "Reconnect this account to keep publishing.";
 
 /** The first video in the post; YouTube publishes video only. */
 function videoMedia(input: PublishInput): PublishMedia {
@@ -85,7 +81,7 @@ function failure(status: number, body: unknown): StudioError {
     return new StudioError(429, "YouTube's API quota is used up. Try again later.");
   }
   if (status === 401 || status === 403) {
-    return new StudioError(status, `YouTube refused this account's access. ${RECONNECT}`);
+    return new StudioError(status, "YouTube refused this account's access. Reconnect this account to keep publishing.");
   }
   if (status === 429) return new StudioError(429, "YouTube is rate-limiting this account. Try again later.");
   if (status === 308) return new StudioError(502, "The video upload did not finish. Try again.");
@@ -120,48 +116,6 @@ async function mediaBytes(media: PublishMedia): Promise<ArrayBuffer> {
   return response.arrayBuffer();
 }
 
-type AccountRow = typeof socialAccounts.$inferSelect;
-
-function toDirectAccount(row: AccountRow): DirectAccount {
-  return {
-    id: row.id,
-    platform: row.platform,
-    externalId: row.external_id,
-    accessTokenCiphertext: row.access_token_ciphertext,
-    refreshTokenCiphertext: row.refresh_token_ciphertext,
-    tokenExpiresAt: row.token_expires_at,
-    metadata: row.metadata,
-  };
-}
-
-/** The direct account a publish target points at, keyed by its connected-account id. */
-async function publishAccount(input: PublishInput): Promise<DirectAccount> {
-  const [row] = await getDb().select().from(socialAccounts)
-    .where(and(
-      eq(socialAccounts.provider, "direct"),
-      eq(socialAccounts.platform, input.platform),
-      eq(socialAccounts.connected_account_id, input.account.connectedAccountId),
-    ))
-    .limit(1);
-  if (!row) throw new StudioError(409, RECONNECT);
-  return toDirectAccount(row);
-}
-
-/** The direct account that published a video, resolved from its target row. */
-async function videoAccount(videoId: string): Promise<DirectAccount> {
-  const db = getDb();
-  const [target] = await db.select({ accountId: socialPostTargets.account_id })
-    .from(socialPostTargets)
-    .where(eq(socialPostTargets.provider_post_id, videoId))
-    .limit(1);
-  if (!target?.accountId) throw new StudioError(404, "That YouTube video is not linked to a connected account.");
-  const [row] = await db.select().from(socialAccounts)
-    .where(eq(socialAccounts.id, target.accountId))
-    .limit(1);
-  if (!row) throw new StudioError(409, RECONNECT);
-  return toDirectAccount(row);
-}
-
 export const youtubeAdapter: PublishAdapter = {
   provider: "direct",
 
@@ -174,7 +128,7 @@ export const youtubeAdapter: PublishAdapter = {
       throw new StudioError(400, `YouTube cannot publish a ${input.kind}.`);
     }
     const media = videoMedia(input);
-    const token = await ensureFreshToken(await publishAccount(input));
+    const token = await ensureFreshToken(await directAccountFor(input.account, input.platform));
 
     // Resumable upload: start a session, then send the bytes to its URL.
     // https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
@@ -230,7 +184,8 @@ function statistics(body: unknown): MetricSnapshot {
 
 export const youtubeEngagement: EngagementAdapter = {
   async analytics(result: PublishResult): Promise<MetricSnapshot> {
-    const token = await ensureFreshToken(await videoAccount(result.providerPostId));
+    const target = await directTargetFor(result.providerPostId, "youtube");
+    const token = await ensureFreshToken(await directAccountFor(target.account, target.platform));
     const response = await youtubeRequest(
       `${VIDEOS_URL}?part=statistics&id=${encodeURIComponent(result.providerPostId)}`,
       { headers: { Authorization: `Bearer ${token}` } },

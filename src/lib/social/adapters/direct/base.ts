@@ -1,12 +1,13 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
-import { socialAccounts } from "@/lib/db/schema";
+import { socialAccounts, socialPostTargets } from "@/lib/db/schema";
 import { DIRECT_PROVIDERS } from "../../oauth/config";
 import { refreshAccessToken, type TokenSet } from "../../oauth/tokens";
 import { StudioError } from "../../posts";
 import type { Platform } from "../../types";
+import type { PublishInput } from "../types";
 
 /** The stored token material an adapter needs from one direct account. */
 export interface DirectAccount {
@@ -90,4 +91,84 @@ export async function ensureFreshToken(
     expiresAt: expiresAtIso,
   });
   return refreshed.access_token;
+}
+
+function toDirectAccount(row: typeof socialAccounts.$inferSelect): DirectAccount {
+  return {
+    id: row.id,
+    platform: row.platform,
+    externalId: row.external_id,
+    accessTokenCiphertext: row.access_token_ciphertext,
+    refreshTokenCiphertext: row.refresh_token_ciphertext,
+    tokenExpiresAt: row.token_expires_at,
+    metadata: row.metadata,
+  };
+}
+
+/**
+ * Loads the direct account a publish target points at, ready for
+ * `ensureFreshToken`. `connectedAccountId` is the platform-side key
+ * `upsertDirectAccount` stored, not the row id.
+ */
+export async function directAccountFor(
+  account: PublishInput["account"],
+  platform: Platform,
+): Promise<DirectAccount> {
+  const [row] = await getDb().select().from(socialAccounts)
+    .where(and(
+      eq(socialAccounts.provider, "direct"),
+      eq(socialAccounts.platform, platform),
+      eq(socialAccounts.connected_account_id, account.connectedAccountId),
+    ))
+    .limit(1);
+  if (!row) throw new StudioError(409, RECONNECT);
+  return toDirectAccount(row);
+}
+
+/** A published target resolved to the direct account that owns it. */
+export interface DirectTarget {
+  targetId: string;
+  platform: Platform;
+  providerPostId: string;
+  publishedAt: string | null;
+  /** The account fields `directAccountFor` needs. */
+  account: PublishInput["account"];
+}
+
+/**
+ * Loads one published target by its provider post id and platform, newest
+ * first, joined to its direct account so the owner can be resolved.
+ */
+export async function directTargetFor(providerPostId: string, platform: Platform): Promise<DirectTarget> {
+  const [row] = await getDb().select({
+    id: socialPostTargets.id,
+    platform: socialPostTargets.platform,
+    providerPostId: socialPostTargets.provider_post_id,
+    publishedAt: socialPostTargets.published_at,
+    connectedAccountId: socialAccounts.connected_account_id,
+    externalId: socialAccounts.external_id,
+  })
+    .from(socialPostTargets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialPostTargets.account_id))
+    .where(and(
+      eq(socialPostTargets.provider_post_id, providerPostId),
+      eq(socialPostTargets.platform, platform),
+      eq(socialAccounts.provider, "direct"),
+    ))
+    .orderBy(desc(socialPostTargets.published_at))
+    .limit(1);
+  if (!row) {
+    throw new StudioError(404, "That published post is not linked to a connected account.");
+  }
+  return {
+    targetId: row.id,
+    platform: row.platform,
+    providerPostId: row.providerPostId ?? providerPostId,
+    publishedAt: row.publishedAt,
+    account: {
+      provider: "direct",
+      connectedAccountId: row.connectedAccountId,
+      externalId: row.externalId,
+    },
+  };
 }

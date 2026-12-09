@@ -1,13 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { getDb } from "@/lib/db";
-import { socialAccounts, socialPostTargets } from "@/lib/db/schema";
+import { socialPostTargets } from "@/lib/db/schema";
+import { querySql, stubRows } from "@/lib/db/test-query";
 import type { PublishInput } from "../types";
 import { youtubeAdapter, youtubeEngagement, youtubeVideoMetadata } from "./youtube";
 
 vi.mock("server-only", () => ({}));
 
 const { ensureFreshToken } = vi.hoisted(() => ({ ensureFreshToken: vi.fn(async () => "access-token") }));
-vi.mock("./base", () => ({ ensureFreshToken }));
+// Keep the real account/target resolution so its SQL predicates are pinned below.
+vi.mock("./base", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./base")>()),
+  ensureFreshToken,
+}));
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
 
@@ -61,21 +66,19 @@ const input: PublishInput = {
   account: { provider: "direct", connectedAccountId: "yt-1", externalId: "yt-1" },
 };
 
-/** Fakes the drizzle chain the adapter uses: select().from(table).where(...).limit(n). */
+/**
+ * Fakes the drizzle chain the adapter uses and keeps each query object so a
+ * test can read back the predicate it was given.
+ */
 function mockDb(rows: { accounts?: unknown[]; targets?: unknown[] }) {
+  const accountQuery = stubRows(() => rows.accounts ?? []);
+  const targetQuery = stubRows(() => rows.targets ?? []);
   vi.mocked(getDb).mockReturnValue({
     select: () => ({
-      from: (table: unknown) => ({
-        where: () => ({
-          limit: async () => {
-            if (table === socialPostTargets) return rows.targets ?? [];
-            if (table === socialAccounts) return rows.accounts ?? [];
-            return [];
-          },
-        }),
-      }),
+      from: (table: unknown) => (table === socialPostTargets ? targetQuery : accountQuery),
     }),
   } as never);
+  return { accountQuery, targetQuery };
 }
 
 interface FakeResponse {
@@ -106,7 +109,7 @@ function stubFetch(responses: FakeResponse[]) {
 }
 
 it("uploads the video and returns the YouTube id", async () => {
-  mockDb({ accounts: [accountRow] });
+  const { accountQuery } = mockDb({ accounts: [accountRow] });
   const calls = stubFetch([
     { headers: { location: "https://upload.example/session" } },
     { bytes: "video-bytes" },
@@ -132,6 +135,14 @@ it("uploads the video and returns the YouTube id", async () => {
   expect(calls[2].init?.method).toBe("PUT");
   expect(new Headers(calls[2].init?.headers).get("content-type")).toBe("video/mp4");
   expect(new TextDecoder().decode(calls[2].init?.body as ArrayBuffer)).toBe("video-bytes");
+
+  // The account lookup is pinned: provider, platform and connected account id.
+  const where = querySql(accountQuery.where.mock.calls[0][0]);
+  expect(where.params).toEqual(["direct", "youtube", "yt-1"]);
+  expect(where.sql).toContain('"social_accounts"."provider"');
+  expect(where.sql).toContain('"social_accounts"."platform"');
+  expect(where.sql).toContain('"social_accounts"."connected_account_id"');
+  expect(accountQuery.limit).toHaveBeenCalledWith(1);
 });
 
 it("maps a rejected token to a reconnect error without leaking it", async () => {
@@ -153,7 +164,13 @@ it("maps an unreadable media file to a retryable error", async () => {
 });
 
 it("reads video statistics through the account that published it", async () => {
-  mockDb({ targets: [{ accountId: "a1" }], accounts: [accountRow] });
+  const { accountQuery, targetQuery } = mockDb({
+    targets: [{
+      id: "t1", platform: "youtube", providerPostId: "vid123",
+      publishedAt: "2026-12-09T10:00:00.000Z", connectedAccountId: "yt-1", externalId: "yt-1",
+    }],
+    accounts: [accountRow],
+  });
   const calls = stubFetch([{
     body: { items: [{ statistics: { viewCount: "10", likeCount: "2", commentCount: "1" } }] },
   }]);
@@ -164,6 +181,20 @@ it("reads video statistics through the account that published it", async () => {
   )).resolves.toEqual({ impressions: 10, likes: 2, comments: 1 });
   expect(calls[0].url).toBe("https://www.googleapis.com/youtube/v3/videos?part=statistics&id=vid123");
   expect(new Headers(calls[0].init?.headers).get("authorization")).toBe("Bearer access-token");
+
+  // The target lookup is pinned: provider post id, platform and direct provider, newest first.
+  const targetWhere = querySql(targetQuery.where.mock.calls[0][0]);
+  expect(targetWhere.params).toEqual(["vid123", "youtube", "direct"]);
+  expect(targetWhere.sql).toContain('"social_post_targets"."provider_post_id"');
+  expect(targetWhere.sql).toContain('"social_post_targets"."platform"');
+  expect(targetWhere.sql).toContain('"social_accounts"."provider"');
+  const orderBy = targetQuery.orderBy.mock.calls[0] as unknown as [Parameters<typeof querySql>[0]];
+  expect(querySql(orderBy[0]).sql.toLowerCase()).toContain('"published_at" desc');
+  expect(targetQuery.limit).toHaveBeenCalledWith(1);
+
+  // Both paths resolve the account through the same pinned lookup.
+  const accountWhere = querySql(accountQuery.where.mock.calls[0][0]);
+  expect(accountWhere.params).toEqual(["direct", "youtube", "yt-1"]);
 });
 
 it("registers the YouTube adapters under direct:youtube", async () => {
