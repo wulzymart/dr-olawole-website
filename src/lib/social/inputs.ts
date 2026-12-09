@@ -24,6 +24,9 @@ const postFields = {
   targets: z.array(targetInput).min(1),
 };
 
+/** Days between repeats of an evergreen post. */
+const recycleEveryDays = z.number().int().min(1).max(365);
+
 export const postInput = z.object({
   title: postFields.title.default(""),
   body: postFields.body.default(""),
@@ -31,11 +34,16 @@ export const postInput = z.object({
   scheduledAt: postFields.scheduledAt.default(null),
   tags: postFields.tags.default([]),
   targets: postFields.targets,
+  recycleEveryDays: recycleEveryDays.optional(),
 });
 
 export type PostInput = z.infer<typeof postInput>;
 
-export const postPatchInput = z.object(postFields).partial();
+export const postPatchInput = z.object({
+  ...postFields,
+  /** null turns the repeat off again. */
+  recycleEveryDays: recycleEveryDays.nullable(),
+}).partial();
 
 export type PostPatchInput = z.infer<typeof postPatchInput>;
 

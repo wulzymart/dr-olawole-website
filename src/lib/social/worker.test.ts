@@ -1,10 +1,13 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { querySql } from "@/lib/db/test-query";
 import type { PublishInput } from "./adapters/types";
 import { claimDueTargetsSql, runWorker } from "./worker";
 
 vi.mock("server-only", () => ({}));
 vi.mock("./posts", () => ({ recomputePostStatus: vi.fn(), recordWorkerRun: vi.fn() }));
+
+const { recycleDue } = vi.hoisted(() => ({ recycleDue: vi.fn(async () => 0) }));
+vi.mock("./recycle", () => ({ recycleDue }));
 
 const { enqueueEvent } = vi.hoisted(() => ({ enqueueEvent: vi.fn(async () => 0) }));
 vi.mock("@/lib/social/webhooks/dispatch", () => ({ enqueueEvent }));
@@ -14,6 +17,11 @@ vi.mock("./notify", () => ({ notifyPublishFailure }));
 
 const db = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("@/lib/db", () => ({ getDb: () => db }));
+
+beforeEach(() => {
+  recycleDue.mockClear();
+  recycleDue.mockResolvedValue(0);
+});
 
 it("claims with skip locked so two workers cannot take the same target", () => {
   const query = querySql(claimDueTargetsSql(20));
@@ -149,4 +157,37 @@ it("never republishes a target that already has a provider id", async () => {
     markPublished: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn(), expireAccount: vi.fn(),
   });
   expect(publish).not.toHaveBeenCalled();
+});
+
+it("runs the recycle pass after publishing", async () => {
+  const publish = vi.fn(async () => ({ providerPostId: "remote-a", publishedAt: "2026-12-07T10:00:00.000Z" }));
+  await runWorker({
+    claim: async () => [row("a")],
+    adapterFor: () => ({ provider: "composio", supports: () => true, publish }),
+    mediaFor: async () => [],
+    markPublished: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn(), expireAccount: vi.fn(),
+  });
+
+  expect(recycleDue).toHaveBeenCalledTimes(1);
+  expect(recycleDue.mock.invocationCallOrder[0]).toBeGreaterThan(publish.mock.invocationCallOrder[0]);
+});
+
+it("keeps the publish outcome when the recycle pass fails", async () => {
+  recycleDue.mockRejectedValueOnce(new Error("db down"));
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const result = await runWorker({
+    claim: async () => [row("a")],
+    adapterFor: () => ({
+      provider: "composio",
+      supports: () => true,
+      publish: async () => ({ providerPostId: "remote-a", publishedAt: "2026-12-07T10:00:00.000Z" }),
+    }),
+    mediaFor: async () => [],
+    markPublished: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn(), expireAccount: vi.fn(),
+  });
+
+  expect(result).toEqual({ claimed: 1, published: 1, retried: 0, failed: 0 });
+  expect(errorSpy).toHaveBeenCalled();
+  errorSpy.mockRestore();
 });

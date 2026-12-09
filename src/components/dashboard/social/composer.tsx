@@ -129,6 +129,9 @@ export function Composer({
   );
   const [active, setActive] = useState<string | null>(null);
   const [scheduleAt, setScheduleAt] = useState("");
+  // Evergreen repeat: a fresh draft is cloned every N days after publishing.
+  const [repeat, setRepeat] = useState(initial?.recycleEveryDays != null);
+  const [repeatDays, setRepeatDays] = useState(String(initial?.recycleEveryDays ?? 7));
   const [notice, setNotice] = useState<string | null>(null);
   // Hook lines proposed by the AI panel, waiting under the master caption.
   const [hookIdeas, setHookIdeas] = useState<string[]>([]);
@@ -271,6 +274,19 @@ export function Composer({
       return;
     }
 
+    // undefined leaves a stored interval alone; null turns it off on edit.
+    let recycleEveryDays: number | null | undefined;
+    if (repeat) {
+      const days = Number(repeatDays);
+      if (!Number.isInteger(days) || days < 1 || days > 365) {
+        toast.error("Choose a repeat interval between 1 and 365 days.");
+        return;
+      }
+      recycleEveryDays = days;
+    } else {
+      recycleEveryDays = postId ? null : undefined;
+    }
+
     let scheduledAt: string | null = null;
     if (mode === "schedule") {
       const when = DateTime.fromISO(scheduleAt, { zone: timezone });
@@ -295,6 +311,7 @@ export function Composer({
           // Only send what changed: the patch keeps untouched stored fields.
           ...(linkValue ? { linkUrl: linkValue } : {}),
           ...(scheduledAt ? { scheduledAt } : {}),
+          recycleEveryDays,
         };
         // Publish now must never discard the form: save it first, then publish.
         const saved = await updateSocialPost(patch);
@@ -325,6 +342,7 @@ export function Composer({
         scheduledAt,
         tags: [],
         targets,
+        ...(recycleEveryDays ? { recycleEveryDays } : {}),
       });
       if (!result.ok) {
         toast.error(result.error);
@@ -339,6 +357,8 @@ export function Composer({
       setKinds({});
       setTargetKeyword(null);
       setScheduleAt("");
+      setRepeat(false);
+      setRepeatDays("7");
     });
   }
 
@@ -709,6 +729,32 @@ export function Composer({
               value={scheduleAt}
               onChange={(event) => setScheduleAt(event.target.value)}
             />
+          </div>
+          <div className="grid max-w-xs gap-2">
+            <label htmlFor="composer-repeat" className="flex cursor-pointer items-center gap-3 rounded-xl border p-3 hover:bg-mint-50">
+              <Checkbox
+                id="composer-repeat"
+                checked={repeat}
+                onCheckedChange={(checked) => setRepeat(checked === true)}
+              />
+              <span className="font-semibold">Repeat every N days</span>
+            </label>
+            {repeat && (
+              <>
+                <Label htmlFor="composer-repeat-days">Days between repeats</Label>
+                <Input
+                  id="composer-repeat-days"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={repeatDays}
+                  onChange={(event) => setRepeatDays(event.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  After it publishes, a fresh draft is cloned every N days.
+                </p>
+              </>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {postId ? (

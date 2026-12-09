@@ -12,6 +12,8 @@ export interface ComposerValues {
   body: string;
   channels: ComposerChannelValues[];
   mediaIds: string[];
+  /** Days between repeats, when the post is evergreen. */
+  recycleEveryDays?: number;
 }
 
 /**
@@ -19,6 +21,7 @@ export interface ComposerValues {
  * `PostWithTargets` fits, while a test can pass just these fields.
  */
 type SavedPost = Pick<PostWithTargets, "body"> & {
+  recycle_every_days?: number | null;
   targets: Pick<PostWithTargets["targets"][number], "platform" | "kind" | "content" | "account_id">[];
   media: Pick<PostWithTargets["media"][number], "media_id">[];
 };
@@ -34,5 +37,6 @@ export function toComposerValues(post: SavedPost): ComposerValues {
       kind: target.kind,
     })),
     mediaIds: post.media.map((item) => item.media_id),
+    ...(post.recycle_every_days ? { recycleEveryDays: post.recycle_every_days } : {}),
   };
 }

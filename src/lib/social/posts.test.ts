@@ -135,6 +135,26 @@ it("schedules the post and its targets when a time is given", async () => {
   expect(target).toMatchObject({ status: "scheduled", scheduled_at: scheduledAt });
 });
 
+it("persists the repeat interval when an evergreen post is created", async () => {
+  const { inserts } = mockDb({ accounts: [ACCOUNT] });
+  await createPost(postInput.parse({
+    body: "Hello",
+    recycleEveryDays: 7,
+    targets: [{ platform: "x", kind: "post" }],
+  }));
+
+  const post = inserts.find((entry) => entry.table === "social_posts")!.values as Record<string, unknown>;
+  expect(post).toMatchObject({ recycle_every_days: 7 });
+});
+
+it("clears the repeat interval when the patch turns it off", async () => {
+  const { updates } = mockDb({ post: { id: "post-1", scheduled_at: null } });
+
+  await updatePost("post-1", postPatchInput.parse({ recycleEveryDays: null }));
+
+  expect(updates[0]).toEqual({ recycle_every_days: null });
+});
+
 it("recomputes the master status from the target rows", async () => {
   const { updates } = mockDb({ targets: [{ status: "published" }, { status: "failed" }] });
 

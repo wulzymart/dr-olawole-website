@@ -137,6 +137,7 @@ export async function createPost(
       tags: data.tags,
       article_id: options.articleId ?? null,
       idempotency_key: idempotencyKey ?? null,
+      recycle_every_days: data.recycleEveryDays ?? null,
     }).returning({ id: socialPosts.id });
     postId = post.id;
   } catch (error) {
@@ -192,6 +193,7 @@ export async function updatePost(id: string, input: PostPatchInput): Promise<voi
     if (data.body !== undefined) patch.body = data.body;
     if (data.linkUrl !== undefined) patch.link_url = data.linkUrl;
     if (data.tags !== undefined) patch.tags = data.tags;
+    if (data.recycleEveryDays !== undefined) patch.recycle_every_days = data.recycleEveryDays;
     if (data.scheduledAt !== undefined) {
       patch.scheduled_at = data.scheduledAt;
       patch.status = data.scheduledAt ? "scheduled" : "draft";

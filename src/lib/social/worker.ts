@@ -16,6 +16,7 @@ import { targetMedia } from "./media";
 import { notifyPublishFailure } from "./notify";
 import { recordWorkerRun, recomputePostStatus } from "./posts";
 import { retryDecision, type PublishFailure } from "./publish-state";
+import { recycleDue } from "./recycle";
 import type { Platform, TargetKind } from "./types";
 import { enqueueEvent } from "./webhooks/dispatch";
 
@@ -309,6 +310,16 @@ export async function runWorker(deps: Partial<WorkerDeps> = {}): Promise<WorkerR
   for (const postId of touched) {
     await worker.recomputePost(postId);
   }
+
+  // Evergreen clones go out after the publishes of this run, so a post that
+  // just published is seen with its new status. A failure here is a follow-up
+  // problem: it must never lose the publish outcome.
+  try {
+    await recycleDue();
+  } catch (error) {
+    console.error("[social] recycle pass failed:", error);
+  }
+
   await worker.recordLastRun(now.toISOString());
 
   return { claimed: targets.length, published, retried, failed };
