@@ -9,6 +9,9 @@ vi.mock("./posts", () => ({ recomputePostStatus: vi.fn(), recordWorkerRun: vi.fn
 const { enqueueEvent } = vi.hoisted(() => ({ enqueueEvent: vi.fn(async () => 0) }));
 vi.mock("@/lib/social/webhooks/dispatch", () => ({ enqueueEvent }));
 
+const { notifyPublishFailure } = vi.hoisted(() => ({ notifyPublishFailure: vi.fn(async () => {}) }));
+vi.mock("./notify", () => ({ notifyPublishFailure }));
+
 const db = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("@/lib/db", () => ({ getDb: () => db }));
 
@@ -91,7 +94,7 @@ it("emits post.published without letting a webhook failure change the outcome", 
 });
 
 it("emits post.failed when a target gives up", async () => {
-  const returning = vi.fn(async () => [{ postId: "p-a", platform: "x" }]);
+  const returning = vi.fn(async () => [{ postId: "p-a", platform: "x", title: "Launch" }]);
   db.update.mockReturnValue({ set: () => ({ where: () => ({ returning }) }) });
 
   await runWorker({
@@ -112,6 +115,30 @@ it("emits post.failed when a target gives up", async () => {
     platform: "x",
     error: "bad request",
   });
+  expect(notifyPublishFailure).toHaveBeenCalledWith({ platform: "x", title: "Launch", error: "bad request" });
+});
+
+it("keeps the failed outcome when the owner notification throws", async () => {
+  const returning = vi.fn(async () => [{ postId: "p-a", platform: "x", title: "Launch" }]);
+  db.update.mockReturnValue({ set: () => ({ where: () => ({ returning }) }) });
+  notifyPublishFailure.mockRejectedValueOnce(new Error("email down"));
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const result = await runWorker({
+    claim: async () => [row("a")],
+    adapterFor: () => ({
+      provider: "composio",
+      supports: () => true,
+      publish: async () => {
+        throw { status: 400, message: "bad request" };
+      },
+    }),
+    mediaFor: async () => [],
+    markRetry: vi.fn(), expireAccount: vi.fn(),
+  });
+
+  expect(result).toEqual({ claimed: 1, published: 0, retried: 0, failed: 1 });
+  errorSpy.mockRestore();
 });
 
 it("never republishes a target that already has a provider id", async () => {

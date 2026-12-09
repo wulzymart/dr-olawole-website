@@ -12,6 +12,7 @@ import { getAdapter, registerAdapter } from "./adapters/registry";
 import type { PublishAdapter, PublishMedia, PublishResult } from "./adapters/types";
 import { resolveTargetContent } from "./content";
 import { targetMedia } from "./media";
+import { notifyPublishFailure } from "./notify";
 import { recordWorkerRun, recomputePostStatus } from "./posts";
 import { retryDecision, type PublishFailure } from "./publish-state";
 import type { Platform, TargetKind } from "./types";
@@ -202,6 +203,7 @@ function defaultDeps(): WorkerDeps {
       }).where(eq(socialPostTargets.id, id)).returning({
         postId: socialPostTargets.post_id,
         platform: socialPostTargets.platform,
+        title: socialPostTargets.title,
       });
       if (!target) return;
       try {
@@ -212,6 +214,16 @@ function defaultDeps(): WorkerDeps {
         });
       } catch (enqueueError) {
         console.error("[webhooks] could not enqueue post.failed:", enqueueError);
+      }
+      try {
+        await notifyPublishFailure({
+          platform: target.platform,
+          title: target.title ?? "",
+          error: error.message,
+        });
+      } catch (notifyError) {
+        // The owner email is a side channel: it must never change the outcome.
+        console.error("[social] failure notification failed:", notifyError);
       }
     },
     expireAccount: async (id) => {
