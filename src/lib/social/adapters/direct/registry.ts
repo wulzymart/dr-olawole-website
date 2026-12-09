@@ -1,6 +1,7 @@
 import { PLATFORMS, type Platform } from "../../types";
 import { registerAdapter, registerEngagementAdapter } from "../registry";
 import type { EngagementAdapter, PublishAdapter } from "../types";
+import { youtubeAdapter, youtubeEngagement } from "./youtube";
 
 /** One platform's direct publish and engagement adapters. */
 export interface DirectAdapterPair {
@@ -13,7 +14,9 @@ export interface DirectAdapterPair {
  * module adds its pair here; a platform without one keeps using the Composio
  * wildcard, so registration stays additive.
  */
-const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {};
+const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {
+  youtube: { publish: youtubeAdapter, engagement: youtubeEngagement },
+};
 
 /** Registers every configured direct adapter under `direct:<platform>`. */
 export function registerDirectAdapters(): void {
