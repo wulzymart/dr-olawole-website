@@ -200,10 +200,10 @@ it("reads member post analytics through the account that published it", async ()
     accounts: [accountRow],
   });
   const calls = stubFetch([
-    { body: { metricType: "IMPRESSION", count: 10 } },
-    { body: { metricType: "MEMBERS_REACHED", count: 4 } },
-    { body: { metricType: "REACTION", count: 2 } },
-    { body: { metricType: "COMMENT", count: 1 } },
+    { body: { elements: [{ count: 99, metricType: "REACTION" }, { count: 10, metricType: "IMPRESSION", targetEntity: "urn:li:share:123" }], paging: { count: 10, start: 0 } } },
+    { body: { elements: [{ count: 4, metricType: "MEMBERS_REACHED", targetEntity: "urn:li:share:123" }], paging: { count: 10, start: 0 } } },
+    { body: { elements: [{ count: 2, metricType: "REACTION", targetEntity: "urn:li:share:123" }], paging: { count: 10, start: 0 } } },
+    { body: { elements: [{ count: 1, metricType: "COMMENT", targetEntity: "urn:li:share:123" }], paging: { count: 10, start: 0 } } },
   ]);
 
   await expect(linkedinEngagement.analytics(
@@ -229,6 +229,27 @@ it("reads member post analytics through the account that published it", async ()
   // The account lookup is pinned too.
   const accountWhere = querySql(accountQuery.where.mock.calls[0][0]);
   expect(accountWhere.params).toEqual(["direct", "linkedin", "acct-1"]);
+});
+
+it("throws when LinkedIn returns no usable metric count", async () => {
+  mockDb({
+    targets: [{
+      id: "t1", platform: "linkedin", providerPostId: "urn:li:share:123",
+      publishedAt: "2026-12-09T10:00:00.000Z", connectedAccountId: "acct-1", externalId: "acct-1",
+    }],
+    accounts: [accountRow],
+  });
+  stubFetch(Array.from({ length: 4 }, () => ({
+    body: { elements: [{ count: null, metricType: "IMPRESSION" }] },
+  })));
+
+  const error = await linkedinEngagement.analytics(
+    { providerPostId: "urn:li:share:123", publishedAt: "2026-12-09T10:00:00.000Z" },
+    "post",
+  ).catch((caught: unknown) => caught);
+
+  expect(error).toMatchObject({ name: "StudioError", status: 502 });
+  expect((error as Error).message).toContain("metrics");
 });
 
 it("reads comments into the inbox and replies on the post thread", async () => {
@@ -286,16 +307,21 @@ it("reads comments into the inbox and replies on the post thread", async () => {
   expect(targetWhere.params).toEqual(["urn:li:share:123", "linkedin", "direct"]);
 });
 
-it("registers the LinkedIn adapters under direct:linkedin", async () => {
+it("registers LinkedIn publishing but not engagement until its scopes exist", async () => {
   const { getAdapter, getEngagementAdapter, resetAdapters, resetEngagementAdapters } = await import("../registry");
   const { registerDirectAdapters } = await import("./registry");
+  const { youtubeEngagement } = await import("./youtube");
   resetAdapters();
   resetEngagementAdapters();
 
   registerDirectAdapters();
 
   expect(getAdapter("direct", "linkedin")).toBe(linkedinAdapter);
-  expect(getEngagementAdapter("direct", "linkedin")).toBe(linkedinEngagement);
+  // Analytics and comment reads need r_member_postAnalytics/r_member_social,
+  // which the configured LinkedIn app does not request yet.
+  expect(getEngagementAdapter("direct", "linkedin")).toBeNull();
+  expect(getEngagementAdapter("direct", "youtube")).toBe(youtubeEngagement);
+  expect(getEngagementAdapter("direct", "facebook")).toBeNull();
   expect(linkedinAdapter.supports("linkedin", "document")).toBe(true);
   expect(linkedinAdapter.supports("x", "post")).toBe(false);
 });

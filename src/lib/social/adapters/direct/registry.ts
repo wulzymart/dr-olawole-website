@@ -1,22 +1,24 @@
 import { PLATFORMS, type Platform } from "../../types";
 import { registerAdapter, registerEngagementAdapter } from "../registry";
 import type { EngagementAdapter, PublishAdapter } from "../types";
-import { linkedinAdapter, linkedinEngagement } from "./linkedin";
+import { linkedinAdapter } from "./linkedin";
 import { youtubeAdapter, youtubeEngagement } from "./youtube";
 
-/** One platform's direct publish and engagement adapters. */
+/** One platform's direct publish adapter, with engagement only where it can read. */
 export interface DirectAdapterPair {
   publish: PublishAdapter;
-  engagement: EngagementAdapter;
+  engagement?: EngagementAdapter;
 }
 
 /**
  * The direct adapters that ship today, keyed by platform. Each per-platform
  * module adds its pair here; a platform without one keeps using the Composio
- * wildcard, so registration stays additive.
+ * wildcard, so registration stays additive. LinkedIn engagement is absent on
+ * purpose: analytics and comment reads need r_member_postAnalytics and
+ * r_member_social, which the configured OAuth app does not request yet.
  */
 const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {
-  linkedin: { publish: linkedinAdapter, engagement: linkedinEngagement },
+  linkedin: { publish: linkedinAdapter },
   youtube: { publish: youtubeAdapter, engagement: youtubeEngagement },
 };
 
@@ -26,6 +28,6 @@ export function registerDirectAdapters(): void {
     const adapter = DIRECT_ADAPTERS[platform];
     if (!adapter) continue;
     registerAdapter(`direct:${platform}`, adapter.publish);
-    registerEngagementAdapter(`direct:${platform}`, adapter.engagement);
+    if (adapter.engagement) registerEngagementAdapter(`direct:${platform}`, adapter.engagement);
   }
 }

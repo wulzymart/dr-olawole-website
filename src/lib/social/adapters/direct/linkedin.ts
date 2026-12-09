@@ -210,10 +210,27 @@ function analyticsEntity(urn: string): string {
   return wrapper ? `(${wrapper}:${encoded})` : encoded;
 }
 
-function metricCount(body: unknown): number | undefined {
+/**
+ * Reads one metric from the documented response
+ * `{ elements: [{ count, metricType, targetEntity }], paging }`. The element
+ * matching the requested metric wins; a null or non-numeric count is unknown,
+ * never zero.
+ */
+function metricCount(body: unknown, metricType: string): number | undefined {
   if (!body || typeof body !== "object") return undefined;
-  const count = Number((body as Record<string, unknown>).count);
-  return Number.isFinite(count) ? count : undefined;
+  const elements = (body as Record<string, unknown>).elements;
+  if (!Array.isArray(elements)) return undefined;
+  const element = elements.find((item) => item && typeof item === "object"
+    && (item as Record<string, unknown>).metricType === metricType)
+    ?? elements[0];
+  if (!element || typeof element !== "object") return undefined;
+  const raw = (element as Record<string, unknown>).count;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const count = Number(raw);
+    return Number.isFinite(count) ? count : undefined;
+  }
+  return undefined;
 }
 
 /** The comment thread URL for one post URN. */
@@ -269,6 +286,13 @@ async function tokenForExternalId(externalId: string | null): Promise<string> {
   return ensureFreshToken(account);
 }
 
+/**
+ * LinkedIn engagement needs permissions the configured OAuth app does not
+ * request yet: `r_member_postAnalytics` for post analytics and
+ * `r_member_social` for reading and replying to comments. `registry.ts` does
+ * not register this adapter until that product access exists, so every call
+ * cannot 403.
+ */
 export const linkedinEngagement: EngagementAdapter = {
   async analytics(result: PublishResult): Promise<MetricSnapshot> {
     const target = await directTargetFor(result.providerPostId, "linkedin");
@@ -279,7 +303,7 @@ export const linkedinEngagement: EngagementAdapter = {
         `${ANALYTICS_URL}?q=entity&entity=${entity}&queryType=${queryType}&aggregation=TOTAL`,
         { headers: restHeaders(token) },
       );
-      return { metric, count: metricCount(await response.json().catch(() => null)) };
+      return { metric, count: metricCount(await response.json().catch(() => null), queryType) };
     });
 
     // Each metric is its own request; keep what succeeded, but surface a
@@ -294,7 +318,10 @@ export const linkedinEngagement: EngagementAdapter = {
         firstError ??= outcome.reason;
       }
     }
-    if (Object.keys(metrics).length === 0 && firstError) throw firstError;
+    if (Object.keys(metrics).length === 0) {
+      if (firstError) throw firstError;
+      throw new StudioError(502, "LinkedIn returned no usable post metrics. Try again later.");
+    }
     return metrics;
   },
 
