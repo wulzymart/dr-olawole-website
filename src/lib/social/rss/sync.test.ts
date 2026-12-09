@@ -25,6 +25,7 @@ function deps(overrides: Partial<FeedSyncDeps> = {}): FeedSyncDeps {
   return {
     listFeeds: async () => [feed],
     load: async () => rss,
+    findExistingLinks: async () => new Set(),
     create: async () => ({ id: "p1" }),
     save: async () => {},
     now: () => NOW,
@@ -162,6 +163,86 @@ it("reads a newest-first feed from its older end so new items are not missed", a
 
   expect(created).toEqual(["Older", "Newest"]);
   expect(saved[0]).toMatchObject({ lastSeenGuid: "g4" });
+});
+
+it("skips an item whose link already has a post when the marker is gone", async () => {
+  const created: string[] = [];
+  const asked: string[][] = [];
+
+  const result = await syncFeeds(deps({
+    listFeeds: async () => [{ ...feed, lastSeenGuid: "gone" }],
+    findExistingLinks: async (keys) => {
+      asked.push(keys);
+      return new Set(keys.filter((key) => key === "https://example.com/salt"));
+    },
+    create: async (input) => {
+      created.push(input.title);
+      return { id: input.title };
+    },
+  }));
+
+  expect(asked).toEqual([["https://example.com/sleep", "https://example.com/salt", "https://example.com/water"]]);
+  expect(created).toEqual(["Sleep", "Water"]);
+  expect(result).toEqual({ feeds: 1, drafts: 2 });
+});
+
+it("imports every item when the marker is gone and nothing exists yet", async () => {
+  const created: string[] = [];
+
+  const result = await syncFeeds(deps({
+    listFeeds: async () => [{ ...feed, lastSeenGuid: "gone" }],
+    create: async (input) => {
+      created.push(input.title);
+      return { id: input.title };
+    },
+  }));
+
+  expect(created).toEqual(["Sleep", "Salt", "Water"]);
+  expect(result).toEqual({ feeds: 1, drafts: 3 });
+});
+
+it("matches an item without a link on its stored title", async () => {
+  const xml = `<rss><channel><title>Notes</title>
+    <item><guid>n1</guid><title>Already drafted</title></item>
+    <item><guid>n2</guid><title>New one</title></item>
+  </channel></rss>`;
+  const created: string[] = [];
+
+  await syncFeeds(deps({
+    listFeeds: async () => [{ ...feed, lastSeenGuid: "gone" }],
+    load: async () => xml,
+    findExistingLinks: async (keys) => new Set(keys.filter((key) => key === "Already drafted")),
+    create: async (input) => {
+      created.push(input.title);
+      return { id: input.title };
+    },
+  }));
+
+  expect(created).toEqual(["New one"]);
+});
+
+it("does not import the same link twice within one feed document", async () => {
+  const xml = `<rss><channel><title>Notes</title>
+    <item><guid>d1</guid><title>First copy</title><link>https://example.com/same</link></item>
+    <item><guid>d2</guid><title>Second copy</title><link>https://example.com/same</link></item>
+  </channel></rss>`;
+  const created: string[] = [];
+  const saved: FeedState[] = [];
+
+  await syncFeeds(deps({
+    listFeeds: async () => [{ ...feed, lastSeenGuid: null }],
+    load: async () => xml,
+    create: async (input) => {
+      created.push(input.title);
+      return { id: input.title };
+    },
+    save: async (_id, state) => {
+      saved.push(state);
+    },
+  }));
+
+  expect(created).toEqual(["First copy"]);
+  expect(saved[0]).toMatchObject({ lastSeenGuid: "d2" });
 });
 
 it("keeps only well-formed stored targets", () => {

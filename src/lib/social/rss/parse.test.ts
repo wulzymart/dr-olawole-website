@@ -20,6 +20,13 @@ it("returns only items after the last seen guid", () => {
   expect(newFeedItems(parseFeed(rss).items, null)).toHaveLength(2);
 });
 
+it("returns the whole feed when the marker is absent from the document", () => {
+  // The marker can leave a rolling window; the parser cannot know what already
+  // exists, so it hands every item back and the sync dedupes them.
+  const items = parseFeed(rss).items;
+  expect(newFeedItems(items, "gone")).toEqual(items);
+});
+
 it("parses Atom entries with their id, alternate link, summary and updated time", () => {
   const atom = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
     <title>Atom Health</title>

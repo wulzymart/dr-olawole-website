@@ -1,8 +1,8 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
-import { socialFeeds } from "@/lib/db/schema";
+import { socialFeeds, socialPosts } from "@/lib/db/schema";
 import type { PostInput } from "../inputs";
 import { createPost } from "../posts";
 import { PLATFORMS, TARGET_KINDS, type Platform, type TargetKind } from "../types";
@@ -45,6 +45,12 @@ export interface FeedSyncDeps {
   listFeeds(now: Date): Promise<FeedRow[]>;
   /** Reads the feed document over HTTP. */
   load(url: string): Promise<string>;
+  /**
+   * The stored post identities among these keys. A key is an item's link, or
+   * its title when the item has no link, so an item that already has a post is
+   * never imported twice after the marker leaves the feed window.
+   */
+  findExistingLinks(keys: string[]): Promise<Set<string>>;
   /** Creates one draft post; the RSS source is the caller's default. */
   create(input: PostInput): Promise<{ id: string }>;
   /** Stores the poll result on the feed row. */
@@ -114,6 +120,24 @@ async function loadFeed(url: string): Promise<string> {
   return response.text();
 }
 
+/** What identifies one item against stored posts: its link, else its title. */
+function identityKeys(item: FeedItem): string[] {
+  const key = item.link || item.title;
+  return key ? [key] : [];
+}
+
+/** The stored identities (link or title) among the given keys. */
+async function findExistingPostKeys(keys: string[]): Promise<Set<string>> {
+  if (keys.length === 0) return new Set();
+  const wanted = new Set(keys);
+  const rows = await getDb().select({ link: socialPosts.link_url, title: socialPosts.title })
+    .from(socialPosts)
+    .where(or(inArray(socialPosts.link_url, keys), inArray(socialPosts.title, keys)));
+  return new Set(rows
+    .flatMap((row) => [row.link, row.title])
+    .filter((value): value is string => typeof value === "string" && value !== "" && wanted.has(value)));
+}
+
 async function createFeedDraft(input: PostInput): Promise<{ id: string }> {
   return createPost(input, "rss");
 }
@@ -141,6 +165,7 @@ export async function syncFeeds(deps: Partial<FeedSyncDeps> = {}): Promise<{ fee
   const d: FeedSyncDeps = {
     listFeeds: listDueFeeds,
     load: loadFeed,
+    findExistingLinks: findExistingPostKeys,
     create: createFeedDraft,
     save: saveFeed,
     now: () => new Date(),
@@ -164,8 +189,30 @@ export async function syncFeeds(deps: Partial<FeedSyncDeps> = {}): Promise<{ fee
     }
     feeds += 1;
 
+    const fresh = newFeedItems(chronological(parsed.items), feed.lastSeenGuid);
+    let existing: Set<string>;
+    try {
+      existing = await d.findExistingLinks(fresh.flatMap(identityKeys));
+    } catch (error) {
+      // Without the dedupe check an old item could be imported again: skip this feed.
+      d.recordFailure(feed.id, error);
+      await d.save(feed.id, {
+        lastSeenGuid: feed.lastSeenGuid,
+        checkedAt,
+        ...(parsed.title ? { title: parsed.title } : {}),
+      });
+      continue;
+    }
+
     let marker = feed.lastSeenGuid;
-    for (const item of newFeedItems(chronological(parsed.items), feed.lastSeenGuid)) {
+    const imported = new Set<string>();
+    for (const item of fresh) {
+      const keys = identityKeys(item);
+      if (keys.some((key) => existing.has(key) || imported.has(key))) {
+        // It already has a draft: move the marker past it instead of importing again.
+        marker = item.guid;
+        continue;
+      }
       const body = templateBody(feed.template, item);
       try {
         await d.create({
@@ -184,6 +231,7 @@ export async function syncFeeds(deps: Partial<FeedSyncDeps> = {}): Promise<{ fee
         });
         drafts += 1;
         marker = item.guid;
+        keys.forEach((key) => imported.add(key));
       } catch (error) {
         d.recordFailure(feed.id, error);
         break;
