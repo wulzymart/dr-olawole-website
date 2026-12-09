@@ -2,6 +2,7 @@ import { PLATFORMS, type Platform } from "../../types";
 import { registerAdapter, registerEngagementAdapter } from "../registry";
 import type { EngagementAdapter, PublishAdapter } from "../types";
 import { linkedinAdapter } from "./linkedin";
+import { facebookEngagement, instagramEngagement, metaAdapters } from "./meta";
 import { threadsAdapter, threadsEngagement } from "./threads";
 import { xAdapter, xEngagement } from "./x";
 import { youtubeAdapter, youtubeEngagement } from "./youtube";
@@ -20,6 +21,8 @@ export interface DirectAdapterPair {
  * r_member_social, which the configured OAuth app does not request yet.
  */
 const DIRECT_ADAPTERS: Partial<Record<Platform, DirectAdapterPair>> = {
+  facebook: { publish: metaAdapters.facebook, engagement: facebookEngagement },
+  instagram: { publish: metaAdapters.instagram, engagement: instagramEngagement },
   linkedin: { publish: linkedinAdapter },
   threads: { publish: threadsAdapter, engagement: threadsEngagement },
   x: { publish: xAdapter, engagement: xEngagement },
