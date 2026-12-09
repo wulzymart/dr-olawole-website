@@ -17,6 +17,7 @@ import {
   SquarePen,
   Stethoscope,
   Tag,
+  Upload,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -40,6 +41,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/dashboard/social", label: "Calendar", icon: CalendarRange, exact: true },
       { href: "/dashboard/social/new", label: "New post", icon: SquarePen },
+      { href: "/dashboard/social/bulk", label: "Bulk schedule", icon: Upload },
       { href: "/dashboard/social/ideas", label: "Ideas", icon: Lightbulb },
       { href: "/dashboard/social/inbox", label: "Inbox", icon: Inbox },
       { href: "/dashboard/social/analytics", label: "Analytics", icon: ChartColumn },
