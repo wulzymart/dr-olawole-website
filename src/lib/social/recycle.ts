@@ -33,9 +33,11 @@ export function recycleDecision(
   const publishedMs = Date.parse(lastPublishedAt);
   if (!Number.isFinite(nowMs) || !Number.isFinite(publishedMs)) return false;
 
-  // A clone after the last publish restarts the interval: the clone carries
-  // the repeat forward, so the original must not clone again in the meantime.
+  // A clone after the last publish restarts the interval, so the source post
+  // clones at most once per interval. A clone time that cannot be read is
+  // treated as not due: cloning early on corrupt data is worse than skipping.
   const cloneMs = lastCloneAt ? Date.parse(lastCloneAt) : Number.NaN;
+  if (lastCloneAt && !Number.isFinite(cloneMs)) return false;
   const anchor = Number.isFinite(cloneMs) && cloneMs > publishedMs ? cloneMs : publishedMs;
   return nowMs - anchor >= everyDays * DAY_MS;
 }
@@ -102,6 +104,31 @@ async function listRecycleCandidates(): Promise<RecycleCandidate[]> {
 }
 
 /**
+ * The post row a recycle writes. It is an inert copy: the text, channels and
+ * media are duplicated, but it carries no repeat interval of its own. The
+ * source post stays the single evergreen post, so evergreen posts never
+ * multiply with each interval.
+ */
+export function recycledPostValues(
+  post: Pick<
+    typeof socialPosts.$inferSelect,
+    "id" | "title" | "body" | "link_url" | "timezone" | "tags" | "source"
+  >,
+): typeof socialPosts.$inferInsert {
+  return {
+    title: post.title,
+    body: post.body,
+    link_url: post.link_url,
+    // A clone starts as a draft: nothing is auto-published.
+    status: "draft",
+    timezone: post.timezone,
+    tags: post.tags,
+    recycled_from: post.id,
+    source: post.source,
+  };
+}
+
+/**
  * Clones one evergreen post, its targets and its media into a fresh draft.
  * The post row is locked first, and the decision is made again under the lock,
  * so two workers cannot clone the same post twice.
@@ -135,18 +162,7 @@ async function cloneRecycledPost(postId: string): Promise<string | null> {
       new Date().toISOString(),
     )) return null;
 
-    const [clone] = await tx.insert(socialPosts).values({
-      title: post.title,
-      body: post.body,
-      link_url: post.link_url,
-      // A clone starts as a draft: nothing is auto-published.
-      status: "draft",
-      timezone: post.timezone,
-      tags: post.tags,
-      recycle_every_days: post.recycle_every_days,
-      recycled_from: post.id,
-      source: post.source,
-    }).returning({ id: socialPosts.id });
+    const [clone] = await tx.insert(socialPosts).values(recycledPostValues(post)).returning({ id: socialPosts.id });
 
     if (targets.length > 0) {
       await tx.insert(socialPostTargets).values(targets.map((target) => ({

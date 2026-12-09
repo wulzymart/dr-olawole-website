@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { postInput } from "./inputs";
-import { recycleDecision, recycleDue, type RecycleCandidate, type RecycleDeps } from "./recycle";
+import { recycledPostValues, recycleDecision, recycleDue, type RecycleCandidate, type RecycleDeps } from "./recycle";
 
 vi.mock("server-only", () => ({}));
 
@@ -17,9 +17,41 @@ it("never recycles a cancelled or queued post", () => {
   expect(recycleDecision({ status: "scheduled", recycledFrom: null }, "2026-12-01T10:00:00.000Z", null, 7, now)).toBe(false);
 });
 
-it("recycles a published clone too, so an evergreen post keeps repeating", () => {
+it("recycles a published clone the owner marked evergreen again", () => {
   expect(recycleDecision({ status: "published", recycledFrom: "p0" }, "2026-12-01T10:00:00.000Z", null, 7, "2026-12-10T10:00:00.000Z"))
     .toBe(true);
+});
+
+it("is not due when the last clone time cannot be read", () => {
+  expect(recycleDecision(
+    { status: "published", recycledFrom: null },
+    "2026-12-01T10:00:00.000Z",
+    "not a date",
+    7,
+    "2026-12-10T10:00:00.000Z",
+  )).toBe(false);
+});
+
+it("clones the post without a repeat interval, so evergreen posts do not multiply", () => {
+  const values = recycledPostValues({
+    id: "p1",
+    title: "Sleep",
+    body: "Go to bed",
+    link_url: "https://example.com/sleep",
+    timezone: "Africa/Lagos",
+    tags: ["health"],
+    source: "dashboard",
+  });
+
+  expect(values).toMatchObject({
+    status: "draft",
+    recycled_from: "p1",
+    title: "Sleep",
+    body: "Go to bed",
+    link_url: "https://example.com/sleep",
+    tags: ["health"],
+  });
+  expect(values.recycle_every_days ?? null).toBeNull();
 });
 
 it("needs an interval and a publish before it recycles", () => {
