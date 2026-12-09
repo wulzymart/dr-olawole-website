@@ -43,5 +43,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
   { method: "GET", path: "/media", scope: "media:read", summary: "List uploaded media." },
   { method: "POST", path: "/media", scope: "media:write", summary: "Upload a media file." },
   { method: "POST", path: "/media/import", scope: "media:write", summary: "Import media from a public URL." },
+  { method: "GET", path: "/webhooks", scope: "webhooks:manage", summary: "List webhooks." },
+  { method: "POST", path: "/webhooks", scope: "webhooks:manage", summary: "Create a webhook and return its signing secret once." },
+  { method: "DELETE", path: "/webhooks/{id}", scope: "webhooks:manage", summary: "Delete a webhook and its deliveries." },
   { method: "GET", path: "/openapi.json", scope: null, summary: "This OpenAPI document." },
 ];

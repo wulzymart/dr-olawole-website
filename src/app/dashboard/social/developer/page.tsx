@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { desc } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { apiKeys, auditEvents } from "@/lib/db/schema";
+import { apiKeys, auditEvents, socialWebhookDeliveries } from "@/lib/db/schema";
 import { SCOPES, type Scope } from "@/lib/api/scopes";
 import { hermesEndpoint, hermesHealth } from "@/lib/assistant/hermes";
 import { secretStatus } from "@/lib/secrets";
@@ -30,11 +30,18 @@ async function requestOrigin(): Promise<string> {
 
 export default async function DeveloperPage() {
   await requireAdmin();
-  const [origin, { site }, keyRows, eventRows, health, secrets] = await Promise.all([
+  const [origin, { site }, keyRows, eventRows, deliveryRows, health, secrets] = await Promise.all([
     requestOrigin(),
     loadSettings(),
     getDb().select().from(apiKeys).orderBy(desc(apiKeys.created_at)),
     getDb().select().from(auditEvents).orderBy(desc(auditEvents.created_at)).limit(50),
+    getDb().select({
+      id: socialWebhookDeliveries.id,
+      event: socialWebhookDeliveries.event,
+      status: socialWebhookDeliveries.status,
+      attempts: socialWebhookDeliveries.attempts,
+      created_at: socialWebhookDeliveries.created_at,
+    }).from(socialWebhookDeliveries).orderBy(desc(socialWebhookDeliveries.created_at)).limit(20),
     hermesHealth(),
     secretStatus(),
   ]);
@@ -142,6 +149,53 @@ export default async function DeveloperPage() {
                       <TableCell className="text-sm">
                         {event.resource}
                         {event.resource_id ? <span className="text-muted-foreground"> {event.resource_id}</span> : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent webhook deliveries</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              The last 20 events sent to your webhook endpoints.
+            </p>
+          </CardHeader>
+          <CardContent className={deliveryRows.length ? "px-0" : undefined}>
+            {deliveryRows.length === 0 ? (
+              <p className="py-10 text-center text-muted-foreground">No webhook deliveries yet.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Event</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Attempts</TableHead>
+                    <TableHead>When</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {deliveryRows.map((delivery) => (
+                    <TableRow key={delivery.id}>
+                      <TableCell className="font-mono text-xs">{delivery.event}</TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            delivery.status === "delivered" ? "success"
+                              : delivery.status === "failed" ? "danger"
+                                : "warning"
+                          }
+                        >
+                          {delivery.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">{delivery.attempts}</TableCell>
+                      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                        {fmtDateTime(delivery.created_at, site.timezone)}
                       </TableCell>
                     </TableRow>
                   ))}

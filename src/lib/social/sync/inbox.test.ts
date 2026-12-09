@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { EngagementAdapter, InboxKind, InboxRecord } from "../adapters/types";
 import { registerEngagementAdapter, resetEngagementAdapters } from "../adapters/registry";
 import {
@@ -10,6 +10,11 @@ import {
 } from "./inbox";
 
 vi.mock("server-only", () => ({}));
+
+const { enqueueEvent } = vi.hoisted(() => ({ enqueueEvent: vi.fn(async () => 0) }));
+vi.mock("@/lib/social/webhooks/dispatch", () => ({ enqueueEvent }));
+
+beforeEach(() => vi.clearAllMocks());
 
 const NOW = new Date("2026-12-08T12:00:00.000Z");
 const WINDOW_START = "2026-11-24T12:00:00.000Z";
@@ -110,6 +115,8 @@ it("reads each account from a day before its newest stored item and counts the u
   expect(reads[0].since).toBe("2026-12-04T10:00:00.000Z");
   expect(reads[0].posts).toEqual([{ providerPostId: "p1", kind: "post" }]);
   expect(upserted).toEqual(["c1", "c2"]);
+  expect(enqueueEvent).toHaveBeenCalledTimes(1);
+  expect(enqueueEvent).toHaveBeenCalledWith("inbox.message", { platform: "instagram", externalId: "c1" });
 });
 
 it("starts the window at the beginning when nothing is stored", async () => {

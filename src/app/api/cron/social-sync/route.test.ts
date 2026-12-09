@@ -10,6 +10,11 @@ vi.mock("@/lib/social/sync/analytics", () => ({ syncTargetAnalytics, syncAccount
 vi.mock("@/lib/social/sync/inbox", () => ({ syncInbox }));
 vi.mock("server-only", () => ({}));
 
+const { deliverDue } = vi.hoisted(() => ({
+  deliverDue: vi.fn(async () => ({ delivered: 1, failed: 0, retried: 0 })),
+}));
+vi.mock("@/lib/social/webhooks/dispatch", () => ({ deliverDue }));
+
 const state = vi.hoisted(() => ({ calls: 0, writes: [] as { key: string; value: string }[] }));
 vi.mock("@/lib/db", () => ({
   getDb: () => ({
@@ -63,6 +68,7 @@ it("runs the syncs and records the last run", async () => {
   expect(syncTargetAnalytics).toHaveBeenCalledTimes(1);
   expect(syncAccountFollowers).toHaveBeenCalledTimes(1);
   expect(syncInbox).toHaveBeenCalledTimes(1);
+  expect(deliverDue).toHaveBeenCalledTimes(1);
   expect(state.writes).toEqual([{ key: SYNC_LAST_RUN_KEY, value: expect.any(String) }]);
 });
 
@@ -75,5 +81,6 @@ it("stops sync work when the budget is spent", async () => {
   expect(syncTargetAnalytics).not.toHaveBeenCalled();
   expect(syncAccountFollowers).not.toHaveBeenCalled();
   expect(syncInbox).not.toHaveBeenCalled();
+  expect(deliverDue).not.toHaveBeenCalled();
   expect(state.writes).toEqual([]);
 });

@@ -17,6 +17,7 @@ import { majorToMinor } from "@/lib/money";
 import { slugify } from "@/lib/utils";
 import { sanitizeRich } from "@/lib/sanitize";
 import { articleEditorInput, ArticleError, saveArticle, type ArticleErrorCode } from "@/lib/articles/service";
+import { enqueueEvent } from "@/lib/social/webhooks/dispatch";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
@@ -453,6 +454,14 @@ export async function savePost(raw: unknown): Promise<ActionResult> {
     revalidatePath("/articles");
     revalidatePath(`/articles/${slug}`);
     revalidatePath("/");
+    if (p.data.status === "published") {
+      try {
+        await enqueueEvent("article.published", { articleId: id, slug });
+      } catch (error) {
+        // Webhooks are a side channel: a failure must never change the save outcome.
+        console.error("[webhooks] could not enqueue article.published:", error);
+      }
+    }
     return ok(p.data.status === "published" ? "Published" : "Draft saved", { id, slug });
   } catch (error) {
     if (error instanceof ArticleError) return fail(ARTICLE_ERROR_MESSAGES[error.code]);

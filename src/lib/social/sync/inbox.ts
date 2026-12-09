@@ -6,6 +6,8 @@ import { registerBuiltInEngagementAdapters } from "../adapters/composio/engageme
 import { getEngagementAdapter } from "../adapters/registry";
 import type { EngagementAdapter, InboxKind, InboxRecord } from "../adapters/types";
 import type { Platform, TargetKind } from "../types";
+import { enqueueEvent } from "../webhooks/dispatch";
+import type { WebhookEvent } from "../webhooks/service";
 
 /** How far back an inbox sync reads posts and starts its first window. */
 export const INBOX_SYNC_WINDOW_DAYS = 14;
@@ -90,6 +92,8 @@ export interface InboxSyncDeps {
   loadAccounts(windowStart: string): Promise<InboxAccount[]>;
   listInbox(account: InboxAccount, input: InboxListInput): Promise<InboxRecord[]>;
   upsert(account: InboxAccount, incoming: InboxRecord): Promise<InboxUpsertResult>;
+  /** Announces a newly stored item; webhooks are a side channel, never a reason to fail. */
+  emit(event: WebhookEvent, payload: unknown): Promise<void>;
   recordFailure(id: string, error: unknown): void;
   now(): Date;
 }
@@ -253,6 +257,15 @@ function recordFailure(id: string, error: unknown): void {
   console.error(`[social inbox] ${id}: ${message}`);
 }
 
+/** Queues an inbox event without ever failing the sync that produced it. */
+async function emitInboxEvent(event: WebhookEvent, payload: unknown): Promise<void> {
+  try {
+    await enqueueEvent(event, payload);
+  } catch (error) {
+    recordFailure("webhooks", error);
+  }
+}
+
 /**
  * Pulls comments and mentions for connected accounts into
  * `social_inbox_items`. One account's failure is recorded and skipped; it
@@ -263,6 +276,7 @@ export async function syncInbox(deps: Partial<InboxSyncDeps> = {}): Promise<Inbo
     loadAccounts: loadInboxAccounts,
     listInbox: readInbox,
     upsert: upsertInboxItem,
+    emit: emitInboxEvent,
     recordFailure,
     now: () => new Date(),
     ...deps,
@@ -278,8 +292,12 @@ export async function syncInbox(deps: Partial<InboxSyncDeps> = {}): Promise<Inbo
       outcome.fetched += records.length;
       for (const incoming of records) {
         const result = await d.upsert(account, incoming);
-        if (result === "inserted") outcome.inserted += 1;
-        else outcome.updated += 1;
+        if (result === "inserted") {
+          outcome.inserted += 1;
+          await d.emit("inbox.message", { platform: account.platform, externalId: incoming.externalId });
+        } else {
+          outcome.updated += 1;
+        }
       }
     } catch (error) {
       d.recordFailure(account.id, error);

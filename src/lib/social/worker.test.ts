@@ -6,6 +6,12 @@ import { claimDueTargetsSql, runWorker } from "./worker";
 vi.mock("server-only", () => ({}));
 vi.mock("./posts", () => ({ recomputePostStatus: vi.fn(), recordWorkerRun: vi.fn() }));
 
+const { enqueueEvent } = vi.hoisted(() => ({ enqueueEvent: vi.fn(async () => 0) }));
+vi.mock("@/lib/social/webhooks/dispatch", () => ({ enqueueEvent }));
+
+const db = vi.hoisted(() => ({ update: vi.fn() }));
+vi.mock("@/lib/db", () => ({ getDb: () => db }));
+
 it("claims with skip locked so two workers cannot take the same target", () => {
   const query = querySql(claimDueTargetsSql(20));
   expect(query.sql.toLowerCase()).toContain("for update skip locked");
@@ -58,6 +64,54 @@ it("merges the post link into the publish options", async () => {
   });
 
   expect(received?.options).toEqual({ privacy: "public", link: "https://example.com/read" });
+});
+
+it("emits post.published without letting a webhook failure change the outcome", async () => {
+  const returning = vi.fn(async () => [{ postId: "p-a", platform: "x" }]);
+  db.update.mockReturnValue({ set: () => ({ where: () => ({ returning }) }) });
+  enqueueEvent.mockRejectedValueOnce(new Error("webhooks are down"));
+
+  const result = await runWorker({
+    claim: async () => [row("a")],
+    adapterFor: () => ({
+      provider: "composio",
+      supports: () => true,
+      publish: async () => ({ providerPostId: "remote-a", publishedAt: "2026-12-07T10:00:00.000Z" }),
+    }),
+    mediaFor: async () => [],
+    markRetry: vi.fn(), markFailed: vi.fn(), expireAccount: vi.fn(),
+  });
+
+  expect(result).toEqual({ claimed: 1, published: 1, retried: 0, failed: 0 });
+  expect(enqueueEvent).toHaveBeenCalledWith("post.published", {
+    postId: "p-a",
+    platform: "x",
+    providerPostId: "remote-a",
+  });
+});
+
+it("emits post.failed when a target gives up", async () => {
+  const returning = vi.fn(async () => [{ postId: "p-a", platform: "x" }]);
+  db.update.mockReturnValue({ set: () => ({ where: () => ({ returning }) }) });
+
+  await runWorker({
+    claim: async () => [row("a")],
+    adapterFor: () => ({
+      provider: "composio",
+      supports: () => true,
+      publish: async () => {
+        throw { status: 400, message: "bad request" };
+      },
+    }),
+    mediaFor: async () => [],
+    markRetry: vi.fn(), expireAccount: vi.fn(),
+  });
+
+  expect(enqueueEvent).toHaveBeenCalledWith("post.failed", {
+    postId: "p-a",
+    platform: "x",
+    error: "bad request",
+  });
 });
 
 it("never republishes a target that already has a provider id", async () => {

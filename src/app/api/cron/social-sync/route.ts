@@ -8,6 +8,7 @@ import { syncAccountFollowers, syncTargetAnalytics } from "@/lib/social/sync/ana
 import { providerBudget } from "@/lib/social/sync/budget";
 import { syncInbox } from "@/lib/social/sync/inbox";
 import { recordSyncRun } from "@/lib/social/sync/last-run";
+import { deliverDue } from "@/lib/social/webhooks/dispatch";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,12 @@ export async function GET(request: Request) {
   const followers = await syncAccountFollowers();
   const inbox = await syncInbox();
   await recordSyncRun(now.toISOString());
+  try {
+    await deliverDue();
+  } catch (error) {
+    // Delivery is a side channel: a webhook failure must not fail the sync run.
+    console.error("[social sync] webhook delivery failed:", error);
+  }
 
   return NextResponse.json({ analytics, inbox, followers, skipped: false });
 }

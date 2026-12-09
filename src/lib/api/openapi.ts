@@ -53,6 +53,7 @@ const TAGS: Record<string, string> = {
   posts: "Posts",
   articles: "Articles",
   media: "Media",
+  webhooks: "Webhooks",
   "openapi.json": "Documentation",
 };
 

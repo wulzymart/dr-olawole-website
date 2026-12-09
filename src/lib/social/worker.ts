@@ -15,6 +15,7 @@ import { targetMedia } from "./media";
 import { recordWorkerRun, recomputePostStatus } from "./posts";
 import { retryDecision, type PublishFailure } from "./publish-state";
 import type { Platform, TargetKind } from "./types";
+import { enqueueEvent } from "./webhooks/dispatch";
 
 /** How many due targets one worker run claims. */
 export const CLAIM_LIMIT = 20;
@@ -163,14 +164,28 @@ function defaultDeps(): WorkerDeps {
       return targetMedia(rows.map((row) => row.mediaId));
     },
     markPublished: async (id, result) => {
-      await getDb().update(socialPostTargets).set({
+      const [target] = await getDb().update(socialPostTargets).set({
         status: "published",
         provider_post_id: result.providerPostId,
         ...(result.url ? { provider_url: result.url } : {}),
         published_at: result.publishedAt,
         error: null,
         next_attempt_at: null,
-      }).where(eq(socialPostTargets.id, id));
+      }).where(eq(socialPostTargets.id, id)).returning({
+        postId: socialPostTargets.post_id,
+        platform: socialPostTargets.platform,
+      });
+      if (!target) return;
+      try {
+        await enqueueEvent("post.published", {
+          postId: target.postId,
+          platform: target.platform,
+          providerPostId: result.providerPostId,
+        });
+      } catch (error) {
+        // Webhooks are a side channel: a failure must never change the publish outcome.
+        console.error("[webhooks] could not enqueue post.published:", error);
+      }
     },
     markRetry: async (id, at, error) => {
       await getDb().update(socialPostTargets).set({
@@ -180,11 +195,24 @@ function defaultDeps(): WorkerDeps {
       }).where(eq(socialPostTargets.id, id));
     },
     markFailed: async (id, error) => {
-      await getDb().update(socialPostTargets).set({
+      const [target] = await getDb().update(socialPostTargets).set({
         status: "failed",
         next_attempt_at: null,
         error: error.message,
-      }).where(eq(socialPostTargets.id, id));
+      }).where(eq(socialPostTargets.id, id)).returning({
+        postId: socialPostTargets.post_id,
+        platform: socialPostTargets.platform,
+      });
+      if (!target) return;
+      try {
+        await enqueueEvent("post.failed", {
+          postId: target.postId,
+          platform: target.platform,
+          error: error.message,
+        });
+      } catch (enqueueError) {
+        console.error("[webhooks] could not enqueue post.failed:", enqueueError);
+      }
     },
     expireAccount: async (id) => {
       await getDb().update(socialAccounts).set({ status: "expired" }).where(eq(socialAccounts.id, id));
