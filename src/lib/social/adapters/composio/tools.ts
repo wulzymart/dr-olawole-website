@@ -12,6 +12,8 @@ export const COMPOSIO_TOOLS = {
     pageInsights: "FACEBOOK_GET_PAGE_INSIGHTS",
     listComments: "FACEBOOK_GET_COMMENTS",
     replyComment: "FACEBOOK_CREATE_COMMENT",
+    // Verify against Composio's toolkit listing before first live sync.
+    listPosts: "FACEBOOK_GET_PAGE_POSTS",
   },
   instagram: {
     createContainer: "INSTAGRAM_POST_IG_USER_MEDIA",
@@ -22,6 +24,8 @@ export const COMPOSIO_TOOLS = {
     userInsights: "INSTAGRAM_GET_USER_INSIGHTS",
     listComments: "INSTAGRAM_GET_IG_MEDIA_COMMENTS",
     replyComment: "INSTAGRAM_POST_IG_COMMENT_REPLIES",
+    // Verify against Composio's toolkit listing before first live sync.
+    listMedia: "INSTAGRAM_GET_IG_USER_MEDIA",
   },
   linkedin: {
     createPost: "LINKEDIN_CREATE_LINKED_IN_POST",
@@ -35,6 +39,8 @@ export const COMPOSIO_TOOLS = {
     // Verify against Composio's toolkit listing before first live sync.
     userLookup: "TWITTER_GET_USER_BY_ID",
     listMentions: "TWITTER_GET_USER_MENTIONS",
+    // Verify against Composio's toolkit listing before first live sync.
+    listPosts: "TWITTER_GET_USER_TWEETS",
   },
   threads: {
     createPost: "THREADS_CREATE_POST",
@@ -44,6 +50,8 @@ export const COMPOSIO_TOOLS = {
     userInsights: "THREADS_GET_USER_INSIGHTS",
     listMentions: "THREADS_LIST_MY_MENTIONS",
     replyMention: "THREADS_CREATE_REPLY",
+    // Verify against Composio's toolkit listing before first live sync.
+    listPosts: "THREADS_LIST_USER_THREADS",
   },
   // Verify against Composio's toolkit listing before first live publish.
   youtube: {
@@ -52,6 +60,8 @@ export const COMPOSIO_TOOLS = {
     videoStatistics: "YOUTUBE_GET_VIDEO_STATISTICS",
     // Verify against Composio's toolkit listing before first live sync.
     channelStatistics: "YOUTUBE_GET_CHANNEL_STATISTICS",
+    // Verify against Composio's toolkit listing before first live sync.
+    listVideos: "YOUTUBE_LIST_CHANNEL_VIDEOS",
   },
   // Verify against Composio's toolkit listing before first live publish.
   tiktok: {

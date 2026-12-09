@@ -59,6 +59,15 @@ export interface InboxRecord {
   receivedAt: string;
 }
 
+/** One post the account published outside the studio, as its platform reports it. */
+export interface HistoryRecord {
+  externalId: string;
+  body: string;
+  permalink: string | null;
+  publishedAt: string;
+  metrics: MetricSnapshot;
+}
+
 export interface EngagementAdapter {
   /** Reads the metrics of one published result; `kind` picks the platform mapping. */
   analytics(result: PublishResult, kind: TargetKind): Promise<MetricSnapshot>;
@@ -71,8 +80,7 @@ export interface EngagementAdapter {
     account: { externalId: string | null };
     posts: { providerPostId: string; kind: TargetKind }[];
   }): Promise<InboxRecord[]>;
-  listHistory?(): Promise<
-    { externalId: string; body: string; permalink: string | null; publishedAt: string; metrics: MetricSnapshot }[]
-  >;
+  /** Reads the account's own published history. Absent when the platform has no history tool. */
+  listHistory?(input: { account: { externalId: string | null } }): Promise<HistoryRecord[]>;
   reply?(item: InboxRecord, body: string): Promise<void>;
 }

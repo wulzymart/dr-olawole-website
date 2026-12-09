@@ -69,7 +69,8 @@ export interface AnalyticsAccount {
 /** The pool or an open transaction: both expose the same insert builder. */
 export type AnalyticsDb = Pick<ReturnType<typeof getDb>, "insert">;
 
-function metricRecord(metrics: MetricSnapshot): Record<string, number> {
+/** Keeps the finite metric numbers; the row columns store a plain record. */
+export function metricRecord(metrics: MetricSnapshot): Record<string, number> {
   return Object.fromEntries(
     Object.entries(metrics).filter((entry): entry is [string, number] => Number.isFinite(entry[1])),
   );
@@ -129,7 +130,8 @@ function providerOf(provider: string | null): "composio" | "direct" {
   return provider === "direct" ? "direct" : "composio";
 }
 
-function adapterFor(provider: string | null, platform: Platform): EngagementAdapter | null {
+/** The platform's engagement adapter, installing the built-ins on first use. */
+export function adapterFor(provider: string | null, platform: Platform): EngagementAdapter | null {
   registerBuiltInEngagementAdapters();
   return getEngagementAdapter(providerOf(provider), platform);
 }

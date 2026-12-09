@@ -105,3 +105,47 @@ it("makes no provider call for a platform without an account mapping", async () 
   expect(request).not.toHaveBeenCalled();
   expect(meter).not.toHaveBeenCalled();
 });
+
+it("reads the platform's published history and meters it", async () => {
+  request.mockResolvedValueOnce({
+    data: {
+      data: [{
+        id: "t1",
+        text: "hello",
+        created_at: "2026-12-01T10:00:00.000Z",
+        public_metrics: { like_count: 3, reply_count: 1, retweet_count: 2, impression_count: 10 },
+      }],
+    },
+  });
+
+  const records = await makeComposioEngagementAdapter("x").listHistory?.({ account: { externalId: "u1" } });
+
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0][0]).toBe(`/tools/execute/${COMPOSIO_TOOLS.x.listPosts}`);
+  expect(sentArguments()).toMatchObject({ id: "u1" });
+  expect(records).toEqual([{
+    externalId: "t1",
+    body: "hello",
+    permalink: "https://x.com/i/status/t1",
+    publishedAt: "2026-12-01T10:00:00.000Z",
+    metrics: { impressions: 10, likes: 3, comments: 1, shares: 2 },
+  }]);
+  expect(meter).toHaveBeenCalledTimes(1);
+  expect(meter).toHaveBeenCalledWith("composio");
+});
+
+it("returns an empty history for a platform without a history tool", async () => {
+  const records = await makeComposioEngagementAdapter("linkedin").listHistory?.({ account: { externalId: "li-1" } });
+
+  expect(records).toEqual([]);
+  expect(request).not.toHaveBeenCalled();
+  expect(meter).not.toHaveBeenCalled();
+});
+
+it("makes no history provider call without a platform account id", async () => {
+  const records = await makeComposioEngagementAdapter("x").listHistory?.({ account: { externalId: null } });
+
+  expect(records).toEqual([]);
+  expect(request).not.toHaveBeenCalled();
+  expect(meter).not.toHaveBeenCalled();
+});

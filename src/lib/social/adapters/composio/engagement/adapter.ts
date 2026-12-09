@@ -1,10 +1,10 @@
 import "server-only";
 import { PLATFORMS, type Platform, type TargetKind } from "../../../types";
 import { getEngagementAdapter, registerEngagementAdapter } from "../../registry";
-import type { EngagementAdapter, InboxRecord, MetricSnapshot, PublishResult } from "../../types";
+import type { EngagementAdapter, HistoryRecord, InboxRecord, MetricSnapshot, PublishResult } from "../../types";
 import { composioRequest } from "../client";
 import { recordProviderCall } from "../usage";
-import { ACCOUNT_INSIGHT_MAPPINGS, INBOX_MAPPINGS, INSIGHT_MAPPINGS } from ".";
+import { ACCOUNT_INSIGHT_MAPPINGS, HISTORY_MAPPINGS, INBOX_MAPPINGS, INSIGHT_MAPPINGS } from ".";
 import type { InsightKind, InsightMapping } from "./types";
 
 /** Composio wraps tool output in `data`; the mappings work on the payload itself. */
@@ -88,6 +88,13 @@ export function makeComposioEngagementAdapter(platform: Platform): EngagementAda
       const mapping = INBOX_MAPPINGS[platform];
       if (!mapping?.replyTool) throw new Error(`No Composio reply tool for ${platform}.`);
       await executeTool(mapping.replyTool, mapping.replyInput(item, body));
+    },
+
+    async listHistory({ account }): Promise<HistoryRecord[]> {
+      const mapping = HISTORY_MAPPINGS[platform];
+      // No history tool, or no platform-side account to read it for.
+      if (!mapping || !account.externalId) return [];
+      return mapping.items(await executeTool(mapping.tool, mapping.input(account.externalId)));
     },
   };
 }

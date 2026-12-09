@@ -17,4 +17,5 @@ export const INSIGHT_MAPPINGS: InsightMappings = {
 };
 
 export { ACCOUNT_INSIGHT_MAPPINGS } from "./account";
+export { HISTORY_MAPPINGS } from "./history";
 export { INBOX_MAPPINGS } from "./inbox";
