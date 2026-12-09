@@ -9,10 +9,10 @@ import {
   socialAnalytics,
   socialPostTargets,
 } from "@/lib/db/schema";
-import { recordProviderCall } from "../adapters/composio/usage";
+import { registerBuiltInEngagementAdapters } from "../adapters/composio/engagement/adapter";
 import { getEngagementAdapter } from "../adapters/registry";
 import type { EngagementAdapter, MetricSnapshot } from "../adapters/types";
-import type { Platform } from "../types";
+import type { Platform, TargetKind } from "../types";
 
 /** How long a target's analytics stay fresh before another provider read. */
 export const ANALYTICS_REFRESH_HOURS = 6;
@@ -48,6 +48,7 @@ export function bucketFor(capturedAt: string, timezone: string): string {
 export interface AnalyticsTarget {
   id: string;
   platform: Platform;
+  kind: TargetKind;
   provider: string | null;
   providerPostId: string | null;
   publishedAt: string | null;
@@ -108,7 +109,6 @@ async function upsertAccountAnalytics(
 
 interface BaseDeps {
   adapterFor(provider: string | null, platform: Platform): EngagementAdapter | null;
-  recordCall(provider: string | null): Promise<void>;
   timezone(): Promise<string>;
   now(): Date;
   recordFailure(id: string, error: unknown): void;
@@ -129,11 +129,8 @@ function providerOf(provider: string | null): "composio" | "direct" {
 }
 
 function adapterFor(provider: string | null, platform: Platform): EngagementAdapter | null {
+  registerBuiltInEngagementAdapters();
   return getEngagementAdapter(providerOf(provider), platform);
-}
-
-async function recordCall(provider: string | null): Promise<void> {
-  if (providerOf(provider) === "composio") await recordProviderCall("composio");
 }
 
 async function timezone(): Promise<string> {
@@ -160,6 +157,7 @@ async function listAnalyticsTargets(limit: number): Promise<AnalyticsTarget[]> {
   const rows = await db.select({
     id: socialPostTargets.id,
     platform: socialPostTargets.platform,
+    kind: socialPostTargets.kind,
     provider: socialPostTargets.provider,
     providerPostId: socialPostTargets.provider_post_id,
     publishedAt: socialPostTargets.published_at,
@@ -174,6 +172,7 @@ async function listAnalyticsTargets(limit: number): Promise<AnalyticsTarget[]> {
   return rows.map((row) => ({
     id: row.id,
     platform: row.platform,
+    kind: row.kind,
     provider: row.provider,
     providerPostId: row.providerPostId,
     publishedAt: row.publishedAt,
@@ -214,7 +213,6 @@ export async function syncTargetAnalytics(
   const d: TargetAnalyticsDeps = {
     listTargets: listAnalyticsTargets,
     adapterFor,
-    recordCall,
     upsert: (targetId, bucket, metrics) => upsertAnalytics(targetId, bucket, metrics),
     timezone,
     now: () => new Date(),
@@ -241,8 +239,7 @@ export async function syncTargetAnalytics(
       const metrics = await adapter.analytics({
         providerPostId: target.providerPostId,
         publishedAt: target.publishedAt ?? now,
-      });
-      await d.recordCall(target.provider);
+      }, target.kind);
       await d.upsert(target.id, bucket, metrics);
       refreshed += 1;
     } catch (error) {
@@ -265,7 +262,6 @@ export async function syncAccountFollowers(
   const d: AccountAnalyticsDeps = {
     listAccounts: listAnalyticsAccounts,
     adapterFor,
-    recordCall,
     upsert: (accountId, bucket, metrics) => upsertAccountAnalytics(accountId, bucket, metrics),
     timezone,
     now: () => new Date(),
@@ -284,8 +280,8 @@ export async function syncAccountFollowers(
     const adapter = d.adapterFor(account.provider, account.platform);
     if (!adapter) continue;
     try {
-      const metrics = await adapter.analytics({ providerPostId: account.externalId, publishedAt: now });
-      await d.recordCall(account.provider);
+      // An account read has no target kind; `post` is the neutral mapping.
+      const metrics = await adapter.analytics({ providerPostId: account.externalId, publishedAt: now }, "post");
       if (Object.keys(metricRecord(metrics)).length === 0) continue;
       await d.upsert(account.id, bucket, metrics);
       stored += 1;

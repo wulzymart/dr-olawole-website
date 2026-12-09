@@ -37,6 +37,7 @@ function target(id: string, extra: Partial<AnalyticsTarget> = {}): AnalyticsTarg
   return {
     id,
     platform: "x",
+    kind: "post",
     provider: "composio",
     providerPostId: `p-${id}`,
     publishedAt: "2026-12-08T08:00:00.000Z",
@@ -49,10 +50,9 @@ function engagement(analytics: EngagementAdapter["analytics"]): EngagementAdapte
   return { analytics, inboxKinds: () => [], listInbox: async () => [] };
 }
 
-it("refreshes due targets into the site-local bucket and meters the call", async () => {
+it("refreshes due targets into the site-local bucket with their kind", async () => {
   const upserts: { id: string; bucket: string; metrics: MetricSnapshot }[] = [];
-  const calls: (string | null)[] = [];
-  const results: unknown[] = [];
+  const results: { providerPostId: string; publishedAt: string; kind: string }[] = [];
 
   const outcome = await syncTargetAnalytics(10, {
     listTargets: async (limit) => {
@@ -60,13 +60,10 @@ it("refreshes due targets into the site-local bucket and meters the call", async
       return [target("t1")];
     },
     adapterFor: () =>
-      engagement(async (result) => {
-        results.push(result);
+      engagement(async (result, kind) => {
+        results.push({ ...result, kind });
         return { likes: 3, impressions: 10 };
       }),
-    recordCall: async (provider) => {
-      calls.push(provider);
-    },
     upsert: async (id, bucket, metrics) => {
       upserts.push({ id, bucket, metrics });
     },
@@ -76,9 +73,12 @@ it("refreshes due targets into the site-local bucket and meters the call", async
   });
 
   expect(outcome).toEqual({ refreshed: 1, skipped: 0 });
-  expect(results).toEqual([{ providerPostId: "p-t1", publishedAt: "2026-12-08T08:00:00.000Z" }]);
+  expect(results).toEqual([{
+    providerPostId: "p-t1",
+    publishedAt: "2026-12-08T08:00:00.000Z",
+    kind: "post",
+  }]);
   expect(upserts).toEqual([{ id: "t1", bucket: "2026-12-09", metrics: { likes: 3, impressions: 10 } }]);
-  expect(calls).toEqual(["composio"]);
 });
 
 it("skips targets that are not due or have no engagement adapter", async () => {
@@ -90,7 +90,6 @@ it("skips targets that are not due or have no engagement adapter", async () => {
     ],
     adapterFor: (_provider, platform) =>
       platform === "x" ? engagement(async () => ({ likes: 1 })) : null,
-    recordCall: vi.fn(),
     upsert,
     timezone: async () => "UTC",
     now: () => new Date(NOW),
@@ -112,7 +111,6 @@ it("records a failure without aborting the rest of the batch", async () => {
         if (result.providerPostId === "p-bad") throw new Error("rate limited");
         return { likes: 1 };
       }),
-    recordCall: vi.fn(),
     upsert: async (id) => {
       upserted.push(id);
     },
@@ -130,7 +128,7 @@ it("records a failure without aborting the rest of the batch", async () => {
 
 it("stores account followers once per day", async () => {
   const upserts: { id: string; bucket: string; metrics: MetricSnapshot }[] = [];
-  const analytics = vi.fn(async () => ({ followers: 1200 }));
+  const analytics = vi.fn<EngagementAdapter["analytics"]>(async () => ({ followers: 1200 }));
 
   const count = await syncAccountFollowers({
     listAccounts: async () => [
@@ -139,7 +137,6 @@ it("stores account followers once per day", async () => {
       { id: "a3", platform: "linkedin", provider: "composio", externalId: "li-1", lastBucket: null },
     ],
     adapterFor: (_provider, platform) => (platform === "instagram" ? engagement(analytics) : null),
-    recordCall: vi.fn(),
     upsert: async (id, bucket, metrics) => {
       upserts.push({ id, bucket, metrics });
     },
@@ -150,6 +147,7 @@ it("stores account followers once per day", async () => {
 
   expect(count).toBe(1);
   expect(analytics).toHaveBeenCalledTimes(1);
+  expect(analytics.mock.calls[0][1]).toBe("post");
   expect(upserts).toEqual([{ id: "a1", bucket: "2026-12-09", metrics: { followers: 1200 } }]);
 });
 
@@ -163,7 +161,6 @@ it("skips an account that already has today's bucket", async () => {
       { id: "a2", platform: "instagram", provider: "composio", externalId: "ig-2", lastBucket: "2026-12-08" },
     ],
     adapterFor: () => engagement(analytics),
-    recordCall: vi.fn(),
     upsert,
     timezone: async () => "Africa/Lagos",
     now: () => new Date("2026-12-08T23:30:00.000Z"),

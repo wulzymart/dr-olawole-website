@@ -2,8 +2,9 @@ import "server-only";
 import { and, asc, desc, eq, gte, inArray, isNotNull, max } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { socialAccounts, socialInboxItems, socialPostTargets } from "@/lib/db/schema";
+import { registerBuiltInEngagementAdapters } from "../adapters/composio/engagement/adapter";
 import { getEngagementAdapter } from "../adapters/registry";
-import type { InboxKind, InboxRecord } from "../adapters/types";
+import type { EngagementAdapter, InboxKind, InboxRecord } from "../adapters/types";
 import type { Platform, TargetKind } from "../types";
 
 /** How far back an inbox sync reads posts and starts its first window. */
@@ -103,6 +104,12 @@ function providerOf(provider: string | null): "composio" | "direct" {
   return provider === "direct" ? "direct" : "composio";
 }
 
+/** The platform's engagement adapter, installing the built-ins on first use. */
+function engagementFor(provider: string | null, platform: Platform): EngagementAdapter | null {
+  registerBuiltInEngagementAdapters();
+  return getEngagementAdapter(providerOf(provider), platform);
+}
+
 /**
  * One day of overlap before the newest stored item, so late comments and
  * edits are still read; the start of the window when nothing is stored.
@@ -150,7 +157,7 @@ async function loadInboxAccounts(windowStart: string): Promise<InboxAccount[]> {
     .orderBy(asc(socialAccounts.platform), asc(socialAccounts.created_at));
 
   const readable = rows.filter((row) => {
-    const adapter = getEngagementAdapter(providerOf(row.provider), row.platform);
+    const adapter = engagementFor(row.provider, row.platform);
     return adapter !== null && adapter.inboxKinds().length > 0;
   });
   if (readable.length === 0) return [];
@@ -197,7 +204,7 @@ async function loadInboxAccounts(windowStart: string): Promise<InboxAccount[]> {
  * every tool call it makes (one per post), so the sync never counts them.
  */
 async function readInbox(account: InboxAccount, input: InboxListInput): Promise<InboxRecord[]> {
-  const adapter = getEngagementAdapter(providerOf(account.provider), account.platform);
+  const adapter = engagementFor(account.provider, account.platform);
   if (!adapter || adapter.inboxKinds().length === 0) return [];
   return adapter.listInbox({
     since: input.since,

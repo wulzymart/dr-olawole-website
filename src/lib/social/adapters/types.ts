@@ -60,7 +60,8 @@ export interface InboxRecord {
 }
 
 export interface EngagementAdapter {
-  analytics(result: PublishResult): Promise<MetricSnapshot>;
+  /** Reads the metrics of one published result; `kind` picks the platform mapping. */
+  analytics(result: PublishResult, kind: TargetKind): Promise<MetricSnapshot>;
   inboxKinds(): InboxKind[];
   listInbox(input: {
     since: string;

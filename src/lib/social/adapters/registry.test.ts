@@ -36,7 +36,7 @@ it("returns an engagement adapter only when one is registered", () => {
   registerAdapter("composio:*", adapter); // adapter implements no engagement methods
   expect(getEngagementAdapter("composio", "x")).toBeNull();
   const engagement: EngagementAdapter = {
-    analytics: async () => ({ likes: 1 }),
+    analytics: async (_result, _kind) => ({ likes: 1 }),
     inboxKinds: () => ["comment"],
     listInbox: async () => [],
   };
@@ -46,7 +46,7 @@ it("returns an engagement adapter only when one is registered", () => {
 
 it("prefers a platform-specific engagement adapter over the provider wildcard", () => {
   const wildcard: EngagementAdapter = {
-    analytics: async () => ({}),
+    analytics: async (_result, _kind) => ({}),
     inboxKinds: () => [],
     listInbox: async () => [],
   };
