@@ -49,7 +49,7 @@ it("throws a clear error for an unmapped kind", async () => {
   expect(meter).not.toHaveBeenCalled();
 });
 
-it("reads the inbox once per post and meters each read", async () => {
+it("reads the inbox once per post and dedupes the records", async () => {
   request.mockResolvedValue({
     data: { data: [{ id: "c1", text: "hi", username: "ada", timestamp: "2026-12-01T10:00:00Z" }] },
   });
@@ -63,6 +63,45 @@ it("reads the inbox once per post and meters each read", async () => {
   expect(request).toHaveBeenCalledTimes(2);
   expect(request.mock.calls[0][0]).toBe(`/tools/execute/${COMPOSIO_TOOLS.instagram.listComments}`);
   expect(sentArguments(1)).toMatchObject({ ig_media_id: "p2" });
-  expect(records.map((record) => record.externalId)).toEqual(["c1", "c1"]);
+  expect(records.map((record) => record.externalId)).toEqual(["c1"]);
   expect(meter).toHaveBeenCalledTimes(2);
+});
+
+it("reads an account-scoped inbox once per account, even with no posts", async () => {
+  request.mockResolvedValue({ data: { data: [] } });
+  const adapter = makeComposioEngagementAdapter("x");
+
+  await adapter.listInbox({
+    since: "2026-11-24T00:00:00.000Z",
+    account: { externalId: "u1" },
+    posts: [{ providerPostId: "p1", kind: "post" }, { providerPostId: "p2", kind: "post" }],
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+
+  await adapter.listInbox({
+    since: "2026-11-24T00:00:00.000Z",
+    account: { externalId: "u1" },
+    posts: [],
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1][0]).toBe(`/tools/execute/${COMPOSIO_TOOLS.x.listMentions}`);
+  expect(meter).toHaveBeenCalledTimes(2);
+});
+
+it("reads account-level metrics from the account mapping", async () => {
+  request.mockResolvedValueOnce({ data: { data: [{ name: "follower_count", total_value: { value: 321 } }] } });
+
+  const metrics = await makeComposioEngagementAdapter("instagram").accountAnalytics?.(result);
+
+  expect(request.mock.calls[0][0]).toBe(`/tools/execute/${COMPOSIO_TOOLS.instagram.userInsights}`);
+  expect(sentArguments()).toMatchObject({ ig_user_id: "m1", metric: "follower_count" });
+  expect(metrics).toEqual({ followers: 321 });
+  expect(meter).toHaveBeenCalledTimes(1);
+});
+
+it("makes no provider call for a platform without an account mapping", async () => {
+  await expect(makeComposioEngagementAdapter("linkedin").accountAnalytics?.(result))
+    .rejects.toThrow("No Composio account insight mapping for linkedin.");
+  expect(request).not.toHaveBeenCalled();
+  expect(meter).not.toHaveBeenCalled();
 });

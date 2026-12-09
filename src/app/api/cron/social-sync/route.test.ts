@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SYNC_LAST_RUN_KEY } from "@/lib/social/sync/last-run";
 
 const { syncTargetAnalytics, syncAccountFollowers, syncInbox } = vi.hoisted(() => ({
   syncTargetAnalytics: vi.fn(async () => ({ refreshed: 2, skipped: 1 })),
@@ -62,7 +63,7 @@ it("runs the syncs and records the last run", async () => {
   expect(syncTargetAnalytics).toHaveBeenCalledTimes(1);
   expect(syncAccountFollowers).toHaveBeenCalledTimes(1);
   expect(syncInbox).toHaveBeenCalledTimes(1);
-  expect(state.writes).toEqual([{ key: "social_sync_last_run", value: expect.any(String) }]);
+  expect(state.writes).toEqual([{ key: SYNC_LAST_RUN_KEY, value: expect.any(String) }]);
 });
 
 it("stops sync work when the budget is spent", async () => {

@@ -8,6 +8,8 @@ export const COMPOSIO_TOOLS = {
     createReel: "FACEBOOK_PUBLISH_PAGE_REEL",
     // Verify against Composio's toolkit listing before first live sync.
     postInsights: "FACEBOOK_GET_POST_INSIGHTS",
+    // Verify against Composio's toolkit listing before first live sync.
+    pageInsights: "FACEBOOK_GET_PAGE_INSIGHTS",
     listComments: "FACEBOOK_GET_COMMENTS",
     replyComment: "FACEBOOK_CREATE_COMMENT",
   },
@@ -16,6 +18,8 @@ export const COMPOSIO_TOOLS = {
     publish: "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH",
     // Verify against Composio's toolkit listing before first live sync.
     mediaInsights: "INSTAGRAM_GET_IG_MEDIA_INSIGHTS",
+    // Verify against Composio's toolkit listing before first live sync.
+    userInsights: "INSTAGRAM_GET_USER_INSIGHTS",
     listComments: "INSTAGRAM_GET_IG_MEDIA_COMMENTS",
     replyComment: "INSTAGRAM_POST_IG_COMMENT_REPLIES",
   },
@@ -28,12 +32,16 @@ export const COMPOSIO_TOOLS = {
     createPost: "TWITTER_CREATION_OF_A_POST",
     // Verify against Composio's toolkit listing before first live sync.
     postLookup: "TWITTER_POST_LOOKUP_BY_POST_ID",
+    // Verify against Composio's toolkit listing before first live sync.
+    userLookup: "TWITTER_GET_USER_BY_ID",
     listMentions: "TWITTER_GET_USER_MENTIONS",
   },
   threads: {
     createPost: "THREADS_CREATE_POST",
     // Verify against Composio's toolkit listing before first live sync.
     postInsights: "THREADS_GET_POST_INSIGHTS",
+    // Verify against Composio's toolkit listing before first live sync.
+    userInsights: "THREADS_GET_USER_INSIGHTS",
     listMentions: "THREADS_LIST_MY_MENTIONS",
     replyMention: "THREADS_CREATE_REPLY",
   },
@@ -42,6 +50,8 @@ export const COMPOSIO_TOOLS = {
     uploadVideo: "YOUTUBE_UPLOAD_VIDEO",
     // Verify against Composio's toolkit listing before first live sync.
     videoStatistics: "YOUTUBE_GET_VIDEO_STATISTICS",
+    // Verify against Composio's toolkit listing before first live sync.
+    channelStatistics: "YOUTUBE_GET_CHANNEL_STATISTICS",
   },
   // Verify against Composio's toolkit listing before first live publish.
   tiktok: {
@@ -49,5 +59,7 @@ export const COMPOSIO_TOOLS = {
     uploadPhotos: "TIKTOK_UPLOAD_PHOTOS",
     // Verify against Composio's toolkit listing before first live sync.
     queryVideos: "TIKTOK_QUERY_VIDEOS",
+    // Verify against Composio's toolkit listing before first live sync.
+    userInfo: "TIKTOK_GET_USER_INFO",
   },
 } as const;

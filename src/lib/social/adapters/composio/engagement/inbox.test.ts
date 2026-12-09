@@ -111,28 +111,41 @@ it("maps Threads mentions and builds the reply payload", () => {
   });
 });
 
+/** Narrows a mapping by its declared scope so its list input can be called. */
+function postMapping(platform: "instagram" | "facebook") {
+  const mapping = INBOX_MAPPINGS[platform]!;
+  if (mapping.scope !== "post") throw new Error(`${platform} should be post-scoped`);
+  return mapping;
+}
+
+function accountMapping(platform: "x" | "threads") {
+  const mapping = INBOX_MAPPINGS[platform]!;
+  if (mapping.scope !== "account") throw new Error(`${platform} should be account-scoped`);
+  return mapping;
+}
+
 it("builds list inputs from the connected account, the post and the sync window", () => {
-  expect(INBOX_MAPPINGS.instagram!.listInput(
+  expect(postMapping("instagram").listInput(
     { externalId: "ig-user" },
     { providerPostId: "m1" },
     "2026-12-01T00:00:00Z",
   )).toMatchObject({ ig_media_id: "m1" });
-  expect(INBOX_MAPPINGS.facebook!.listInput(
+  expect(postMapping("facebook").listInput(
     { externalId: "page-1" },
     { providerPostId: "p1" },
     "2026-12-01T00:00:00Z",
   )).toMatchObject({ object_id: "p1", page_id: "page-1" });
-  expect(INBOX_MAPPINGS.x!.listInput(
-    { externalId: "u1" },
-    { providerPostId: "p1" },
-    "2026-12-01T00:00:00Z",
-  )).toMatchObject({
+  // X and Threads read the whole account, so their input never takes a post.
+  expect(accountMapping("x").listInput({ externalId: "u1" }, "2026-12-01T00:00:00Z")).toMatchObject({
     id: "u1",
     start_time: "2026-12-01T00:00:00Z",
   });
-  expect(() => INBOX_MAPPINGS.x!.listInput(
-    { externalId: null },
-    { providerPostId: "p1" },
-    "2026-12-01T00:00:00Z",
-  )).toThrow();
+  expect(() => accountMapping("x").listInput({ externalId: null }, "2026-12-01T00:00:00Z")).toThrow();
+});
+
+it("declares whether each inbox read is account or post scoped", () => {
+  expect(INBOX_MAPPINGS.instagram!.scope).toBe("post");
+  expect(INBOX_MAPPINGS.facebook!.scope).toBe("post");
+  expect(INBOX_MAPPINGS.x!.scope).toBe("account");
+  expect(INBOX_MAPPINGS.threads!.scope).toBe("account");
 });

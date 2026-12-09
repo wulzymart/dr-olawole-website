@@ -62,6 +62,8 @@ export interface InboxRecord {
 export interface EngagementAdapter {
   /** Reads the metrics of one published result; `kind` picks the platform mapping. */
   analytics(result: PublishResult, kind: TargetKind): Promise<MetricSnapshot>;
+  /** Reads account-level metrics (the follower trend). Absent when the platform has no account tool. */
+  accountAnalytics?(result: PublishResult): Promise<MetricSnapshot>;
   inboxKinds(): InboxKind[];
   listInbox(input: {
     since: string;

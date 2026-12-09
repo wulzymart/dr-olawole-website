@@ -176,6 +176,24 @@ it("passes the account and the window to the adapter", async () => {
   }
 });
 
+it("reads an account even when it has no recent posts", async () => {
+  const listInbox = vi.fn(async () => []);
+
+  await syncInbox({
+    now: () => NOW,
+    loadAccounts: async () => [account({ posts: [] })],
+    listInbox,
+    upsert: async () => "inserted",
+    recordFailure: () => {},
+  });
+
+  expect(listInbox).toHaveBeenCalledTimes(1);
+  expect(listInbox).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "a1", platform: "instagram" }),
+    { since: WINDOW_START, posts: [] },
+  );
+});
+
 it("keeps the newest ten posts per account", () => {
   const rows: Parameters<typeof capPosts>[0] = Array.from({ length: 12 }, (_, index) => ({
     accountId: "a1",

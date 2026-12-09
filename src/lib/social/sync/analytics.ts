@@ -10,6 +10,7 @@ import {
   socialPostTargets,
 } from "@/lib/db/schema";
 import { registerBuiltInEngagementAdapters } from "../adapters/composio/engagement/adapter";
+import { ACCOUNT_INSIGHT_MAPPINGS } from "../adapters/composio/engagement";
 import { getEngagementAdapter } from "../adapters/registry";
 import type { EngagementAdapter, MetricSnapshot } from "../adapters/types";
 import type { Platform, TargetKind } from "../types";
@@ -252,9 +253,9 @@ export async function syncTargetAnalytics(
 
 /**
  * Reads account-level metrics (the follower trend) for connected accounts and
- * stores today's snapshot in `social_account_analytics`. The engagement
- * contract has one read entry point, so an account is read through
- * `analytics()` with its platform-side id. Returns how many accounts stored.
+ * stores today's snapshot in `social_account_analytics`. A platform without an
+ * account-level tool is skipped: a post-scoped tool must never be called with
+ * an account id. Returns how many accounts stored.
  */
 export async function syncAccountFollowers(
   deps: Partial<AccountAnalyticsDeps> = {},
@@ -277,11 +278,12 @@ export async function syncAccountFollowers(
     if (!account.externalId) continue;
     // One snapshot per account per day: the bucket is already stored.
     if (account.lastBucket && account.lastBucket >= bucket) continue;
+    // No account-level mapping: skip rather than call a post tool with an account id.
+    if (!ACCOUNT_INSIGHT_MAPPINGS[account.platform]) continue;
     const adapter = d.adapterFor(account.provider, account.platform);
-    if (!adapter) continue;
+    if (!adapter?.accountAnalytics) continue;
     try {
-      // An account read has no target kind; `post` is the neutral mapping.
-      const metrics = await adapter.analytics({ providerPostId: account.externalId, publishedAt: now }, "post");
+      const metrics = await adapter.accountAnalytics({ providerPostId: account.externalId, publishedAt: now });
       if (Object.keys(metricRecord(metrics)).length === 0) continue;
       await d.upsert(account.id, bucket, metrics);
       stored += 1;

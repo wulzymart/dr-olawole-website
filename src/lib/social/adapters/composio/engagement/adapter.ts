@@ -4,7 +4,7 @@ import { getEngagementAdapter, registerEngagementAdapter } from "../../registry"
 import type { EngagementAdapter, InboxRecord, MetricSnapshot, PublishResult } from "../../types";
 import { composioRequest } from "../client";
 import { recordProviderCall } from "../usage";
-import { INBOX_MAPPINGS, INSIGHT_MAPPINGS } from ".";
+import { ACCOUNT_INSIGHT_MAPPINGS, INBOX_MAPPINGS, INSIGHT_MAPPINGS } from ".";
 import type { InsightKind, InsightMapping } from "./types";
 
 /** Composio wraps tool output in `data`; the mappings work on the payload itself. */
@@ -33,6 +33,16 @@ async function executeTool(
   return unwrapData(response);
 }
 
+/** Keeps the first record for each platform-side id across the reads of one sync. */
+function dedupe(records: InboxRecord[]): InboxRecord[] {
+  const seen = new Set<string>();
+  return records.filter((record) => {
+    if (seen.has(record.externalId)) return false;
+    seen.add(record.externalId);
+    return true;
+  });
+}
+
 /**
  * The Composio engagement adapter for one platform. A single wildcard instance
  * cannot know which platform it serves, so the sync registers one per platform.
@@ -50,17 +60,28 @@ export function makeComposioEngagementAdapter(platform: Platform): EngagementAda
       return mapping.metrics(await executeTool(mapping.tool, mapping.input(result)));
     },
 
+    async accountAnalytics(result: PublishResult): Promise<MetricSnapshot> {
+      const mapping = ACCOUNT_INSIGHT_MAPPINGS[platform];
+      if (!mapping) throw new Error(`No Composio account insight mapping for ${platform}.`);
+      return mapping.metrics(await executeTool(mapping.tool, mapping.input(result)));
+    },
+
     inboxKinds: () => INBOX_MAPPINGS[platform]?.kinds ?? [],
 
     async listInbox({ since, account, posts }): Promise<InboxRecord[]> {
       const mapping = INBOX_MAPPINGS[platform];
       if (!mapping) return [];
-      const records: InboxRecord[] = [];
-      for (const post of posts) {
-        const payload = await executeTool(mapping.listTool, mapping.listInput(account, post, since));
-        records.push(...mapping.items(payload, platform));
+
+      const payloads: unknown[] = [];
+      if (mapping.scope === "account") {
+        // Account-scoped tools read the whole account, so one call covers every post.
+        payloads.push(await executeTool(mapping.listTool, mapping.listInput(account, since)));
+      } else {
+        for (const post of posts) {
+          payloads.push(await executeTool(mapping.listTool, mapping.listInput(account, post, since)));
+        }
       }
-      return records;
+      return dedupe(payloads.flatMap((payload) => mapping.items(payload, platform)));
     },
 
     async reply(item, body): Promise<void> {

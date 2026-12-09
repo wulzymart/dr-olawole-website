@@ -2,13 +2,36 @@ import type { Platform } from "../../../types";
 import type { InboxKind, InboxRecord } from "../../types";
 import { COMPOSIO_TOOLS } from "../tools";
 
-/** The inbox read and reply wiring for one platform. */
-export interface InboxMapping {
+/** The fields every inbox mapping shares. */
+interface InboxMappingBase {
   listTool: string;
   /** Null when the toolkit has no reply action. */
   replyTool: string | null;
   /** The inbox kinds the list tool returns. */
   kinds: InboxKind[];
+  /** Normalizes the list output into the records the studio stores. */
+  items: (value: unknown, platform: Platform) => InboxRecord[];
+  /** Builds the reply payload from the item being answered. */
+  replyInput: (item: InboxRecord, body: string) => Record<string, unknown>;
+}
+
+/**
+ * A tool that reads the whole account (mentions): it runs once per account and
+ * takes no post.
+ */
+export interface AccountInboxMapping extends InboxMappingBase {
+  scope: "account";
+  listInput: (
+    account: { externalId: string | null },
+    since: string,
+  ) => Record<string, unknown>;
+}
+
+/**
+ * A tool that reads one published post (comments): it runs once per post.
+ */
+export interface PostInboxMapping extends InboxMappingBase {
+  scope: "post";
   /**
    * Builds the list payload from the connected account, one published post and
    * the sync window. The inbox sync passes at most the last 10 posts published
@@ -19,11 +42,10 @@ export interface InboxMapping {
     post: { providerPostId: string },
     since: string,
   ) => Record<string, unknown>;
-  /** Normalizes the list output into the records the studio stores. */
-  items: (value: unknown, platform: Platform) => InboxRecord[];
-  /** Builds the reply payload from the item being answered. */
-  replyInput: (item: InboxRecord, body: string) => Record<string, unknown>;
 }
+
+/** The inbox read and reply wiring for one platform. */
+export type InboxMapping = AccountInboxMapping | PostInboxMapping;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -152,6 +174,7 @@ function threadsItems(value: unknown): InboxRecord[] {
 /** Inbox mappings per platform. A platform is absent when its toolkit cannot read an inbox. */
 export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
   instagram: {
+    scope: "post",
     listTool: COMPOSIO_TOOLS.instagram.listComments,
     replyTool: COMPOSIO_TOOLS.instagram.replyComment,
     kinds: ["comment"],
@@ -165,6 +188,7 @@ export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
     replyInput: (item, body) => ({ ig_comment_id: item.externalId, message: body }),
   },
   facebook: {
+    scope: "post",
     listTool: COMPOSIO_TOOLS.facebook.listComments,
     replyTool: COMPOSIO_TOOLS.facebook.replyComment,
     kinds: ["comment"],
@@ -179,10 +203,11 @@ export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
     replyInput: (item, body) => ({ object_id: item.externalId, message: body }),
   },
   x: {
+    scope: "account",
     listTool: COMPOSIO_TOOLS.x.listMentions,
     replyTool: COMPOSIO_TOOLS.x.createPost,
     kinds: ["mention"],
-    listInput: (account, _post, since) => ({
+    listInput: (account, since) => ({
       id: accountId(account),
       start_time: since,
       max_results: 100,
@@ -194,10 +219,11 @@ export const INBOX_MAPPINGS: Partial<Record<Platform, InboxMapping>> = {
     replyInput: (item, body) => ({ text: body, reply_in_reply_to_tweet_id: item.externalId }),
   },
   threads: {
+    scope: "account",
     listTool: COMPOSIO_TOOLS.threads.listMentions,
     replyTool: COMPOSIO_TOOLS.threads.replyMention,
     kinds: ["mention"],
-    listInput: (account, _post, since) => ({
+    listInput: (account, since) => ({
       user_id: account.externalId ?? "me",
       since,
       limit: 100,

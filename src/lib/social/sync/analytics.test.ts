@@ -126,9 +126,11 @@ it("records a failure without aborting the rest of the batch", async () => {
   expect(upserted).toEqual(["good"]);
 });
 
-it("stores account followers once per day", async () => {
+it("stores account followers once per day from the account-level tool", async () => {
   const upserts: { id: string; bucket: string; metrics: MetricSnapshot }[] = [];
-  const analytics = vi.fn<EngagementAdapter["analytics"]>(async () => ({ followers: 1200 }));
+  const accountAnalytics = vi.fn<NonNullable<EngagementAdapter["accountAnalytics"]>>(
+    async () => ({ followers: 1200 }),
+  );
 
   const count = await syncAccountFollowers({
     listAccounts: async () => [
@@ -136,7 +138,8 @@ it("stores account followers once per day", async () => {
       { id: "a2", platform: "instagram", provider: "composio", externalId: null, lastBucket: null },
       { id: "a3", platform: "linkedin", provider: "composio", externalId: "li-1", lastBucket: null },
     ],
-    adapterFor: (_provider, platform) => (platform === "instagram" ? engagement(analytics) : null),
+    adapterFor: (_provider, platform) =>
+      platform === "instagram" ? { ...engagement(vi.fn()), accountAnalytics } : null,
     upsert: async (id, bucket, metrics) => {
       upserts.push({ id, bucket, metrics });
     },
@@ -146,13 +149,36 @@ it("stores account followers once per day", async () => {
   });
 
   expect(count).toBe(1);
-  expect(analytics).toHaveBeenCalledTimes(1);
-  expect(analytics.mock.calls[0][1]).toBe("post");
+  expect(accountAnalytics).toHaveBeenCalledTimes(1);
+  expect(accountAnalytics).toHaveBeenCalledWith({
+    providerPostId: "ig-1",
+    publishedAt: "2026-12-08T23:30:00.000Z",
+  });
   expect(upserts).toEqual([{ id: "a1", bucket: "2026-12-09", metrics: { followers: 1200 } }]);
 });
 
+it("makes no provider call for a platform without an account-level mapping", async () => {
+  const accountAnalytics = vi.fn();
+  const upsert = vi.fn();
+
+  const count = await syncAccountFollowers({
+    listAccounts: async () => [
+      { id: "a1", platform: "linkedin", provider: "composio", externalId: "li-1", lastBucket: null },
+    ],
+    adapterFor: () => ({ ...engagement(vi.fn()), accountAnalytics }),
+    upsert,
+    timezone: async () => "Africa/Lagos",
+    now: () => new Date("2026-12-08T23:30:00.000Z"),
+    recordFailure: () => {},
+  });
+
+  expect(count).toBe(0);
+  expect(accountAnalytics).not.toHaveBeenCalled();
+  expect(upsert).not.toHaveBeenCalled();
+});
+
 it("skips an account that already has today's bucket", async () => {
-  const analytics = vi.fn(async () => ({ followers: 5 }));
+  const accountAnalytics = vi.fn(async () => ({ followers: 5 }));
   const upsert = vi.fn();
 
   const count = await syncAccountFollowers({
@@ -160,7 +186,7 @@ it("skips an account that already has today's bucket", async () => {
       { id: "a1", platform: "instagram", provider: "composio", externalId: "ig-1", lastBucket: "2026-12-09" },
       { id: "a2", platform: "instagram", provider: "composio", externalId: "ig-2", lastBucket: "2026-12-08" },
     ],
-    adapterFor: () => engagement(analytics),
+    adapterFor: () => ({ ...engagement(vi.fn()), accountAnalytics }),
     upsert,
     timezone: async () => "Africa/Lagos",
     now: () => new Date("2026-12-08T23:30:00.000Z"),
@@ -168,7 +194,7 @@ it("skips an account that already has today's bucket", async () => {
   });
 
   expect(count).toBe(1);
-  expect(analytics).toHaveBeenCalledTimes(1);
+  expect(accountAnalytics).toHaveBeenCalledTimes(1);
   expect(upsert).toHaveBeenCalledTimes(1);
   expect(upsert).toHaveBeenCalledWith("a2", "2026-12-09", { followers: 5 });
 });
