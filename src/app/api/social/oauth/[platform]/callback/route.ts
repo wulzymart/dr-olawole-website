@@ -68,7 +68,8 @@ export async function GET(
       displayName: identity.displayName,
       username: identity.username,
       avatarUrl: identity.avatarUrl,
-      accessToken: tokens.access_token,
+      // Meta resolves a Page token; every other network keeps the exchanged token.
+      accessToken: identity.accessToken ?? tokens.access_token,
       refreshToken: tokens.refresh_token,
       expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : undefined,
     });

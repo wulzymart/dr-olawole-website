@@ -46,29 +46,44 @@ it("reads the YouTube channel", async () => {
   expectBearer(fetchFn, "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true");
 });
 
-it("reads the first Facebook page", async () => {
-  const fetchFn = stubFetch({
-    data: [{ id: "page-1", name: "My page", username: "mypage", picture: { data: { url: "https://img.example/p.png" } } }],
-  });
-  await expect(fetchAccountIdentity("facebook", TOKEN)).resolves.toEqual({
-    externalId: "page-1", displayName: "My page", username: "mypage", avatarUrl: "https://img.example/p.png",
-  });
-  expectBearer(fetchFn, "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,picture{url}");
-});
-
-it("reads the Instagram business account behind the page", async () => {
+it("reads the first Facebook page and its Page token", async () => {
   const fetchFn = stubFetch({
     data: [{
       id: "page-1",
+      name: "My page",
+      username: "mypage",
+      access_token: "page-token",
+      picture: { data: { url: "https://img.example/p.png" } },
+    }],
+  });
+  await expect(fetchAccountIdentity("facebook", TOKEN)).resolves.toEqual({
+    externalId: "page-1",
+    displayName: "My page",
+    username: "mypage",
+    avatarUrl: "https://img.example/p.png",
+    accessToken: "page-token",
+  });
+  expectBearer(fetchFn, "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,picture{url},access_token");
+});
+
+it("reads the Instagram business account and the Page token that publishes it", async () => {
+  const fetchFn = stubFetch({
+    data: [{
+      id: "page-1",
+      access_token: "page-token",
       instagram_business_account: { id: "ig-1", username: "studio", profile_picture_url: "https://img.example/ig.png" },
     }],
   });
   await expect(fetchAccountIdentity("instagram", TOKEN)).resolves.toEqual({
-    externalId: "ig-1", displayName: "studio", username: "studio", avatarUrl: "https://img.example/ig.png",
+    externalId: "ig-1",
+    displayName: "studio",
+    username: "studio",
+    avatarUrl: "https://img.example/ig.png",
+    accessToken: "page-token",
   });
   expectBearer(
     fetchFn,
-    "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,profile_picture_url}",
+    "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,profile_picture_url},access_token",
   );
 });
 
@@ -106,6 +121,12 @@ it("fails with a generic error when the network refuses or has no account id", a
 
   stubFetch({ data: { name: "No id" } });
   await expect(fetchAccountIdentity("x", TOKEN)).rejects.toThrow("Could not read the connected account from the network. Try again.");
+});
+
+it("fails with a generic error when a Meta Page has no Page token", async () => {
+  stubFetch({ data: [{ id: "page-1", name: "My page" }] });
+  await expect(fetchAccountIdentity("facebook", TOKEN))
+    .rejects.toThrow("Could not read the connected account from the network. Try again.");
 });
 
 it("fails with the same generic error when the network is unreachable", async () => {

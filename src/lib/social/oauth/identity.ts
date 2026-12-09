@@ -10,6 +10,12 @@ export interface AccountIdentity {
   displayName: string;
   username: string | null;
   avatarUrl: string | null;
+  /**
+   * A network-issued credential to store instead of the exchanged token.
+   * Meta hands out a Page token here, and only the Page token can publish to
+   * a Page or its Instagram account.
+   */
+  accessToken?: string;
 }
 
 const TIMEOUT_MS = 15_000;
@@ -34,6 +40,13 @@ function requiredId(value: unknown): string {
   const id = text(value);
   if (!id) throw new Error(IDENTITY_ERROR);
   return id;
+}
+
+/** The Page token is the credential that can actually publish; without it the connect fails. */
+function requiredPageToken(page: Record<string, unknown>): string {
+  const token = text(page.access_token);
+  if (!token) throw new Error(IDENTITY_ERROR);
+  return token;
 }
 
 /**
@@ -81,10 +94,11 @@ async function youtubeIdentity(accessToken: string): Promise<AccountIdentity> {
 }
 
 async function facebookIdentity(accessToken: string): Promise<AccountIdentity> {
-  // The adapter publishes as a Page, so the Page id is the account id. The
-  // first Page is used; a deployment with several picks one by reconnecting.
+  // The adapter publishes as a Page, so the Page id is the account id and the
+  // Page token is the credential. The first Page is used; a deployment with
+  // several picks one by reconnecting.
   const body = await getJson(
-    "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,picture{url}",
+    "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,picture{url},access_token",
     accessToken,
   );
   const page = object(list(body.data)[0]);
@@ -94,12 +108,13 @@ async function facebookIdentity(accessToken: string): Promise<AccountIdentity> {
     displayName: text(page.name) ?? "Facebook",
     username: text(page.username),
     avatarUrl: text(object(picture.data).url) ?? text(picture.url),
+    accessToken: requiredPageToken(page),
   };
 }
 
 async function instagramIdentity(accessToken: string): Promise<AccountIdentity> {
   const body = await getJson(
-    "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,profile_picture_url}",
+    "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,profile_picture_url},access_token",
     accessToken,
   );
   const page = list(body.data).map(object).find((item) => text(object(item.instagram_business_account).id));
@@ -110,6 +125,8 @@ async function instagramIdentity(accessToken: string): Promise<AccountIdentity> 
     displayName: username ?? "Instagram",
     username,
     avatarUrl: text(account.profile_picture_url),
+    // The IG account is published through its owning Page, so it needs the Page token.
+    accessToken: requiredPageToken(object(page)),
   };
 }
 

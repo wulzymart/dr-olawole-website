@@ -113,6 +113,28 @@ it("exchanges the code, stores the account and redirects without tokens", async 
   });
 });
 
+it("stores the Meta Page token instead of the exchanged user token", async () => {
+  oauth.fetchAccountIdentity.mockResolvedValue({
+    externalId: "page-1",
+    displayName: "My page",
+    username: "mypage",
+    avatarUrl: null,
+    accessToken: "page-token",
+  });
+
+  const response = await call("facebook");
+
+  expect(oauth.upsertDirectAccount).toHaveBeenCalledWith(expect.objectContaining({
+    platform: "facebook",
+    externalId: "page-1",
+    accessToken: "page-token",
+  }));
+  expect(oauth.upsertDirectAccount).not.toHaveBeenCalledWith(expect.objectContaining({ accessToken: "access-secret" }));
+  const raw = response.headers.get("location") ?? "";
+  expect(raw).not.toContain("page-token");
+  expect(raw).not.toContain("access-secret");
+});
+
 it("fails cleanly when the token exchange fails", async () => {
   oauth.exchangeCode.mockRejectedValue(new Error("provider said no"));
 
