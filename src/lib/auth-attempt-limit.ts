@@ -51,6 +51,13 @@ export function claimBooking(requestHeaders: Headers) {
   return claimCounters(10, [[`booking:source:${source ?? "unknown"}`, source ? 20 : 60]]);
 }
 
+/** Public newsletter sign-up. One confirmation mail per address per window,
+ * bounded per source so a script cannot mail-bomb a stranger. */
+export function claimNewsletter(requestHeaders: Headers) {
+  const source = trustedSource(requestHeaders);
+  return claimCounters(10, [[`newsletter:source:${source ?? "unknown"}`, source ? 5 : 20]]);
+}
+
 async function claimCounters(minutes: number, counters: Counter[]) {
   try {
     const db = getDb();

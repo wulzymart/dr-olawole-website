@@ -127,6 +127,13 @@
       "when": 1797109984672,
       "tag": "0017_testimonials",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797110718394,
+      "tag": "0018_subscribers",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, CalendarClock, Plus, ShieldCheck, Video } from "lucide-react";
 import { ArticleImage } from "@/components/site/article-image";
+import { NewsletterForm } from "@/components/site/newsletter-form";
 import { VideoCard } from "@/components/site/video-card";
 import { Button } from "@/components/ui/button";
 import { Price } from "@/components/site/price";
@@ -18,6 +19,12 @@ const PROOF = [
   { k: "Life support", v: "BLS and ACLS certified, 2024" },
 ];
 
+const NEWSLETTER_NOTICES: Record<string, string> = {
+  confirmed: "Your email is confirmed. Thank you for subscribing.",
+  unsubscribed: "You have been unsubscribed. You can sign up again any time.",
+  invalid: "That newsletter link was not valid or has already been used.",
+};
+
 export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
   const title = `${site.doctor_name}, ${site.specialty}`;
@@ -27,9 +34,18 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function HomePage() {
-  const [site, services, posts, videos, faqs, testimonials] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 }), getVideos({ limit: 3 }), getFaqs(), getTestimonials()]);
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ newsletter?: string }> }) {
+  const [{ newsletter }, site, services, posts, videos, faqs, testimonials] = await Promise.all([
+    searchParams,
+    getSite(),
+    getServices(),
+    getPosts({ limit: 3 }),
+    getVideos({ limit: 3 }),
+    getFaqs(),
+    getTestimonials(),
+  ]);
   const next = await nextAvailable(services, site.timezone);
+  const newsletterNotice = newsletter ? NEWSLETTER_NOTICES[newsletter] : undefined;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -101,6 +117,13 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* Newsletter notice from the confirm/unsubscribe links */}
+      {newsletterNotice && (
+        <div role="status" className="border-y border-border bg-mint-100">
+          <p className="mx-auto max-w-7xl px-5 py-3 text-[0.95rem] font-medium text-pine-900 sm:px-8">{newsletterNotice}</p>
+        </div>
+      )}
 
       {/* Credentials */}
       <section className="bg-pine-900 text-cream" aria-label="Background">
@@ -304,6 +327,19 @@ export default async function HomePage() {
           <Button asChild size="lg" variant="coral">
             <Link href="/book">Book a consultation</Link>
           </Button>
+        </div>
+      </section>
+
+      {/* Newsletter */}
+      <section aria-labelledby="newsletter-title" className="border-t border-border bg-mint-50">
+        <div className="mx-auto grid max-w-7xl gap-8 px-5 py-20 sm:px-8 md:grid-cols-[1fr_auto] md:items-end">
+          <div>
+            <h2 id="newsletter-title" className="display-2 max-w-xl">Health notes, straight to your inbox</h2>
+            <p className="lede mt-5 measure">
+              A short email when a new article or video is worth your time. No spam, and you can unsubscribe in one click.
+            </p>
+          </div>
+          <NewsletterForm source="home" className="w-full md:w-96" />
         </div>
       </section>
     </>

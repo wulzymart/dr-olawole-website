@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Article } from "@/components/site/article";
+import { NewsletterForm } from "@/components/site/newsletter-form";
 import { coverImageUrl } from "@/lib/article-urls";
 import { getPost, getPosts, getSite } from "@/lib/data";
 import { absoluteSiteUrl, articlePath, publishedArticleMetadata, serializeJsonLd } from "@/lib/site-metadata";
@@ -40,6 +41,15 @@ export default async function ArticlePage({ params }: Props) {
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }} />
       <Article post={post} site={site} more={more} />
+      <section aria-labelledby="newsletter-title" className="border-t border-border bg-mint-50">
+        <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8">
+          <h2 id="newsletter-title" className="display-3">Get the next article by email</h2>
+          <p className="lede mt-4 measure">
+            Short, practical health notes, sent when there is something worth reading. No spam, and you can leave in one click.
+          </p>
+          <NewsletterForm source="article" className="mt-6 max-w-xl" />
+        </div>
+      </section>
     </>
   );
 }

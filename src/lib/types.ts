@@ -139,6 +139,19 @@ export interface Testimonial {
   sort_order: number;
 }
 
+export type SubscriberStatus = "pending" | "confirmed" | "unsubscribed";
+
+export interface Subscriber {
+  id: string;
+  email: string;
+  name: string | null;
+  status: SubscriberStatus;
+  source: string;
+  confirmed_at: string | null;
+  unsubscribed_at: string | null;
+  created_at: string;
+}
+
 export interface Booking {
   id: string;
   reference: string;

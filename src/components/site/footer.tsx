@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { SiteSettings } from "@/lib/types";
+import { NewsletterForm } from "./newsletter-form";
 
 export function Footer({ site }: { site: SiteSettings }) {
   const socials = Object.entries(site.socials ?? {}).filter(([, v]) => v);
@@ -12,6 +13,13 @@ export function Footer({ site }: { site: SiteSettings }) {
           <p className="mt-5 text-[0.95rem] leading-relaxed text-mint-100/75">
             Online consultations and plain-language health education. Not a substitute for emergency care.
           </p>
+          <div className="mt-8">
+            <p className="font-display text-xl font-semibold text-cream">Health notes by email</p>
+            <p className="mt-2 text-[0.95rem] leading-relaxed text-mint-100/75">
+              One short email when a new article or video is worth your time. Unsubscribe in one click.
+            </p>
+            <NewsletterForm source="footer" className="mt-4" />
+          </div>
         </div>
         <nav aria-label="Footer" className="grid content-start gap-3 text-[0.95rem]">
           <Link className="hover:text-coral-400" href="/#consultations">Consultations</Link>

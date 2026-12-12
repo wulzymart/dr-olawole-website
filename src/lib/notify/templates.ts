@@ -154,3 +154,30 @@ export function reminderMessage(b: Booking, site: SiteSettings, meetUrl: string,
     text: `Reminder: your consultation is ${lead}.\n\n${d.text}`,
   };
 }
+
+/** Double opt-in: nothing is sent to the address until this link is opened. */
+export function newsletterConfirmation(confirmUrl: string) {
+  const html = `<!doctype html><html><body style="margin:0;background:#faf7f0;font-family:Georgia,serif;color:#0b3b3c">
+<div style="max-width:560px;margin:0 auto;padding:32px 20px">
+<h1 style="font-size:26px;line-height:1.2;margin:0 0 16px">Confirm your email</h1>
+<div style="font-family:Arial,sans-serif;font-size:16px;line-height:1.6">
+<p>You asked to receive health notes by email. One click confirms it:</p>
+<p><a href="${confirmUrl}" style="display:inline-block;background:#b8401c;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px">Confirm subscription</a></p>
+<p>If the button does not work, copy this link into your browser:</p>
+<p style="word-break:break-all;color:#4b6667">${confirmUrl}</p>
+<p>If you did not ask for this, ignore this email. You will not be subscribed.</p>
+</div>
+<p style="font-family:Arial,sans-serif;font-size:12px;color:#4b6667;margin-top:32px;border-top:1px solid #dcd6c8;padding-top:16px">
+Every email I send includes a one-click unsubscribe link.</p>
+</div></body></html>`;
+  const text = [
+    "Confirm your email",
+    "",
+    "You asked to receive health notes by email. Open this link to confirm:",
+    confirmUrl,
+    "",
+    "If you did not ask for this, ignore this email. You will not be subscribed.",
+    "Every email I send includes a one-click unsubscribe link.",
+  ].join("\n");
+  return { subject: "Confirm your email subscription", html, text };
+}

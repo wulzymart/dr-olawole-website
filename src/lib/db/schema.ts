@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import type { Booking, ContentPillar, PatientGender, Post, PrivateSettings, Service, SiteSettings, VideoPlatform } from "../types";
+import type { Booking, ContentPillar, PatientGender, Post, PrivateSettings, Service, SiteSettings, SubscriberStatus, VideoPlatform } from "../types";
 import type { KeywordMarket, KeywordMetrics } from "../seo/keyword-types";
 import { MAX_MEDIA_SIZE, MEDIA_TYPES, type MediaType } from "../media/types";
 import { PLATFORMS, TARGET_KINDS, type AccountStatus, type Platform, type PostStatus, type TargetKind, type TargetStatus } from "../social/types";
@@ -783,3 +783,20 @@ export const testimonials = pgTable("testimonials", {
   created_at: createdAt(),
   updated_at: updatedAt(),
 }, (t) => [index("testimonials_public_idx").on(t.is_active, t.consent_confirmed, t.sort_order)]);
+
+export const subscribers = pgTable("subscribers", {
+  id: uuid().primaryKey().defaultRandom(),
+  email: text().notNull(),
+  name: text(),
+  status: text().$type<SubscriberStatus>().notNull().default("pending"),
+  source: text().notNull().default("site"),
+  confirm_token: text().notNull().unique(),
+  unsubscribe_token: text().notNull().unique(),
+  confirmed_at: isoTimestamp(),
+  unsubscribed_at: isoTimestamp(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  uniqueIndex("subscribers_email_lower_idx").on(sql`lower(${t.email})`),
+  check("subscribers_status_check", sql`${t.status} in ('pending','confirmed','unsubscribed')`),
+]);
