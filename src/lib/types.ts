@@ -128,6 +128,17 @@ export interface Faq {
   sort_order: number;
 }
 
+export interface Testimonial {
+  id: string;
+  author_name: string;
+  context: string;
+  quote: string;
+  consent_confirmed: boolean;
+  is_active: boolean;
+  is_featured: boolean;
+  sort_order: number;
+}
+
 export interface Booking {
   id: string;
   reference: string;

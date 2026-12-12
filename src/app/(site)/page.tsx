@@ -6,7 +6,7 @@ import { ArticleImage } from "@/components/site/article-image";
 import { VideoCard } from "@/components/site/video-card";
 import { Button } from "@/components/ui/button";
 import { Price } from "@/components/site/price";
-import { getFaqs, getPosts, getServices, getSite, getVideos } from "@/lib/data";
+import { getFaqs, getPosts, getServices, getSite, getTestimonials, getVideos } from "@/lib/data";
 import { faqJsonLd } from "@/lib/faqs";
 import { nextAvailable } from "@/lib/booking/next";
 import { absoluteSiteUrl, articlePath, serializeJsonLd, siteImageUrl, websiteMetadata } from "@/lib/site-metadata";
@@ -28,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage() {
-  const [site, services, posts, videos, faqs] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 }), getVideos({ limit: 3 }), getFaqs()]);
+  const [site, services, posts, videos, faqs, testimonials] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 }), getVideos({ limit: 3 }), getFaqs(), getTestimonials()]);
   const next = await nextAvailable(services, site.timezone);
 
   const jsonLd = {
@@ -246,6 +246,27 @@ export default async function HomePage() {
                 </Link>
               ))}
             </div>
+          </div>
+        </section>
+      )}
+
+      {/* Testimonials */}
+      {testimonials.length > 0 && (
+        <section aria-labelledby="testimonials-title" className="border-t border-border bg-white">
+          <div className="mx-auto max-w-7xl px-5 py-24 sm:px-8 lg:py-32">
+            <h2 id="testimonials-title" className="display-2 max-w-xl">In their own words</h2>
+            <p className="lede mt-6 measure">
+              Shared with written consent. Names and details appear only as each person agreed.
+            </p>
+            <ul className="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {testimonials.map((t) => (
+                <li key={t.id} className="flex flex-col rounded-2xl border border-border bg-mint-50 p-7">
+                  <blockquote className="flex-1 font-display text-xl leading-snug">“{t.quote}”</blockquote>
+                  <p className="mt-6 text-sm font-semibold">{t.author_name}</p>
+                  {t.context && <p className="text-sm text-muted-foreground">{t.context}</p>}
+                </li>
+              ))}
+            </ul>
           </div>
         </section>
       )}

@@ -770,3 +770,16 @@ export const faqs = pgTable("faqs", {
   created_at: createdAt(),
   updated_at: updatedAt(),
 }, (t) => [index("faqs_public_idx").on(t.is_active, t.sort_order)]);
+
+export const testimonials = pgTable("testimonials", {
+  id: uuid().primaryKey().defaultRandom(),
+  author_name: text().notNull(),
+  context: text().notNull().default(""),
+  quote: text().notNull(),
+  consent_confirmed: boolean().notNull().default(false),
+  is_active: boolean().notNull().default(true),
+  is_featured: boolean().notNull().default(false),
+  sort_order: integer().notNull().default(0),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [index("testimonials_public_idx").on(t.is_active, t.consent_confirmed, t.sort_order)]);

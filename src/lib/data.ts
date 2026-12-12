@@ -2,8 +2,8 @@ import "server-only";
 import { cache } from "react";
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { posts, services, siteSettings, videos, faqs } from "./db/schema";
-import type { Faq, Post, Service, SiteSettings, Video } from "./types";
+import { posts, services, siteSettings, videos, faqs, testimonials } from "./db/schema";
+import type { Faq, Post, Service, SiteSettings, Testimonial, Video } from "./types";
 
 export const DEFAULT_SITE: SiteSettings = {
   doctor_name: "Dr Olawole Olawale Martins",
@@ -106,6 +106,16 @@ export async function getFaqs(): Promise<Faq[]> {
     return await getDb().select().from(faqs)
       .where(eq(faqs.is_active, true))
       .orderBy(faqs.sort_order);
+  } catch {
+    return [];
+  }
+}
+
+export async function getTestimonials(): Promise<Testimonial[]> {
+  try {
+    return await getDb().select().from(testimonials)
+      .where(and(eq(testimonials.is_active, true), eq(testimonials.consent_confirmed, true)))
+      .orderBy(desc(testimonials.is_featured), testimonials.sort_order, testimonials.created_at);
   } catch {
     return [];
   }

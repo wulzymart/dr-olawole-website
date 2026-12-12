@@ -5,8 +5,9 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { faqs, videos } from "@/lib/db/schema";
+import { faqs, testimonials, videos } from "@/lib/db/schema";
 import { faqInput } from "@/lib/faqs";
+import { testimonialInput } from "@/lib/testimonials";
 import { videoInput } from "@/lib/videos";
 import type { ActionResult } from "@/app/dashboard/actions";
 
@@ -78,4 +79,38 @@ export async function deleteFaq(id: string): Promise<ActionResult> {
   }
   revalidatePath("/", "layout");
   return { ok: true, message: "FAQ deleted" };
+}
+
+export async function saveTestimonial(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const parsed = testimonialInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the form and try again." };
+  const { id, ...data } = parsed.data;
+  try {
+    if (id) {
+      const updated = await getDb().update(testimonials).set({ ...data, updated_at: new Date().toISOString() }).where(eq(testimonials.id, id)).returning({ id: testimonials.id });
+      if (updated.length === 0) return { ok: false, error: "That testimonial could not be found." };
+    } else {
+      await getDb().insert(testimonials).values(data);
+    }
+  } catch (error) {
+    console.error("saveTestimonial failed", error);
+    return { ok: false, error: "Could not save this testimonial." };
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: id ? "Testimonial updated" : "Testimonial added", id };
+}
+
+export async function deleteTestimonial(id: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return { ok: false, error: "That testimonial could not be found." };
+  try {
+    const deleted = await getDb().delete(testimonials).where(eq(testimonials.id, id)).returning({ id: testimonials.id });
+    if (deleted.length === 0) return { ok: false, error: "That testimonial could not be found." };
+  } catch (error) {
+    console.error("deleteTestimonial failed", error);
+    return { ok: false, error: "Could not delete this testimonial." };
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Testimonial deleted" };
 }
