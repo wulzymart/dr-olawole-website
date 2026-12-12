@@ -19,6 +19,7 @@ import { sanitizeRich } from "@/lib/sanitize";
 import { articleEditorInput, ArticleError, saveArticle, type ArticleErrorCode } from "@/lib/articles/service";
 import { enqueueEvent } from "@/lib/social/webhooks/dispatch";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
+import { speakingSettings } from "@/lib/speaking";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
 
@@ -70,6 +71,7 @@ const profileSchema = z.object({
   socials: z.record(z.string(), z.string().trim().max(300)),
   seo_description: z.string().trim().max(300).nullable(),
   timezone: z.string().trim().min(3).max(64),
+  speaking: speakingSettings,
 });
 export type ProfileInput = z.infer<typeof profileSchema>;
 
@@ -93,6 +95,14 @@ export async function saveProfile(raw: unknown): Promise<ActionResult> {
     interests: p.data.interests.filter((c) => c.title),
     approach: p.data.approach.filter((c) => c.title),
     engagements: p.data.engagements.filter(Boolean),
+    speaking: {
+      ...p.data.speaking,
+      topics: p.data.speaking.topics.filter((t) => t.title),
+      formats: p.data.speaking.formats.filter(Boolean),
+      past: p.data.speaking.past.filter(Boolean),
+      media_kit_url: p.data.speaking.media_kit_url || null,
+      enquiry_email: p.data.speaking.enquiry_email || null,
+    },
   };
   try {
     await getDb().update(siteSettings).set(clean).where(eq(siteSettings.id, 1));

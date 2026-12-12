@@ -58,6 +58,13 @@ export function claimNewsletter(requestHeaders: Headers) {
   return claimCounters(10, [[`newsletter:source:${source ?? "unknown"}`, source ? 5 : 20]]);
 }
 
+/** Public speaking enquiry. Each accepted request sends one email, so the
+ * per-source allowance stays small. */
+export function claimSpeakingEnquiry(requestHeaders: Headers) {
+  const source = trustedSource(requestHeaders);
+  return claimCounters(60, [[`speaking:source:${source ?? "unknown"}`, source ? 3 : 10]]);
+}
+
 async function claimCounters(minutes: number, counters: Counter[]) {
   try {
     const db = getDb();

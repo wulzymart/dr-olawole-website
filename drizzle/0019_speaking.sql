@@ -1,0 +1,1 @@
+ALTER TABLE "site_settings" ADD COLUMN "speaking" jsonb DEFAULT '{"topics":[],"formats":[],"past":[],"media_kit_url":null,"enquiry_email":null}'::jsonb NOT NULL;

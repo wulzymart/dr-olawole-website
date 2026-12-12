@@ -1,3 +1,5 @@
+import type { SpeakingSettings } from "./speaking";
+
 export type MeetingMode = "meet" | "phone" | "whatsapp";
 export type Currency = "NGN" | "USD";
 
@@ -48,6 +50,7 @@ export interface SiteSettings {
   socials: Record<string, string>;
   seo_description: string | null;
   timezone: string;
+  speaking: SpeakingSettings;
 }
 
 export interface PrivateSettings {

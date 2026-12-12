@@ -134,6 +134,13 @@
       "when": 1797110718394,
       "tag": "0018_subscribers",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797111748419,
+      "tag": "0019_speaking",
+      "breakpoints": true
     }
   ]
 }

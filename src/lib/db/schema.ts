@@ -147,6 +147,9 @@ export const siteSettings = pgTable("site_settings", {
   socials: jsonb().$type<SiteSettings["socials"]>().notNull().default({}),
   seo_description: text(),
   timezone: text().notNull().default("Africa/Lagos"),
+  speaking: jsonb().$type<SiteSettings["speaking"]>().notNull().default({
+    topics: [], formats: [], past: [], media_kit_url: null, enquiry_email: null,
+  }),
   updated_at: updatedAt(),
 }, (t) => [check("site_settings_id_check", sql`${t.id} = 1`)]);
 

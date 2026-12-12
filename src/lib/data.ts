@@ -29,6 +29,7 @@ export const DEFAULT_SITE: SiteSettings = {
   socials: {},
   seo_description: null,
   timezone: "Africa/Lagos",
+  speaking: { topics: [], formats: [], past: [], media_kit_url: null, enquiry_email: null },
 };
 
 export const getSite = cache(async (): Promise<SiteSettings> => {

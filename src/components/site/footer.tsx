@@ -26,6 +26,7 @@ export function Footer({ site }: { site: SiteSettings }) {
           <Link className="hover:text-coral-400" href="/book">Book a consultation</Link>
           <Link className="hover:text-coral-400" href="/articles">Articles</Link>
           <Link className="hover:text-coral-400" href="/about">About</Link>
+          <Link className="hover:text-coral-400" href="/speaking">Speaking</Link>
         </nav>
         <div className="grid content-start gap-3 text-[0.95rem]">
           {site.contact_email && (

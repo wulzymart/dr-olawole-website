@@ -190,6 +190,54 @@ export function ProfileForm({ site }: { site: SiteSettings }) {
       </section>
 
       <section className="grid gap-5">
+        <h3 className="font-display text-xl font-semibold">Speaking</h3>
+        <p className="text-sm text-muted-foreground">
+          What appears on the public speaking page, and where enquiries are sent.
+        </p>
+        <ListEditor
+          label="Speaking topics"
+          items={s.speaking.topics}
+          onChange={(v) => set("speaking", { ...s.speaking, topics: v })}
+          fields={[{ key: "title", label: "Topic" }, { key: "detail", label: "What you cover", long: true }]}
+          blank={{ title: "", detail: "" }}
+        />
+        <Field label="Formats" htmlFor="p-speaking-formats" hint="One per line, for example keynote, workshop, panel">
+          <Textarea
+            id="p-speaking-formats"
+            rows={3}
+            value={s.speaking.formats.join("\n")}
+            onChange={(e) => set("speaking", { ...s.speaking, formats: e.target.value.split("\n").map((l) => l.trim()).filter(Boolean) })}
+          />
+        </Field>
+        <Field label="Past engagements" htmlFor="p-speaking-past" hint="One per line">
+          <Textarea
+            id="p-speaking-past"
+            rows={4}
+            value={s.speaking.past.join("\n")}
+            onChange={(e) => set("speaking", { ...s.speaking, past: e.target.value.split("\n").map((l) => l.trim()).filter(Boolean) })}
+          />
+        </Field>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Media kit link" htmlFor="p-speaking-kit" hint="A full link, or leave empty">
+            <Input
+              id="p-speaking-kit"
+              type="url"
+              value={s.speaking.media_kit_url ?? ""}
+              onChange={(e) => set("speaking", { ...s.speaking, media_kit_url: e.target.value })}
+            />
+          </Field>
+          <Field label="Enquiry email" htmlFor="p-speaking-email" hint="Where speaking enquiries go. Falls back to your contact email.">
+            <Input
+              id="p-speaking-email"
+              type="email"
+              value={s.speaking.enquiry_email ?? ""}
+              onChange={(e) => set("speaking", { ...s.speaking, enquiry_email: e.target.value })}
+            />
+          </Field>
+        </div>
+      </section>
+
+      <section className="grid gap-5">
         <h3 className="font-display text-xl font-semibold">Contact and links</h3>
         <div className="grid gap-5 sm:grid-cols-2">
           {text("contact_email", "Email for booking alerts", { type: "email" })}
