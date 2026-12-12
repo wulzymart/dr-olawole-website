@@ -3,9 +3,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, CalendarClock, ShieldCheck, Video } from "lucide-react";
 import { ArticleImage } from "@/components/site/article-image";
+import { VideoCard } from "@/components/site/video-card";
 import { Button } from "@/components/ui/button";
 import { Price } from "@/components/site/price";
-import { getPosts, getServices, getSite } from "@/lib/data";
+import { getPosts, getServices, getSite, getVideos } from "@/lib/data";
 import { nextAvailable } from "@/lib/booking/next";
 import { absoluteSiteUrl, articlePath, serializeJsonLd, siteImageUrl, websiteMetadata } from "@/lib/site-metadata";
 
@@ -26,7 +27,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage() {
-  const [site, services, posts] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 })]);
+  const [site, services, posts, videos] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 }), getVideos({ limit: 3 })]);
   const next = await nextAvailable(services, site.timezone);
 
   const jsonLd = {
@@ -176,6 +177,21 @@ export default async function HomePage() {
           </ol>
         </div>
       </section>
+
+      {/* Watch */}
+      {videos.length > 0 && (
+        <section aria-labelledby="watch-title" className="mx-auto max-w-7xl px-5 py-24 sm:px-8 lg:py-32">
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <h2 id="watch-title" className="display-2 max-w-xl">Watch, don&apos;t just read</h2>
+            <Link href="/watch" className="inline-flex items-center gap-2 font-semibold text-coral-700 hover:underline">
+              All videos <ArrowRight className="size-4" />
+            </Link>
+          </div>
+          <div className="mt-14 grid gap-x-8 gap-y-12 md:grid-cols-3">
+            {videos.map((video) => <VideoCard key={video.id} video={video} />)}
+          </div>
+        </section>
+      )}
 
       {/* Approach */}
       <section className="mx-auto max-w-7xl px-5 py-24 sm:px-8 lg:py-32">

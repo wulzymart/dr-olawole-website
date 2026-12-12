@@ -102,6 +102,23 @@ export interface Post {
   updated_at: string;
 }
 
+export type VideoPlatform = "youtube" | "instagram" | "tiktok" | "linkedin" | "x" | "threads" | "facebook" | "other";
+export type ContentPillar = "everyday" | "condition" | "family" | "navigation" | "profession";
+
+export interface Video {
+  id: string;
+  title: string;
+  description: string;
+  platform: VideoPlatform;
+  url: string;
+  thumbnail_url: string | null;
+  pillar: ContentPillar | null;
+  published_at: string | null;
+  is_featured: boolean;
+  is_active: boolean;
+  sort_order: number;
+}
+
 export interface Booking {
   id: string;
   reference: string;

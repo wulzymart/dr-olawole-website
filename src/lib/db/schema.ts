@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import type { Booking, PatientGender, Post, PrivateSettings, Service, SiteSettings } from "../types";
+import type { Booking, ContentPillar, PatientGender, Post, PrivateSettings, Service, SiteSettings, VideoPlatform } from "../types";
 import type { KeywordMarket, KeywordMetrics } from "../seo/keyword-types";
 import { MAX_MEDIA_SIZE, MEDIA_TYPES, type MediaType } from "../media/types";
 import { PLATFORMS, TARGET_KINDS, type AccountStatus, type Platform, type PostStatus, type TargetKind, type TargetStatus } from "../social/types";
@@ -736,4 +736,26 @@ export const assistantMessages = pgTable("assistant_messages", {
 }, (t) => [
   index("assistant_messages_conversation_created_at_idx").on(t.conversation_id, t.created_at),
   check("assistant_messages_role_check", sql`${t.role} in ('user', 'assistant', 'system', 'tool')`),
+]);
+
+// --- Brand and content layer ---
+
+export const videos = pgTable("videos", {
+  id: uuid().primaryKey().defaultRandom(),
+  title: text().notNull(),
+  description: text().notNull().default(""),
+  platform: text().$type<VideoPlatform>().notNull(),
+  url: text().notNull(),
+  thumbnail_url: text(),
+  pillar: text().$type<ContentPillar>(),
+  published_at: isoTimestamp(),
+  is_featured: boolean().notNull().default(false),
+  is_active: boolean().notNull().default(true),
+  sort_order: integer().notNull().default(0),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("videos_platform_check", sql`${t.platform} in ('youtube','instagram','tiktok','linkedin','x','threads','facebook','other')`),
+  check("videos_pillar_check", sql`${t.pillar} is null or ${t.pillar} in ('everyday','condition','family','navigation','profession')`),
+  index("videos_public_idx").on(t.is_active, t.sort_order),
 ]);

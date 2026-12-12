@@ -3,7 +3,7 @@ import type { Post, SiteSettings } from "./types";
 import { coverImageUrl, isArticleImageUrl } from "./article-urls";
 import { siteUrl } from "./site-url";
 
-export const INDEXABLE_SITE_PATHS = ["/", "/about", "/book", "/articles"] as const;
+export const INDEXABLE_SITE_PATHS = ["/", "/about", "/book", "/articles", "/watch"] as const;
 
 export function absoluteSiteUrl(path: string): string {
   return new URL(path, siteUrl()).href;
