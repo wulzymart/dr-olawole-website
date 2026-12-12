@@ -12,11 +12,13 @@ import { BookingList } from "@/components/account/account-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function AccountPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ next?: string | string[]; error?: string | string[]; verified?: string | string[] }> }) {
   const params = await searchParams;
   const next = safeNextPath(params.next, "/account");
+  const error = typeof params.error === "string" ? params.error : undefined;
+  const verified = params.verified !== undefined;
   const claimed = params.next !== undefined;
-  const { user } = await requirePatient(next);
+  const { user } = await requirePatient(next, { error, verified });
   // A signed-in patient may have booked as a guest before registering.
   if (user.email && user.emailVerified) {
     await linkGuestBookingsToUser({ email: user.email, userId: user.id });

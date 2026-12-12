@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DateTime } from "luxon";
-import { computeSlots } from "./slots";
+import { computeSlots, windowsForDay } from "./slots";
 
 const tz = "Africa/Lagos"; // UTC+1, no daylight saving
 const base = {
@@ -60,5 +60,28 @@ describe("computeSlots", () => {
   it("stops offering days beyond the booking horizon", () => {
     const r = computeSlots({ ...base, maxAdvanceDays: 1, from: "2026-10-18", to: "2026-10-25" });
     expect(Object.keys(r)).toEqual(["2026-10-18", "2026-10-19"]);
+  });
+});
+
+describe("windowsForDay", () => {
+  const day = DateTime.fromISO("2026-10-19T12:00:00", { zone: tz }); // Monday
+  const rules = [{ weekday: 1, start_time: "09:00", end_time: "12:00" }];
+
+  it("falls back to the weekly rule", () => {
+    expect(windowsForDay(day, rules, [])).toEqual([{ start: "09:00", end: "12:00" }]);
+  });
+
+  it("lets an exception replace the weekly rule", () => {
+    const exceptions = [{ on_date: "2026-10-19", is_closed: false, start_time: "14:00", end_time: "15:00" }];
+    expect(windowsForDay(day, rules, exceptions)).toEqual([{ start: "14:00", end: "15:00" }]);
+  });
+
+  it("closes the day on a closed exception", () => {
+    const exceptions = [{ on_date: "2026-10-19", is_closed: true, start_time: null, end_time: null }];
+    expect(windowsForDay(day, rules, exceptions)).toEqual([]);
+  });
+
+  it("is closed when the weekday has no rule", () => {
+    expect(windowsForDay(day, [], [])).toEqual([]);
   });
 });

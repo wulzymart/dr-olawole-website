@@ -8,10 +8,11 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { signIn, type LoginState } from "./actions";
 
-export function LoginForm({ notice }: { notice?: string }) {
+export function LoginForm({ notice, next }: { notice?: string; next?: string }) {
   const [state, action, pending] = useActionState<LoginState, FormData>(signIn, { ok: false, message: "" });
   return (
     <form action={action} className="grid gap-5">
+      {next && <input type="hidden" name="next" value={next} />}
       {notice && <p role="alert" className="rounded-xl bg-amber-100 p-4 text-sm text-amber-900">{notice}</p>}
       {state.message && <p role="alert" className="rounded-xl bg-amber-100 p-4 text-sm text-amber-900">{state.message}</p>}
       <Field label="Email address" htmlFor="email">

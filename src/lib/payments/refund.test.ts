@@ -163,14 +163,15 @@ describe("paystackRefund", () => {
 });
 
 describe("flutterwaveRefund", () => {
-  it("posts tx_ref + major amount with the bearer key and returns ok + providerRef", async () => {
+  it("posts the transaction id in the path + major amount with the bearer key", async () => {
     const { calls } = stubFetch(() => okJson({ status: "success", data: { id: 99 } }));
-    const r = await flutterwaveRefund({ reference: "CON-ABC123", amountMinor: 10000 });
+    const r = await flutterwaveRefund({ reference: "1234567", amountMinor: 10000 });
     expect(r).toEqual({ ok: true, providerRef: expect.any(String) });
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe("https://api.flutterwave.com/v3/refunds");
+    expect(calls[0].url).toBe("https://api.flutterwave.com/v3/transactions/1234567/refund");
+    expect(calls[0].init.method).toBe("POST");
     expect(calls[0].init.headers).toMatchObject({ Authorization: "Bearer sk-test-secret" });
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ tx_ref: "CON-ABC123", amount: 100 });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ amount: 100 });
   });
 
   it("returns {ok:false} when the gateway reports failure", async () => {
@@ -218,7 +219,8 @@ describe("executeRefund", () => {
     mockDb({ booking: booking({ payment_method: "flutterwave" }) });
     const status = await executeRefund(booking({ payment_method: "flutterwave" }), 10000);
     expect(status).toBe("succeeded");
-    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ tx_ref: "CON-ABC123", amount: 100 });
+    expect(calls[0].url).toContain("/transactions/CON-ABC123/refund");
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ amount: 100 });
   });
 
   it("falls back to manual and alerts the doctor when the provider refuses", async () => {

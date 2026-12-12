@@ -109,6 +109,14 @@ function setNextFetch(res: { ok: boolean; status: number; body: unknown }) {
     ({ ok: res.ok, status: res.status, json: async () => res.body, text: async () => JSON.stringify(res.body) }) as Response;
 }
 
+function setFetchSequence(responses: { ok: boolean; status: number; body: unknown }[]) {
+  (globalThis as unknown as { __nextFetch?: () => Promise<Response> }).__nextFetch = async () => {
+    const res = responses.shift();
+    if (!res) throw new Error("no more fetch responses");
+    return ({ ok: res.ok, status: res.status, json: async () => res.body, text: async () => JSON.stringify(res.body) }) as Response;
+  };
+}
+
 describe("google calendar sync", () => {
   it("createConsultEvent sends sendUpdates:none with attendee + conferenceDataVersion:1 and returns meetUrl", async () => {
     const { createConsultEvent } = await import("./calendar");
@@ -149,12 +157,16 @@ describe("google calendar sync", () => {
     expect(String(body.description)).toContain("+2348000000000");
   });
 
-  it("updateConsultEvent on 404 resolves (idempotent) and marks synced", async () => {
+  it("updateConsultEvent recreates an event deleted in Google instead of keeping a dead link", async () => {
     const { updateConsultEvent } = await import("./calendar");
     const { update } = mockDb();
-    setNextFetch({ ok: false, status: 404, body: { error: { message: "Not Found" } } });
+    setFetchSequence([
+      { ok: false, status: 404, body: { error: { message: "Not Found" } } },
+      { ok: true, status: 200, body: { id: "evt-new", hangoutLink: "https://meet.google.com/new-link" } },
+    ]);
     await expect(updateConsultEvent(booking({ google_event_id: "evt-gone" }))).resolves.toBeUndefined();
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "synced" }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ google_event_id: null, meeting_url: null }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ google_event_id: "evt-new", calendar_status: "synced" }));
   });
 
   it("deleteConsultEvent on 410 resolves (idempotent)", async () => {
@@ -189,6 +201,15 @@ describe("google calendar sync", () => {
     });
     const n = await processCalendarRetries();
     expect(n).toBeLessThanOrEqual(25);
+  });
+
+  it("processCalendarRetries gives up after MAX_RETRIES and marks the row failed", async () => {
+    const { processCalendarRetries } = await import("./calendar");
+    const pending = Object.assign(booking({ id: "b-fail", calendar_status: "pending", google_event_id: null }), { calendar_attempts: 4 });
+    const { update } = mockDb({ pendingList: [pending] });
+    setNextFetch({ ok: false, status: 500, body: { error: { message: "boom" } } });
+    expect(await processCalendarRetries()).toBe(0);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ calendar_status: "failed", calendar_attempts: 5 }));
   });
 
   it("queueCalendarRetry sets calendar_status pending", async () => {

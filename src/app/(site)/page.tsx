@@ -82,16 +82,16 @@ export default async function HomePage() {
             </div>
             {next && (
               <Link
-                href="/book"
+                href={next.kind === "slot" ? `/book?service=${next.serviceSlug}` : "/book"}
                 className="group absolute -bottom-6 left-3 right-3 flex items-center gap-4 rounded-2xl bg-pine-900 p-4 text-cream shadow-lift transition-transform hover:-translate-y-0.5 sm:left-auto sm:right-[-1.5rem] sm:w-72"
               >
                 <span className="grid size-11 shrink-0 place-items-center rounded-full bg-coral-400 text-pine-950">
                   <CalendarClock className="size-5" />
                 </span>
                 <span className="leading-tight">
-                  <span className="block text-sm text-mint-200">Next available</span>
+                  <span className="block text-sm text-mint-200">{next.kind === "now" ? "Consultations" : "Next available"}</span>
                   <span className="block font-display text-xl font-semibold">
-                    {next.day}, {next.time}
+                    {next.kind === "now" ? "Available now" : `${next.day}, ${next.time}${next.zone ? ` ${next.zone}` : ""}`}
                   </span>
                 </span>
               </Link>

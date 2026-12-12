@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CalendarPlus, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cancelAction, getRescheduleSlots, rescheduleAction } from "@/app/actions/booking";
@@ -75,7 +76,7 @@ export function BookingList({ bookings, timezone, empty }: { bookings: Booking[]
   );
 }
 
-export function BookingDetail({ booking, timezone }: { booking: Booking; timezone: string }) {
+export function BookingDetail({ booking, timezone, nowIso }: { booking: Booking; timezone: string; nowIso: string }) {
   const when = new Date(booking.start_at).toLocaleString("en-NG", {
     timeZone: timezone,
     weekday: "long",
@@ -126,7 +127,11 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
                 </a>
               </Button>
             ) : (
-              <p className="rounded-xl bg-mint-100 p-4 text-sm">Your video link is being prepared and will be emailed to you.</p>
+              <p className="rounded-xl bg-mint-100 p-4 text-sm">
+                {booking.calendar_status === "failed"
+                  ? "Your video link could not be created automatically. I have been alerted and will send it before the session."
+                  : "Your video link is being prepared and will be emailed to you."}
+              </p>
             ))}
           <Button asChild size="lg" variant="outline">
             <a href={`/booking/${booking.reference}/calendar.ics?t=${booking.access_token}`}>
@@ -170,7 +175,7 @@ export function BookingDetail({ booking, timezone }: { booking: Booking; timezon
         </dl>
       </section>
 
-      <ManageBooking booking={booking} timezone={timezone} />
+      <ManageBooking booking={booking} timezone={timezone} nowIso={nowIso} />
     </div>
   );
 }
@@ -191,8 +196,9 @@ function timeInZone(iso: string, tz: string) {
  * real availability (grid + double-booking exclusion, same as a fresh
  * booking) and moves the patient to /account with a toast; cancel confirms
  * twice, then reports the refund outcome inline. */
-function ManageBooking({ booking, timezone }: { booking: Booking; timezone: string }) {
+function ManageBooking({ booking, timezone, nowIso }: { booking: Booking; timezone: string; nowIso: string }) {
   const [pending, start] = useTransition();
+  const router = useRouter();
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -201,8 +207,9 @@ function ManageBooking({ booking, timezone }: { booking: Booking; timezone: stri
   const [newStart, setNewStart] = useState<string | null>(null);
   const reqId = useRef(0);
 
-  const upcoming = booking.status === "confirmed" && new Date(booking.start_at).getTime() > Date.now();
-  const inside5h = upcoming && new Date(booking.start_at).getTime() - Date.now() < 5 * 3600 * 1000;
+  const now = new Date(nowIso).getTime();
+  const upcoming = booking.status === "confirmed" && new Date(booking.start_at).getTime() > now;
+  const inside5h = upcoming && new Date(booking.start_at).getTime() - now < 5 * 3600 * 1000;
 
   const loadSlots = useCallback(async () => {
     const my = ++reqId.current;
@@ -227,9 +234,10 @@ function ManageBooking({ booking, timezone }: { booking: Booking; timezone: stri
     setLoadingSlots(false);
   }, [booking.id, timezone]);
 
-  useEffect(() => {
-    if (moving && Object.keys(slotsByDay).length === 0 && !loadingSlots) void loadSlots();
-  }, [moving, slotsByDay, loadingSlots, loadSlots]);
+  function beginMove() {
+    setMoving(true);
+    if (Object.keys(slotsByDay).length === 0 && !loadingSlots) void loadSlots();
+  }
 
   function doReschedule() {
     if (!newStart) return;
@@ -247,7 +255,7 @@ function ManageBooking({ booking, timezone }: { booking: Booking; timezone: stri
     start(async () => {
       const r = await cancelAction({ bookingId: booking.id });
       if (r.ok) {
-        window.location.assign("/account");
+        router.push("/account");
         return;
       }
       setNotice(r.error);
@@ -281,17 +289,17 @@ function ManageBooking({ booking, timezone }: { booking: Booking; timezone: stri
           {notice}
         </p>
       )}
-      {inside5h ? (
-        <p className="mt-2 text-sm text-muted-foreground">
-          This appointment starts within 5 hours, so it can no longer be moved or cancelled online. Reply to your
-          confirmation email and I will help.
-        </p>
-      ) : (
-        <div className="mt-4 grid gap-6">
+      <div className="mt-4 grid gap-6">
+        {inside5h ? (
+          <p className="text-sm text-muted-foreground">
+            This appointment starts within 5 hours, so it can no longer be moved online. You can still cancel below,
+            or reply to your confirmation email and I will help.
+          </p>
+        ) : (
           <div className="grid gap-3">
             <h3 className="font-semibold">Move to another time</h3>
             {!moving ? (
-              <Button size="sm" variant="outline" className="w-fit" onClick={() => setMoving(true)}>
+              <Button size="sm" variant="outline" className="w-fit" onClick={beginMove}>
                 Choose a new time
               </Button>
             ) : (
@@ -335,33 +343,33 @@ function ManageBooking({ booking, timezone }: { booking: Booking; timezone: stri
               </div>
             )}
           </div>
-          <div className="grid gap-3 border-t border-border pt-6">
-            <h3 className="font-semibold">Cancel this appointment</h3>
-            <p className="text-sm text-muted-foreground">
-              {booking.amount_minor === 0
-                ? "Cancelling is free — no payment was taken."
-                : "Cancel more than 24 hours before and you get a full refund; inside 24 hours a 20% fee applies."}
-            </p>
-            {!confirmingCancel ? (
-              <Button size="sm" variant="outline" className="w-fit" disabled={pending} onClick={() => setConfirmingCancel(true)}>
-                Cancel appointment
-              </Button>
-            ) : (
-              <div className="grid gap-2">
-                <p id="patient-cancel-confirm" className="text-sm font-semibold">Are you sure? This cannot be undone.</p>
-                <div className="flex flex-wrap gap-3">
-                  <Button size="sm" variant="destructive" disabled={pending} onClick={doCancel}>
-                    {pending ? "Cancelling…" : "Yes, cancel it"}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmingCancel(false)}>
-                    Keep my appointment
-                  </Button>
-                </div>
+        )}
+        <div className="grid gap-3 border-t border-border pt-6">
+          <h3 className="font-semibold">Cancel this appointment</h3>
+          <p className="text-sm text-muted-foreground">
+            {booking.amount_minor === 0
+              ? "Cancelling is free — no payment was taken."
+              : "Cancel more than 24 hours before and you get a full refund; inside 24 hours a 20% fee applies."}
+          </p>
+          {!confirmingCancel ? (
+            <Button size="sm" variant="outline" className="w-fit" disabled={pending} onClick={() => setConfirmingCancel(true)}>
+              Cancel appointment
+            </Button>
+          ) : (
+            <div className="grid gap-2">
+              <p id="patient-cancel-confirm" className="text-sm font-semibold">Are you sure? This cannot be undone.</p>
+              <div className="flex flex-wrap gap-3">
+                <Button size="sm" variant="destructive" disabled={pending} onClick={doCancel}>
+                  {pending ? "Cancelling…" : "Yes, cancel it"}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmingCancel(false)}>
+                  Keep my appointment
+                </Button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 }

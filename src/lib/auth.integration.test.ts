@@ -40,7 +40,7 @@ import { notifyDoctor, notifyPatient, sendAuthEmail } from "./notify/send";
 import { getPatientBooking, getPatientBookings, getPatientProfile, linkGuestBookingsToUser, requirePatient, tryClaimGuestBookingsForEmail } from "./patient-auth";
 import { packCountryCode } from "./seo/free-provider";
 import { claimPasswordResetRequest } from "./password-reset-limit";
-import { exchangeRecoveryLink, issueRecoveryLink, resetAdminPassword, verifyRecoveryGrant } from "./recovery-grant";
+import { exchangeRecoveryLink, issueRecoveryLink, resetPasswordWithGrant, verifyRecoveryGrant } from "./recovery-grant";
 
 const requestHeaders = new Headers();
 vi.mock("server-only", () => ({}));
@@ -656,7 +656,9 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     expect(await tryClaimGuestBookingsForEmail(patientEmail)).toBe(1);
     expect(await getPatientBookings(patient.id)).toMatchObject([{ id: rows[0].id }]);
     expect(await getPatientBooking(patient.id, rows[2].id)).toBeNull();
-    expect(await issueRecoveryLink(patient.id).then(() => "allowed", () => "denied")).toBe("denied");
+    // Recovery is available to patients too, not just the administrator.
+    const patientForm = (await exchangeRecoveryLink(await issueRecoveryLink(patient.id)))!;
+    expect(await resetPasswordWithGrant(patientForm, "patient replacement password")).toEqual({ userId: patient.id });
     requestHeaders.set("cookie", await authenticate(adminEmail, adminPassword));
     expect((await requireAdmin()).user.id).toBe(admin.userId);
     await expect(requirePatient()).rejects.toThrow("redirect /dashboard");
@@ -688,8 +690,8 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
     const token = exchanged.find(Boolean)!;
     expect(await verifyRecoveryGrant(token)).toBe(true);
     const newPassword = "changed fixture password";
-    const reset = await Promise.all([resetAdminPassword(token, newPassword), resetAdminPassword(token, newPassword)]);
-    expect(reset.sort()).toEqual([false, true]);
+    const reset = await Promise.all([resetPasswordWithGrant(token, newPassword), resetPasswordWithGrant(token, newPassword)]);
+    expect(reset.filter(Boolean)).toEqual([{ userId: admin.userId }]);
     expect(await verifyRecoveryGrant(token)).toBe(false);
     for (const cookie of cookies) {
       requestHeaders.set("cookie", cookie);
@@ -719,7 +721,7 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
       }, { timeout: 4000, interval: 25 }).toBe(true);
     };
     let login: ReturnType<typeof signInAdminWithPassword> | undefined;
-    let reset: ReturnType<typeof resetAdminPassword> | undefined;
+    let reset: ReturnType<typeof resetPasswordWithGrant> | undefined;
     try {
       await blocker.query(`CREATE FUNCTION pause_session_insert() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN PERFORM pg_advisory_xact_lock(392287); RETURN NEW; END $$;
@@ -727,11 +729,11 @@ describe.runIf(process.env.RUN_AUTH_INTEGRATION === "1")("PostgreSQL identity an
         SELECT pg_advisory_lock(392287)`);
       login = signInAdminWithPassword(admin.userId, adminEmail, adminPassword, new Headers());
       await waitForQuery('insert into "session"%');
-      reset = resetAdminPassword(grant, "replacement fixture password");
+      reset = resetPasswordWithGrant(grant, "replacement fixture password");
       await waitForQuery('update "account"%');
       await blocker.query("SELECT pg_advisory_unlock(392287)");
       expect((await login).token).toBeTruthy();
-      expect(await reset).toBe(true);
+      expect(await reset).toEqual({ userId: admin.userId });
       expect(await getDb().select().from(session)).toHaveLength(0);
       await expect(signInAdminWithPassword(admin.userId, adminEmail, adminPassword, new Headers())).rejects.toThrow();
       expect(await authenticate(adminEmail, "replacement fixture password")).toBeTruthy();

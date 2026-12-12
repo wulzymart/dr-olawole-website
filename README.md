@@ -46,6 +46,8 @@ cp .env.example .env.local
 | `KEYWORD_SIDECAR_URL`, `KEYWORD_SIDECAR_TOKEN` | Optional server-only free keyword sidecar base URL and bearer token for live keyword research. The token is optional. |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
 
+The app runs maintenance (releasing unpaid holds, sending reminders, retrying calendar syncs) every minute in production. Set `MAINTENANCE_CRON=off` to disable that and schedule `GET /api/cron/maintenance` yourself with an `Authorization: Bearer $CRON_SECRET` header.
+
 `.env*` is ignored by git; `.env.example` is the only committed environment file. Never commit real credentials.
 
 `USEREMAIL` and `PASSWORD` are intentionally empty in `.env.example`: a copied file cannot create an administrator with a known password. Set both to real values before the first deployment. Initialization exits if first-run credentials are missing.

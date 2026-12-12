@@ -40,7 +40,12 @@ export async function flutterwaveVerifyByReference(reference: string) {
     cache: "no-store",
   });
   const json = await res.json();
-  if (!res.ok || json.status !== "success" || !json.data) return null;
+  // 400/404 = Flutterwave does not know this reference; anything else is a provider fault worth retrying.
+  if (!res.ok) {
+    if (res.status === 400 || res.status === 404) return null;
+    throw new Error(`Flutterwave verify failed (${res.status}).`);
+  }
+  if (json.status !== "success" || !json.data) return null;
   return {
     paid: json.data.status === "successful",
     amountMinor: Math.round(Number(json.data.amount) * 100),
@@ -51,19 +56,19 @@ export async function flutterwaveVerifyByReference(reference: string) {
 }
 
 /**
- * Refunds a settled Flutterwave transaction by its tx_ref. Flutterwave takes
- * the amount in major units. Never throws and never logs: a failure
- * (refused, unconfigured, offline) resolves `{ ok: false }` so the caller
- * can fall back to a manual refund.
+ * Refunds a settled Flutterwave transaction by its transaction id (the value
+ * stored at settle time). Flutterwave takes the amount in major units.
+ * Never throws and never logs: a failure (refused, unconfigured, offline)
+ * resolves `{ ok: false }` so the caller can fall back to a manual refund.
  */
 export async function flutterwaveRefund(args: { reference: string; amountMinor: number }): Promise<{ ok: boolean; providerRef?: string }> {
   try {
     const key = await getSecret("flutterwave_secret");
     if (!key) return { ok: false };
-    const res = await fetch(`${API}/refunds`, {
+    const res = await fetch(`${API}/transactions/${encodeURIComponent(args.reference)}/refund`, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ tx_ref: args.reference, amount: args.amountMinor / 100 }),
+      body: JSON.stringify({ amount: args.amountMinor / 100 }),
     });
     const json = await res.json();
     if (!res.ok || !json || json.status !== "success") return { ok: false };

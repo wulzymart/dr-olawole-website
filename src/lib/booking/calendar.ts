@@ -184,3 +184,28 @@ export function buildIcs(b: Booking, site: SiteSettings): string {
     "END:VCALENDAR",
   ].join("\r\n");
 }
+
+/**
+ * The cancellation counterpart of buildIcs: same UID, bumped SEQUENCE and
+ * METHOD:CANCEL + STATUS:CANCELLED, so a calendar that imported the original
+ * event removes it instead of keeping a cancelled appointment.
+ */
+export function buildCancelIcs(b: Booking, site: SiteSettings): string {
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Dr Olawole//Consultations//EN",
+    "METHOD:CANCEL",
+    "BEGIN:VEVENT",
+    `UID:${b.reference}@consultation`,
+    `DTSTAMP:${icsStamp(new Date().toISOString())}`,
+    "SEQUENCE:1",
+    "STATUS:CANCELLED",
+    `DTSTART:${icsStamp(b.start_at)}`,
+    `DTEND:${icsStamp(b.end_at)}`,
+    `SUMMARY:${icsEsc(`Cancelled: ${b.service_name} with ${site.short_name}`)}`,
+    `DESCRIPTION:${icsEsc(`This consultation (${b.reference}) has been cancelled.`)}`,
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+}

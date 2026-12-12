@@ -1,10 +1,43 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { formatMoney, priceFor } from "@/lib/money";
 import type { Currency, Service } from "@/lib/types";
 
 const CurrencyContext = createContext<Currency>("NGN");
+
+// Module-level store: the detected currency is shared by every mount and
+// announced to subscribers, so detection never needs setState inside an effect.
+let detected: Currency | null = null;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function readSnapshot(): Currency {
+  if (detected) return detected;
+  try {
+    const cached = sessionStorage.getItem("currency");
+    if (cached === "NGN" || cached === "USD") return cached;
+  } catch {}
+  return "NGN";
+}
+
+function serverSnapshot(): Currency {
+  return "NGN";
+}
+
+function publish(currency: Currency) {
+  detected = currency;
+  try {
+    sessionStorage.setItem("currency", currency);
+  } catch {}
+  for (const listener of listeners) listener();
+}
 
 /**
  * Detects the visitor's currency once from their location (see /api/geo)
@@ -13,25 +46,22 @@ const CurrencyContext = createContext<Currency>("NGN");
  * outside Nigeria.
  */
 export function CurrencyProvider({ children }: { children: ReactNode }) {
-  const [currency, setCurrency] = useState<Currency>("NGN");
+  const currency = useSyncExternalStore(subscribe, readSnapshot, serverSnapshot);
 
   useEffect(() => {
-    let cancelled = false;
+    if (detected) return;
     try {
       const cached = sessionStorage.getItem("currency");
       if (cached === "NGN" || cached === "USD") {
-        setCurrency(cached);
+        publish(cached);
         return;
       }
     } catch {}
+    let cancelled = false;
     fetch("/api/geo", { cache: "no-store" })
       .then((r) => r.json())
       .then((d: { currency: Currency }) => {
-        if (cancelled) return;
-        setCurrency(d.currency);
-        try {
-          sessionStorage.setItem("currency", d.currency);
-        } catch {}
+        if (!cancelled) publish(d.currency);
       })
       .catch(() => {});
     return () => {

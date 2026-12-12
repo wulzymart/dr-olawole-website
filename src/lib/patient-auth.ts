@@ -16,14 +16,21 @@ export function validatePatientSignup(
   return { ok: true, email: normaliseEmail(email), password };
 }
 
-export function safeNextPath(next: string | null | undefined, fallback: string) {
-  if (!next?.startsWith("/") || next.startsWith("//") || next.includes("\\") || Array.from(next).some(c => c.charCodeAt(0) < 32)) return fallback;
-  return next;
+export function safeNextPath(next: string | string[] | null | undefined, fallback: string) {
+  // Search params can repeat (?next=a&next=b), which Next hands over as an array.
+  const value = Array.isArray(next) ? next[0] : next;
+  if (!value?.startsWith("/") || value.startsWith("//") || value.includes("\\") || Array.from(value).some(c => c.charCodeAt(0) < 32)) return fallback;
+  return value;
 }
 
-export async function requirePatient(next = "/account") {
+export async function requirePatient(next = "/account", extra?: { error?: string; verified?: boolean }) {
   const user = await getSessionUser();
-  if (!user?.emailVerified) redirect(`/signup?next=${encodeURIComponent(safeNextPath(next, "/account"))}`);
+  if (!user?.emailVerified) {
+    const query = new URLSearchParams({ next: safeNextPath(next, "/account") });
+    if (extra?.error) query.set("error", extra.error);
+    if (extra?.verified) query.set("verified", "1");
+    redirect(`/signup?${query.toString()}`);
+  }
   if (await isBootstrapAdmin(user.id)) redirect("/dashboard");
   return { user };
 }

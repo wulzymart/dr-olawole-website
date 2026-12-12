@@ -141,6 +141,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ id: 
               refundStatus={b.refund_status}
               meetingMode={b.meeting_mode}
               meetingUrl={b.meeting_url}
+              isUpcoming={DateTime.fromISO(b.start_at) > DateTime.now()}
               dateValue={start.toFormat("yyyy-MM-dd")}
               timeValue={start.toFormat("HH:mm")}
             />

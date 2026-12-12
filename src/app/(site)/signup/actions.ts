@@ -29,12 +29,12 @@ export async function signUpPatient(_: PatientAuthState, formData: FormData): Pr
   if (!await claimPatientAuth("signup", checked.email, requestHeaders)) return { ok: false, message: "Too many sign-up attempts. Please try again later." };
   try {
     await getAuth().api.signUpEmail({ headers: requestHeaders, body: {
-      name, email: checked.email, password: checked.password, callbackURL: `/account?next=${encodeURIComponent(next)}`,
+      name, email: checked.email, password: checked.password, callbackURL: `/account?verified=1&next=${encodeURIComponent(next)}`,
     } });
   } catch {
     return { ok: false, message: "We could not create your account. Please try again." };
   }
-  return { ok: true, message: "Check your inbox for a verification link. If you already verified your address, sign in below." };
+  return { ok: true, message: "Check your inbox for a verification link. If it does not arrive, sign in below and we will send a new one." };
 }
 
 export async function signInPatient(_: PatientAuthState, formData: FormData): Promise<PatientAuthState> {

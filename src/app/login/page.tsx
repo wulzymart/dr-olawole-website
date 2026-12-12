@@ -13,14 +13,16 @@ const NOTICES: Record<string, string> = {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; reset?: string }>;
+  searchParams: Promise<{ error?: string; reset?: string; next?: string | string[] }>;
 }) {
-  const { error, reset } = await searchParams;
+  const { error, reset, next } = await searchParams;
+  // The proxy appends ?next=<dashboard path>; only ever follow a local dashboard path.
+  const target = typeof next === "string" && next.startsWith("/dashboard") && !next.startsWith("//") ? next : undefined;
   const notice =
     (error ? NOTICES[error] : undefined) ??
     (reset === "success" ? "Your password has been reset. Sign in with your new password." : undefined);
   const user = await getSessionUser();
-  if (user?.emailVerified && await isBootstrapAdmin(user.id)) redirect("/dashboard");
+  if (user?.emailVerified && await isBootstrapAdmin(user.id)) redirect(target ?? "/dashboard");
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">
       <div className="relative hidden bg-pine-900 p-14 text-cream lg:flex lg:flex-col lg:justify-between">
@@ -32,7 +34,7 @@ export default async function LoginPage({
           <h1 className="display-3">Dashboard sign in</h1>
           <p className="mt-3 text-muted-foreground">Enter your email and password to access the dashboard.</p>
           <div className="mt-8">
-            <LoginForm notice={notice} />
+            <LoginForm notice={notice} next={target} />
           </div>
           <Link href="/" className="mt-10 inline-block text-sm text-muted-foreground underline lg:hidden">Back to the website</Link>
         </div>

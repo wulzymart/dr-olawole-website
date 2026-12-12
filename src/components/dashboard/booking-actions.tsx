@@ -27,11 +27,12 @@ interface Props {
   refundStatus: RefundStatus;
   meetingMode: string;
   meetingUrl: string | null;
+  isUpcoming: boolean;
   dateValue: string;
   timeValue: string;
 }
 
-export function BookingActions({ id, status, paymentStatus, refundStatus, meetingMode, meetingUrl, dateValue, timeValue }: Props) {
+export function BookingActions({ id, status, paymentStatus, refundStatus, meetingMode, meetingUrl, isUpcoming, dateValue, timeValue }: Props) {
   const [pending, start] = useTransition();
   const [url, setUrl] = useState(meetingUrl ?? "");
   const [date, setDate] = useState(dateValue);
@@ -50,7 +51,8 @@ export function BookingActions({ id, status, paymentStatus, refundStatus, meetin
     });
   }
 
-  const live = status === "confirmed" || status === "awaiting_verification";
+  const upcoming = isUpcoming;
+  const live = upcoming && (status === "confirmed" || status === "awaiting_verification");
 
   return (
     <div className="grid gap-8">
@@ -64,7 +66,7 @@ export function BookingActions({ id, status, paymentStatus, refundStatus, meetin
         </section>
       )}
 
-      {status === "confirmed" && (
+      {status === "confirmed" && !upcoming && (
         <div className="flex flex-wrap gap-3">
           <Button disabled={pending} onClick={() => run(() => setBookingStatus({ id, status: "completed" }))}>Mark as completed</Button>
           <Button variant="outline" disabled={pending} onClick={() => run(() => setBookingStatus({ id, status: "no_show" }))}>Patient did not attend</Button>

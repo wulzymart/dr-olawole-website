@@ -4,6 +4,7 @@ import { paymentEvents } from "@/lib/db/schema";
 import { getSecret } from "@/lib/secrets";
 import { hmacSha512Hex, safeEqual } from "@/lib/crypto";
 import { settlePayment } from "@/lib/booking/core";
+import { notifyDoctor } from "@/lib/notify/send";
 import { paystackVerify } from "@/lib/payments/paystack";
 
 export async function POST(request: Request) {
@@ -20,9 +21,19 @@ export async function POST(request: Request) {
 
   if (event.event === "charge.success" && reference) {
     // Confirm with Paystack directly rather than trusting the payload alone.
-    const v = await paystackVerify(reference);
+    let v;
+    try {
+      v = await paystackVerify(reference);
+    } catch {
+      // Provider unavailable: fail the webhook so Paystack redelivers it.
+      return NextResponse.json({ error: "verification unavailable" }, { status: 502 });
+    }
     if (v?.paid) {
-      await settlePayment({ reference, provider: "paystack", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
+      const settled = await settlePayment({ reference, provider: "paystack", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
+      // A lost slot already alerts the doctor; anything else means money may have moved without a booking.
+      if (!settled.ok && settled.reason !== "slot lost after payment") {
+        await notifyDoctor(`Payment not settled: ${reference}`, `Paystack says this payment succeeded (${v.amountMinor} ${v.currency}) but it could not be matched to the booking: ${settled.reason}. Check the Paystack dashboard.`);
+      }
     }
   }
   return NextResponse.json({ received: true });

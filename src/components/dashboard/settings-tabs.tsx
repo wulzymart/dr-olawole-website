@@ -10,6 +10,7 @@ import type { AiSelection } from "@/lib/editorial/providers";
 
 export function SettingsTabs(p: {
   initialTab: string;
+  googleNotice?: { ok: boolean; msg: string };
   site: SiteSettings;
   priv: PrivateSettings;
   secrets: Record<SecretKey, { saved: boolean; hint: string | null }>;
@@ -21,6 +22,14 @@ export function SettingsTabs(p: {
   const tab = ["profile", "booking", "payments", "integrations", "publishing"].includes(p.initialTab) ? p.initialTab : "profile";
   return (
     <Tabs defaultValue={tab}>
+      {p.googleNotice && (
+        <p
+          role="status"
+          className={`mb-6 rounded-xl p-4 text-sm ${p.googleNotice.ok ? "bg-mint-100 text-pine-800" : "bg-amber-100 text-amber-900"}`}
+        >
+          {p.googleNotice.msg || (p.googleNotice.ok ? "Google Calendar connected." : "Google Calendar could not be connected.")}
+        </p>
+      )}
       <TabsList className="mb-8 flex-wrap">
         <TabsTrigger value="profile">Profile</TabsTrigger>
         <TabsTrigger value="booking">Booking rules</TabsTrigger>

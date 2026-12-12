@@ -26,7 +26,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         ← Back to my appointments
       </Link>
       <h1 className="display-2">{booking.service_name}</h1>
-      <BookingDetail booking={booking} timezone={site.timezone} />
+      <BookingDetail booking={booking} timezone={site.timezone} nowIso={new Date().toISOString()} />
       {summary.status === "available" && (
         <section aria-labelledby="consultation-summary" className="grid gap-3 rounded-2xl border bg-white p-6">
           <h2 id="consultation-summary" className="font-display text-xl font-semibold">Consultation summary</h2>

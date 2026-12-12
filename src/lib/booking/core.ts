@@ -7,7 +7,7 @@ import { postgresCode } from "../db/errors";
 import { availabilityExceptions, availabilityRules, bookings, privateSettings, services, siteSettings } from "../db/schema";
 import { randomToken, safeEqual } from "../crypto";
 import { priceFor } from "../money";
-import { computeSlots } from "./slots";
+import { computeSlots, windowsForDay } from "./slots";
 import { isGridZoned } from "./grid";
 import { getSecret } from "../secrets";
 import { notifyDoctor, notifyPatient } from "../notify/send";
@@ -86,6 +86,27 @@ export async function availableSlots(service: Pick<Service, "duration_minutes">,
     maxAdvanceDays: priv.max_advance_days,
     from,
     to,
+  });
+}
+
+/**
+ * True when the current time falls inside one of today's working windows
+ * (site time zone, honoring a day exception). This is a presence label for
+ * the home page, not a promise that a slot can start this minute: minimum
+ * notice and existing bookings are not considered.
+ */
+export async function openNow(tz: string): Promise<boolean> {
+  const db = getDb();
+  const now = DateTime.now().setZone(tz);
+  const today = now.toFormat("yyyy-MM-dd");
+  const [rules, exceptions] = await Promise.all([
+    db.select().from(availabilityRules),
+    db.select().from(availabilityExceptions).where(eq(availabilityExceptions.on_date, today)),
+  ]);
+  return windowsForDay(now, rules, exceptions).some((w) => {
+    const start = DateTime.fromISO(`${today}T${w.start.slice(0, 5)}`, { zone: tz });
+    const end = DateTime.fromISO(`${today}T${w.end.slice(0, 5)}`, { zone: tz });
+    return now >= start && now < end;
   });
 }
 
@@ -480,6 +501,7 @@ export async function rescheduleBooking(args: {
     start_at: start.toISO()!,
     end_at: start.plus({ minutes: duration }).toISO()!,
     calendar_status: "pending" as const,
+    calendar_attempts: 0,
     // A new time needs fresh reminders: the old "sent" marks belong to the
     // old slot. Centralised here so patient and doctor moves both reset.
     reminders_sent: {},
@@ -535,7 +557,7 @@ export async function cancelBooking(args: {
     cancelled_by: args.actor,
     cancelled_at: new Date().toISOString(),
     ...(args.reason ? { cancelled_reason: args.reason } : {}),
-    ...(booking.google_event_id ? { calendar_status: "pending" as const } : {}),
+    ...(booking.google_event_id ? { calendar_status: "pending" as const, calendar_attempts: 0 } : {}),
     refund_amount_minor: refundMinor,
     refund_status: "none" as const,
     hold_expires_at: null,

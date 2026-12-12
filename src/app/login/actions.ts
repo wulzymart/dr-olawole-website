@@ -26,7 +26,8 @@ export async function signIn(_: LoginState, formData: FormData): Promise<LoginSt
   } catch {
     return invalid;
   }
-  redirect("/dashboard");
+  const next = String(formData.get("next") ?? "");
+  redirect(next.startsWith("/dashboard") && !next.startsWith("//") ? next : "/dashboard");
 }
 
 export async function signOut() {

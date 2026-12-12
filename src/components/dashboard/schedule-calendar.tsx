@@ -29,7 +29,8 @@ function DayDetail({ day, tz }: { day: DaySummary; tz: string }) {
   const save = () =>
     start(async () => {
       const r = await saveDateHours({ on_date: day.date, is_closed: closed, windows: closed ? [] : windows, note: null });
-      r.ok ? toast.success(r.message ?? "Saved") : toast.error(r.error);
+      if (r.ok) toast.success(r.message ?? "Saved");
+      else toast.error(r.error);
     });
 
   return (

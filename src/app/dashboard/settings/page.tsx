@@ -7,8 +7,8 @@ import { secretStatus } from "@/lib/secrets";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { SettingsTabs } from "@/components/dashboard/settings-tabs";
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const { tab } = await searchParams;
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; google?: string; msg?: string }> }) {
+  const { tab, google, msg } = await searchParams;
   await requireAdmin();
   const { site, priv } = await loadSettings();
   const secrets = await secretStatus();
@@ -19,7 +19,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Settings" description="Your profile, booking rules, payments, reminders and publishing." />
-      <SettingsTabs initialTab={tab ?? "profile"} site={site} priv={priv} secrets={secrets} webhookBase={webhookBase} publishing={{ keywordResearchConfigured: isKeywordResearchConfigured(), ai }} />
+      <SettingsTabs initialTab={tab ?? "profile"} googleNotice={google ? { ok: google === "connected", msg: msg ?? "" } : undefined} site={site} priv={priv} secrets={secrets} webhookBase={webhookBase} publishing={{ keywordResearchConfigured: isKeywordResearchConfigured(), ai }} />
     </>
   );
 }

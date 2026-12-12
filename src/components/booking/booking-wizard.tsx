@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, useTransition, useEffect } from "react";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/style.css";
 import { CalendarDays, Clock, Loader2, Lock, MessageCircle, Phone, Video } from "lucide-react";
@@ -59,7 +59,13 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
   const [serviceId, setServiceId] = useState(initial?.id ?? "");
   const service = services.find((s) => s.id === serviceId);
   const [mode, setMode] = useState<MeetingMode>(initial?.modes[0] ?? "meet");
-  const [tz, setTz] = useState("Africa/Lagos");
+  // The visitor's zone only exists in the browser: the server snapshot keeps
+  // server rendering and hydration identical.
+  const tz = useSyncExternalStore(
+    () => () => {},
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lagos",
+    () => "Africa/Lagos",
+  );
   const [month, setMonth] = useState(() => new Date());
   const [slotsByDay, setSlotsByDay] = useState<Record<string, string[]>>({});
   const [loadingSlots, setLoadingSlots] = useState(false);
@@ -81,10 +87,6 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
   const [pending, startTransition] = useTransition();
   const reqId = useRef(0);
 
-  useEffect(() => {
-    setTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lagos");
-  }, []);
-
   const price = service ? priceFor(service, currency) : null;
   const isFree = price?.minor === 0;
 
@@ -94,21 +96,31 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
       if (!id) return;
       const my = ++reqId.current;
       setLoadingSlots(true);
-      const first = new Date(m.getFullYear(), m.getMonth(), 1);
-      const last = new Date(m.getFullYear(), m.getMonth() + 1, 0);
-      const pad = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-      const { slots } = await getSlots({ serviceId: id, from: dayKey(pad(first, -1)), to: dayKey(pad(last, 1)) });
-      if (my !== reqId.current) return;
-      const grouped: Record<string, string[]> = {};
-      for (const iso of Object.values(slots).flat()) (grouped[keyInZone(iso, zone)] ??= []).push(iso);
-      for (const k of Object.keys(grouped)) grouped[k].sort();
-      setSlotsByDay(grouped);
-      setLoadingSlots(false);
+      try {
+        const first = new Date(m.getFullYear(), m.getMonth(), 1);
+        const last = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+        const pad = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+        const { slots } = await getSlots({ serviceId: id, from: dayKey(pad(first, -1)), to: dayKey(pad(last, 1)) });
+        if (my !== reqId.current) return;
+        const grouped: Record<string, string[]> = {};
+        for (const iso of Object.values(slots).flat()) (grouped[keyInZone(iso, zone)] ??= []).push(iso);
+        for (const k of Object.keys(grouped)) grouped[k].sort();
+        setSlotsByDay(grouped);
+      } catch {
+        if (my !== reqId.current) return;
+        setSlotsByDay({});
+        toast.error("Could not load available times. Check your connection and try again.");
+      } finally {
+        if (my === reqId.current) setLoadingSlots(false);
+      }
     },
     [],
   );
 
   useEffect(() => {
+    // Fetch availability whenever the visible month, service or visitor zone
+    // changes. The synchronous loading flag is intentional feedback.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadMonth(month, serviceId, tz);
   }, [month, serviceId, tz, loadMonth]);
 
@@ -141,7 +153,8 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
     if (!form.age.trim() || !Number.isInteger(age) || age < 0 || age > 120) next.age = "Enter your age (0–120).";
     if (!form.gender) next.gender = "Choose an option.";
     if (form.address.trim().length < 5) next.address = "Enter your address (at least 5 characters).";
-    if (!isFree && !method) next.method = "Choose how you would like to pay.";
+    if (!isFree && methods.length === 0) next.method = "Online payment is not available right now.";
+    else if (!isFree && !method) next.method = "Choose how you would like to pay.";
     if (!consent) next.consent = "Please accept to continue.";
     setErrors(next);
     if (Object.keys(next).length) {
@@ -184,7 +197,7 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
   if (services.length === 0) {
     return <p className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">Bookings are not open yet. Please check back soon.</p>;
   }
-  if (!isFree && methods.length === 0) {
+  if (!isFree && methods.length === 0 && services.every((s) => priceFor(s, currency).minor > 0)) {
     return (
       <p className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
         Online payment is being set up. Please contact {doctorName} directly to arrange a consultation.
@@ -387,6 +400,11 @@ export function BookingWizard({ services, currency, methods, initialSlug, doctor
                 </label>
               ))}
             </div>
+            {methods.length === 0 && (
+              <p className="rounded-xl bg-mint-100 p-4 text-sm">
+                Online payment is not available right now. Choose a free consultation, or contact {doctorName} directly.
+              </p>
+            )}
             {errors.method && <p role="alert" className="mt-3 text-sm font-medium text-destructive">{errors.method}</p>}
           </section>
         )}

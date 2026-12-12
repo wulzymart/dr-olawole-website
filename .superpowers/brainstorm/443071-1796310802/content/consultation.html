@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Consultation workspace preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#20382f;font:16px/1.55 system-ui}header{background:#193d34;color:white;padding:15px max(5vw,20px)}main{max-width:1140px;margin:auto;padding:28px 20px}h1,h2{font-family:Georgia,serif;font-weight:500;margin:0}h1{font-size:40px}small{color:#50665c}section,aside{background:white;border:1px solid #d3dcd5;border-radius:12px;padding:22px;margin-bottom:16px}article{display:grid;grid-template-columns:2fr 1fr;gap:18px;align-items:start}button,summary{cursor:pointer}button{border:1px solid #557369;border-radius:6px;background:white;color:#24483c;padding:8px 12px;font:inherit}button.primary{background:#215447;color:white}textarea,[contenteditable]{width:100%;border:1px solid #b9c9bf;border-radius:6px;padding:12px;margin:8px 0;font:inherit;color:inherit;min-height:110px}details{border-top:1px solid #dce3dc;padding:14px 0}dialog{max-width:460px;border:1px solid #a8b9ac;border-radius:12px;padding:22px}#copyStatus{margin-left:8px}#patientText{white-space:pre-wrap}@media(max-width:740px){article{grid-template-columns:1fr}}
+</style>
+<header>Dr. Olawole &nbsp; / &nbsp; Clinician dashboard</header><main><small>Booking · 3 December 2026 · Fictional record</small><h1>Ada Bello</h1><p>Follow-up consultation</p>
+<article><div><section><h2>Private consultation note</h2><small>Visible only to you</small><div id="note" contenteditable="true" role="textbox" aria-label="Private consultation note"><b>Visit discussion</b><p>Ada brought her journal to review changes since the last visit.</p><b>Agreed next steps</b><p>Bring your journal to the next appointment so we can review it together.</p></div><button id="copy">Add selection to summary</button><small role="status" id="copyStatus"></small></section>
+<section><h2>Patient summary</h2><small id="visibility">Private draft</small><textarea id="draft" aria-label="Patient summary draft" placeholder="Add a passage from your note, then edit it here."></textarea><button class="primary" id="preview">Preview summary</button></section></div>
+<aside><h2>Previous consultations</h2><p><small>Ada Bello’s history</small></p><details><summary>19 November 2026 · Follow-up</summary><p>Ada began recording questions between appointments. Agreed to review her journal at the next visit.</p></details><details><summary>5 November 2026 · Initial visit</summary><p>Discussed Ada’s goals and preferred format for follow-up visits.</p></details></aside></article>
+<dialog id="review"><h2>Patient preview</h2><p id="patientText"></p><button id="edit">Back to draft</button> <button class="primary" id="share">Share summary</button></dialog></main>
+<script>
+const el=id=>document.getElementById(id);
+let selected='';
+function readSelection(){const s=window.getSelection();if(s.rangeCount && el('note').contains(s.getRangeAt(0).commonAncestorContainer))selected=s.toString().trim();}
+el('note').addEventListener('mouseup',readSelection);
+el('note').addEventListener('keyup',readSelection);
+el('copy').onclick=()=>{if(!selected){el('copyStatus').textContent='Select text in the private note first.';return;}const draft=el('draft');draft.value+=(draft.value?'\n\n':'')+selected;selected='';window.getSelection().removeAllRanges();draft.dispatchEvent(new Event('input'));el('copyStatus').textContent='Added to draft.';};
+let shared=false;
+el('draft').oninput=()=>{el('visibility').textContent=shared?'Changes pending review':'Private draft';};
+el('preview').onclick=()=>{if(!el('draft').value.trim()){el('draft').focus();return;}el('patientText').textContent=el('draft').value;el('review').showModal();};
+el('edit').onclick=()=>el('review').close();
+el('share').onclick=()=>{shared=true;el('visibility').textContent='Shared in this demo';el('review').close();};
+</script></html>

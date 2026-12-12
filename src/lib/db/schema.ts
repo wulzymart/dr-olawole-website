@@ -285,6 +285,7 @@ export const bookings = pgTable("bookings", {
   meeting_url: text(),
   google_event_id: text(),
   calendar_status: text().$type<Booking["calendar_status"]>().notNull().default("none"),
+  calendar_attempts: integer().notNull().default(0),
   hold_expires_at: isoTimestamp(),
   reminders_sent: jsonb().$type<Booking["reminders_sent"]>().notNull().default({}),
   cancelled_reason: text(),

@@ -36,6 +36,22 @@ function at(day: DateTime, hhmm: string) {
 }
 
 /**
+ * The working windows for one day: an exception for that date replaces the
+ * weekly rule (a closed exception means no windows). Shared by slot
+ * computation and the "open now" check so both agree on what is open.
+ */
+export function windowsForDay(day: DateTime, rules: Rule[], exceptions: Exception[]) {
+  const key = day.toFormat("yyyy-MM-dd");
+  const exception = exceptions.filter((e) => e.on_date === key);
+  if (exception.length > 0) {
+    return exception.some((e) => e.is_closed)
+      ? []
+      : exception.map((e) => ({ start: e.start_time!, end: e.end_time! }));
+  }
+  return rules.filter((r) => r.weekday === day.weekday).map((r) => ({ start: r.start_time, end: r.end_time }));
+}
+
+/**
  * Returns available start times (UTC ISO strings) grouped by site-local date.
  * Working windows come from weekly rules, replaced by an exception for that
  * date when one exists. A start is offered only when the whole consultation
@@ -60,15 +76,7 @@ export function computeSlots(input: SlotInput): Record<string, string[]> {
 
   while (day <= last) {
     const key = day.toFormat("yyyy-MM-dd");
-    const exception = exceptions.filter((e) => e.on_date === key);
-    let windows: { start: string; end: string }[];
-    if (exception.length > 0) {
-      windows = exception.some((e) => e.is_closed)
-        ? []
-        : exception.map((e) => ({ start: e.start_time!, end: e.end_time! }));
-    } else {
-      windows = rules.filter((r) => r.weekday === day.weekday).map((r) => ({ start: r.start_time, end: r.end_time }));
-    }
+    const windows = windowsForDay(day, rules, exceptions);
 
     const starts: string[] = [];
     for (const w of windows) {

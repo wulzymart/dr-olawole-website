@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { DateTime } from "luxon";
 import { CalendarPlus, CheckCircle2, Clock, Video, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getBookingByToken, loadSettings, settlePayment } from "@/lib/booking/core";
+import { ResumePayment } from "@/components/booking/resume-payment";
+import { getBookingByToken, loadSettings, settlePayment, enabledMethods } from "@/lib/booking/core";
 import { paystackVerify } from "@/lib/payments/paystack";
 import { flutterwaveVerifyByReference } from "@/lib/payments/flutterwave";
 import { formatMoney } from "@/lib/money";
@@ -13,7 +14,7 @@ import { MODE_LABEL, type Booking } from "@/lib/types";
 export const metadata: Metadata = { title: "Your booking", robots: { index: false, follow: false } };
 
 async function refreshIfPaid(b: Booking): Promise<Booking> {
-  if (b.status !== "pending_payment" || (b.payment_method !== "paystack" && b.payment_method !== "flutterwave")) return b;
+  if (!["pending_payment", "expired"].includes(b.status) || (b.payment_method !== "paystack" && b.payment_method !== "flutterwave")) return b;
   try {
     const v = b.payment_method === "paystack" ? await paystackVerify(b.reference) : await flutterwaveVerifyByReference(b.reference);
     if (v?.paid) {
@@ -37,16 +38,31 @@ export default async function BookingPage({
   if (!found) notFound();
   const b = await refreshIfPaid(found);
   const { site, priv } = await loadSettings();
+  const methods = await enabledMethods(priv, b.currency);
 
   const when = DateTime.fromISO(b.start_at).setZone(site.timezone);
   const patientZone = b.patient_timezone && b.patient_timezone !== site.timezone ? DateTime.fromISO(b.start_at).setZone(b.patient_timezone) : null;
 
-  const state =
-    b.status === "confirmed" || b.status === "completed"
-      ? { icon: CheckCircle2, tone: "text-emerald-700", title: b.status === "completed" ? "Consultation complete" : "You are booked in", body: "A confirmation has been sent to your email." }
-      : b.status === "pending_payment"
-        ? { icon: Clock, tone: "text-pine-700", title: "Payment not completed yet", body: "Your time is held for a short while." }
-        : { icon: XCircle, tone: "text-destructive", title: b.status === "expired" ? "This hold has expired" : "This booking was cancelled", body: "You are welcome to book another time." };
+  const state = (() => {
+    switch (b.status) {
+      case "confirmed":
+        return { icon: CheckCircle2, tone: "text-emerald-700", title: "You are booked in", body: "A confirmation has been sent to your email." };
+      case "completed":
+        return { icon: CheckCircle2, tone: "text-emerald-700", title: "Consultation complete", body: "A confirmation has been sent to your email." };
+      case "pending_payment":
+        return { icon: Clock, tone: "text-pine-700", title: "Payment not completed yet", body: "Your time is held for a short while." };
+      case "awaiting_verification":
+        return { icon: Clock, tone: "text-pine-700", title: "Payment is being verified", body: "We are checking your payment. You will be confirmed once it clears." };
+      case "no_show":
+        return { icon: XCircle, tone: "text-destructive", title: "Marked as not attended", body: "This consultation was recorded as a no-show. Reply to your confirmation email if that is wrong." };
+      case "expired":
+        return { icon: XCircle, tone: "text-destructive", title: "This hold has expired", body: "You are welcome to book another time." };
+      case "cancelled":
+        return b.payment_status === "paid"
+          ? { icon: XCircle, tone: "text-destructive", title: "This booking was cancelled", body: "Your payment arrived after the time was taken. I have been notified and will contact you about a refund." }
+          : { icon: XCircle, tone: "text-destructive", title: "This booking was cancelled", body: "You are welcome to book another time." };
+    }
+  })();
   const Icon = state.icon;
 
   return (
@@ -94,9 +110,26 @@ export default async function BookingPage({
       )}
 
       {b.status === "pending_payment" && (
-        <div className="mt-8 flex flex-wrap items-center gap-4">
-          <Button asChild size="lg"><Link href={`/booking/${b.reference}?t=${b.access_token}`}>Check payment status</Link></Button>
-          <Button asChild size="lg" variant="outline"><Link href="/book">Start again</Link></Button>
+        <div className="mt-8 grid gap-4">
+          <p className="text-sm text-muted-foreground">
+            Your time is held{b.hold_expires_at ? ` until ${DateTime.fromISO(b.hold_expires_at).setZone(site.timezone).toFormat("h:mm a")} (${site.timezone.replace("_", " ")})` : ""}.
+            Pay to confirm it, or release it if you want to choose another time.
+          </p>
+          {(b.payment_method === "paystack" || b.payment_method === "flutterwave") && methods.includes(b.payment_method) ? (
+            <ResumePayment
+              reference={b.reference}
+              token={b.access_token}
+              method={b.payment_method}
+              methodLabel={b.payment_method === "paystack" ? "Paystack" : "Flutterwave"}
+            />
+          ) : (
+            <p className="rounded-xl bg-mint-100 p-4 text-sm">
+              Online payment is not available right now. Please contact the doctor to complete this booking.
+            </p>
+          )}
+          <div>
+            <Button asChild size="lg" variant="outline"><Link href={`/booking/${b.reference}?t=${b.access_token}`}>Check payment status</Link></Button>
+          </div>
         </div>
       )}
 

@@ -1,6 +1,8 @@
 "use server";
 
 import { z } from "zod";
+import { headers } from "next/headers";
+import { DateTime } from "luxon";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { bookings, services } from "@/lib/db/schema";
@@ -17,12 +19,13 @@ import {
 } from "@/lib/booking/core";
 import { getVisitorCurrency } from "@/lib/geo";
 import { requirePatient } from "@/lib/patient-auth";
+import { claimBooking } from "@/lib/auth-attempt-limit";
 import { paystackInitialize } from "@/lib/payments/paystack";
 import { flutterwaveInitialize } from "@/lib/payments/flutterwave";
 import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
 import { notifyDoctor, notifyPatient } from "@/lib/notify/send";
 import { siteUrl } from "@/lib/site-url";
-import type { PaymentMethod } from "@/lib/types";
+import type { Booking, PaymentMethod } from "@/lib/types";
 
 const range = z.object({
   serviceId: z.uuid(),
@@ -51,6 +54,38 @@ export async function getCheckoutOptions() {
 
 export type SubmitResult = { ok: true; redirect: string } | { ok: false; error: string; field?: string };
 
+/** Starts the gateway checkout for an existing booking and returns where to send the patient. */
+async function startCheckout(b: Booking, method: PaymentMethod): Promise<SubmitResult> {
+  if (method === "paystack") {
+    const r = await paystackInitialize({
+      email: b.patient_email,
+      amountMinor: b.amount_minor,
+      currency: b.currency,
+      reference: b.reference,
+      callbackUrl: `${siteUrl()}/booking/callback?provider=paystack&t=${b.access_token}`,
+      metadata: { booking_id: b.id },
+    });
+    return { ok: true, redirect: r.authorizationUrl };
+  }
+  if (method === "flutterwave") {
+    const r = await flutterwaveInitialize({
+      email: b.patient_email,
+      name: b.patient_name,
+      phone: b.patient_phone,
+      amountMinor: b.amount_minor,
+      currency: b.currency,
+      reference: b.reference,
+      redirectUrl: `${siteUrl()}/booking/callback?provider=flutterwave&t=${b.access_token}`,
+      title: b.service_name,
+    });
+    return { ok: true, redirect: r.link };
+  }
+  // Gateway-only: the method is paystack or flutterwave by the time a paid
+  // booking reaches here (createBooking rejects anything else), so falling
+  // through means a stale client — never start a payment for it.
+  return { ok: false, error: "Choose one of the available payment methods.", field: "method" };
+}
+
 export async function submitBooking(raw: unknown): Promise<SubmitResult> {
   const parsed = bookingInput.safeParse(raw);
   if (!parsed.success) {
@@ -58,6 +93,9 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
     return { ok: false, error: issue.message, field: String(issue.path[0] ?? "") };
   }
   const input = parsed.data;
+  if (!await claimBooking(await headers())) {
+    return { ok: false, error: "Too many booking attempts. Please try again in a few minutes." };
+  }
   const currency = await getVisitorCurrency(); // decided on the server from the visitor's location
   const created = await createBooking(input, currency);
   if (!created.ok) return created;
@@ -68,33 +106,9 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
 
   const db = getDb();
   try {
-    if (input.method === "paystack") {
-      const r = await paystackInitialize({
-        email: b.patient_email,
-        amountMinor: b.amount_minor,
-        currency: b.currency,
-        reference: b.reference,
-        callbackUrl: `${siteUrl()}/booking/callback?provider=paystack&t=${b.access_token}`,
-        metadata: { booking_id: b.id },
-      });
-      return { ok: true, redirect: r.authorizationUrl };
+    if (input.method === "paystack" || input.method === "flutterwave") {
+      return await startCheckout(b, input.method);
     }
-    if (input.method === "flutterwave") {
-      const r = await flutterwaveInitialize({
-        email: b.patient_email,
-        name: b.patient_name,
-        phone: b.patient_phone,
-        amountMinor: b.amount_minor,
-        currency: b.currency,
-        reference: b.reference,
-        redirectUrl: `${siteUrl()}/booking/callback?provider=flutterwave&t=${b.access_token}`,
-        title: b.service_name,
-      });
-      return { ok: true, redirect: r.link };
-    }
-    // Gateway-only: the method is paystack or flutterwave by the time a paid
-    // booking reaches here (createBooking rejects anything else), so falling
-    // through means a stale client — never start a payment for it.
     return { ok: false, error: "Choose one of the available payment methods.", field: "method" };
   } catch {
     // Release the slot straight away if the payment provider could not start.
@@ -111,6 +125,67 @@ export async function submitBooking(raw: unknown): Promise<SubmitResult> {
   }
 }
 
+const resumeInput = z.object({
+  reference: z.string().trim().min(1).max(64),
+  token: z.string().trim().min(1).max(200),
+  method: z.enum(["paystack", "flutterwave"]),
+});
+
+/**
+ * Retries the gateway checkout for a booking whose payment did not go through.
+ * The time is re-checked (the booking's own hold excluded) and the hold is
+ * extended before payment starts, so a slow checkout does not lose the slot.
+ */
+export async function resumePayment(raw: unknown): Promise<SubmitResult> {
+  const parsed = resumeInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "That booking could not be found." };
+  const b = await getBookingByToken(parsed.data.reference, parsed.data.token);
+  if (!b) return { ok: false, error: "That booking could not be found." };
+  if (b.status !== "pending_payment" || b.payment_status !== "unpaid") {
+    return { ok: false, error: "This booking is no longer waiting for payment." };
+  }
+  if (b.payment_method !== parsed.data.method) {
+    return { ok: false, error: "That payment method does not match this booking." };
+  }
+  const { site, priv } = await loadSettings();
+  if (!(await enabledMethods(priv, b.currency)).includes(parsed.data.method)) {
+    return { ok: false, error: "That payment method is not available right now. Please contact the doctor." };
+  }
+  const [service] = b.service_id
+    ? await getDb().select({ duration_minutes: services.duration_minutes }).from(services).where(eq(services.id, b.service_id))
+    : [];
+  const svc = service ?? { duration_minutes: b.duration_minutes };
+  const siteDay = DateTime.fromISO(b.start_at).setZone(site.timezone).toFormat("yyyy-MM-dd");
+  const slots = await availableSlots(svc, siteDay, siteDay, b.id);
+  if (!(slots[siteDay] ?? []).includes(DateTime.fromISO(b.start_at).toUTC().toISO()!)) {
+    return { ok: false, error: "That time is no longer available. Please choose another time." };
+  }
+  try {
+    const [extended] = await getDb().update(bookings)
+      .set({ hold_expires_at: DateTime.now().plus({ minutes: priv.hold_minutes }).toUTC().toISO() })
+      .where(and(eq(bookings.id, b.id), eq(bookings.status, "pending_payment")))
+      .returning();
+    if (!extended) return { ok: false, error: "This booking is no longer waiting for payment." };
+    return await startCheckout(extended, parsed.data.method);
+  } catch {
+    return { ok: false, error: "We could not start the payment. Please try again shortly." };
+  }
+}
+
+/** Lets a patient give up a pending hold so the time can be booked again immediately. */
+export async function releaseHold(reference: string, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const b = await getBookingByToken(reference, token);
+  if (!b) return { ok: false, error: "That booking could not be found." };
+  const [released] = await getDb().update(bookings).set({
+    status: "cancelled",
+    cancelled_reason: "Patient released the hold",
+    cancelled_at: new Date().toISOString(),
+    hold_expires_at: null,
+  }).where(and(eq(bookings.id, b.id), eq(bookings.status, "pending_payment"))).returning({ id: bookings.id });
+  if (!released) return { ok: false, error: "This booking is no longer waiting for payment." };
+  return { ok: true };
+}
+
 export async function paymentMethodsFor(): Promise<PaymentMethod[]> {
   return (await getCheckoutOptions()).methods;
 }
@@ -125,12 +200,14 @@ export async function markTransferSent(reference: string, token: string, transfe
     return { ok: false as const, error: "This booking is not waiting for a bank transfer." };
   }
   const db = getDb();
+  const { priv } = await loadSettings();
   try {
     const [marked] = await db.update(bookings).set({
       status: "awaiting_verification",
       payment_status: "pending_verification",
-      // Keep the time held for as long as a transfer can take to show up.
-      hold_expires_at: null,
+      // Keep the time held for as long as a transfer can take to show up,
+      // but not forever: the hold expires like any other.
+      hold_expires_at: DateTime.now().plus({ hours: priv.bank_hold_hours }).toUTC().toISO(),
       payment_reference: transferNote.trim().slice(0, 200) || null,
     })
       .where(and(eq(bookings.id, b.id), eq(bookings.status, "pending_payment"),

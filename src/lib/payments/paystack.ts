@@ -38,10 +38,15 @@ export async function paystackVerify(reference: string) {
     cache: "no-store",
   });
   const json = await res.json();
-  if (!res.ok || !json.status) return null;
+  // 400/404 = Paystack does not know this reference; anything else is a provider fault worth retrying.
+  if (!res.ok) {
+    if (res.status === 400 || res.status === 404) return null;
+    throw new Error(`Paystack verify failed (${res.status}).`);
+  }
+  if (!json.status) return null;
   return {
     paid: json.data.status === "success",
-    amountMinor: json.data.amount as number,
+    amountMinor: Number(json.data.amount),
     currency: json.data.currency as string,
     reference: json.data.reference as string,
     providerReference: String(json.data.id ?? json.data.reference),

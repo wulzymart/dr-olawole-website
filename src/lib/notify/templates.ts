@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { formatMoney } from "../money";
-import { buildIcs } from "../booking/calendar";
+import { buildCancelIcs, buildIcs } from "../booking/calendar";
 import { MODE_LABEL, type Booking, type SiteSettings } from "../types";
 import { siteUrl } from "../site-url";
 
@@ -33,7 +33,8 @@ function googleCalendarUrl(b: Booking, site: SiteSettings) {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-function details(b: Booking, site: SiteSettings, hostUrl: string) {
+function details(b: Booking, site: SiteSettings, hostUrl: string, opts: { calendar?: boolean; join?: boolean } = {}) {
+  const { calendar = true, join = true } = opts;
   const link = `${siteUrl()}/booking/${b.reference}?t=${b.access_token}`;
   const icsUrl = `${siteUrl()}/booking/${b.reference}/calendar.ics?t=${b.access_token}`;
   const gUrl = googleCalendarUrl(b, site);
@@ -43,9 +44,12 @@ function details(b: Booking, site: SiteSettings, hostUrl: string) {
     ["How", MODE_LABEL[b.meeting_mode]],
     ["Reference", b.reference],
   ];
-  if (b.meeting_mode === "meet" && hostUrl) rows.push(["Join link", hostUrl]);
+  if (join && b.meeting_mode === "meet" && hostUrl) rows.push(["Join link", hostUrl]);
   const accountLine = b.user_id
     ? `<p><a href="${siteUrl()}/account" style="color:#b8401c">Manage in your account</a></p>`
+    : "";
+  const calendarHtml = calendar
+    ? `<p><a href="${gUrl}" style="color:#b8401c">Add to Google Calendar</a> · <a href="${icsUrl}" style="color:#b8401c">Download invite (.ics)</a></p>`
     : "";
   const html =
     `<table style="border-collapse:collapse;width:100%">` +
@@ -56,13 +60,13 @@ function details(b: Booking, site: SiteSettings, hostUrl: string) {
       )
       .join("") +
     `</table><p><a href="${link}" style="color:#b8401c">View your booking</a>${b.user_id ? ` · <a href="${siteUrl()}/account" style="color:#b8401c">Your account</a>` : ""}</p>` +
-    `<p><a href="${gUrl}" style="color:#b8401c">Add to Google Calendar</a> · <a href="${icsUrl}" style="color:#b8401c">Download invite (.ics)</a></p>` +
+    calendarHtml +
     accountLine;
   const text =
     rows.map(([k, v]) => `${k}: ${v}`).join("\n") +
     `\nView your booking: ${link}` +
     (b.user_id ? `\nYour account: ${siteUrl()}/account` : "") +
-    `\nAdd to Google Calendar: ${gUrl}\nDownload invite: ${icsUrl}`;
+    (calendar ? `\nAdd to Google Calendar: ${gUrl}\nDownload invite: ${icsUrl}` : "");
   return { html, text };
 }
 
@@ -114,13 +118,20 @@ export function rescheduleMessage(b: Booking, site: SiteSettings, meetUrl: strin
 }
 
 export function cancellationMessage(b: Booking, site: SiteSettings, opts?: { refundMinor?: number | null }): BookingEmail {
-  const d = details(b, site, b.meeting_url ?? "");
+  // No join link or "add to calendar" links here: the appointment is gone.
+  const d = details(b, site, "", { calendar: false, join: false });
   const refund =
-    opts?.refundMinor && opts.refundMinor > 0
-      ? ` A refund of ${formatMoney(opts.refundMinor, b.currency)} has been started to your original payment method.`
-      : b.amount_minor === 0
-        ? " No payment was taken for this booking."
-        : "";
+    b.amount_minor === 0
+      ? " No payment was taken for this booking."
+      : b.payment_status === "refunded" || b.refund_status === "succeeded"
+        ? opts?.refundMinor
+          ? ` A refund of ${formatMoney(opts.refundMinor, b.currency)} has been sent back to your original payment method.`
+          : ""
+        : opts?.refundMinor
+          ? ` A refund of ${formatMoney(opts.refundMinor, b.currency)} is being arranged to your original payment method.`
+          : b.payment_status === "paid"
+            ? " Your payment will be reviewed."
+            : "";
   return {
     subject: `Your consultation has been cancelled (${b.reference})`,
     html: shell(
@@ -129,7 +140,7 @@ export function cancellationMessage(b: Booking, site: SiteSettings, opts?: { ref
       `<p>Your consultation scheduled for <strong>${whenText(b.start_at, site.timezone)}</strong> has been cancelled.${refund}</p>${d.html}<p>To book again, reply to this message or book a new time on the website.</p>`,
     ),
     text: `Your consultation scheduled for ${whenText(b.start_at, site.timezone)} has been cancelled.${refund}\n\n${d.text}`,
-    ics: buildIcs(b, site),
+    ics: buildCancelIcs(b, site),
   };
 }
 

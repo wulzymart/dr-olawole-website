@@ -116,25 +116,44 @@ export interface PatientMessage {
   ics?: EmailAttachment;
 }
 
+export interface DeliveryResult {
+  ok: boolean;
+  reason?: string;
+}
+
+export interface PatientDelivery {
+  email?: DeliveryResult;
+  whatsapp?: DeliveryResult;
+}
+
 /** Sends over each enabled channel. Failures are logged, never thrown, so a
- * broken email key can never block a paid booking from confirming. */
+ * broken email key can never block a paid booking from confirming. Returns
+ * what each channel did, so callers that need to retry (reminders) can. */
 export async function notifyPatient(
   settings: Pick<PrivateSettings, "notify">,
   patient: { email: string; whatsapp: string | null; phone: string },
   msg: PatientMessage,
-) {
-  const jobs: Promise<unknown>[] = [];
+): Promise<PatientDelivery> {
+  const jobs: { channel: "email" | "whatsapp"; run: Promise<unknown> }[] = [];
   if (settings.notify.email) {
-    jobs.push(sendEmail(patient.email, msg.subject, msg.html, msg.text, msg.ics ? { attachments: [msg.ics] } : undefined));
+    jobs.push({ channel: "email", run: sendEmail(patient.email, msg.subject, msg.html, msg.text, msg.ics ? { attachments: [msg.ics] } : undefined) });
   }
-  if (settings.notify.whatsapp) jobs.push(sendWhatsApp(patient.whatsapp || patient.phone, msg.text));
-  const results = await Promise.allSettled(jobs);
-  for (const r of results) {
-    if (r.status === "rejected") console.error("notify failed", r.reason);
-    else if (r.value && typeof r.value === "object" && "ok" in r.value && !(r.value as { ok: boolean }).ok) {
-      console.warn("notify skipped", (r.value as { reason?: string }).reason);
+  if (settings.notify.whatsapp) jobs.push({ channel: "whatsapp", run: sendWhatsApp(patient.whatsapp || patient.phone, msg.text) });
+  const settled = await Promise.allSettled(jobs.map((job) => job.run));
+  const delivery: PatientDelivery = {};
+  settled.forEach((result, i) => {
+    const channel = jobs[i].channel;
+    if (result.status === "rejected") {
+      console.error("notify failed", result.reason);
+      delivery[channel] = { ok: false, reason: "Delivery failed." };
+      return;
     }
-  }
+    const value = result.value as { ok?: boolean; reason?: string } | undefined;
+    const ok = value?.ok !== false;
+    delivery[channel] = { ok, ...(value?.reason ? { reason: value.reason } : {}) };
+    if (!ok) console.warn("notify skipped", value?.reason);
+  });
+  return delivery;
 }
 
 export async function notifyDoctor(subject: string, text: string) {

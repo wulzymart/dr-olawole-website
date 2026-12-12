@@ -31,7 +31,8 @@ export function useSave() {
   const run = (fn: () => Promise<ActionResult>) =>
     start(async () => {
       const r = await fn();
-      r.ok ? toast.success(r.message ?? "Saved") : toast.error(r.error);
+      if (r.ok) toast.success(r.message ?? "Saved");
+      else toast.error(r.error);
     });
   return { pending, run };
 }
@@ -147,7 +148,10 @@ export function ProfileForm({ site }: { site: SiteSettings }) {
         <div className="grid gap-2">
           <Label>Photo</Label>
           <div className="flex flex-wrap items-center gap-3">
-            {s.photo_url && /* eslint-disable-next-line @next/next/no-img-element */ <img src={s.photo_url} alt="" className="size-16 rounded-full object-cover" />}
+            {s.photo_url && (
+              // eslint-disable-next-line @next/next/no-img-element -- user-supplied remote preview; next/image would need every host configured
+              <img src={s.photo_url} alt="" className="size-16 rounded-full object-cover" />
+            )}
             <label className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full border px-4 text-sm font-semibold hover:bg-mint-50">
               {uploading ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} Upload photo
               <input

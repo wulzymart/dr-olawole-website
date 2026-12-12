@@ -41,6 +41,16 @@ export function claimVerificationEmail(email: string) {
   return claimCounters(1, [[`verification:${digest(normaliseEmail(email))}`, 1], ["verification:site", 20]]);
 }
 
+/**
+ * Public booking creation. Generous for real patients, bounded per source so a
+ * script cannot block the calendar slot by slot. Without a trusted IP header
+ * every request shares one bucket, so that fallback is wider.
+ */
+export function claimBooking(requestHeaders: Headers) {
+  const source = trustedSource(requestHeaders);
+  return claimCounters(10, [[`booking:source:${source ?? "unknown"}`, source ? 20 : 60]]);
+}
+
 async function claimCounters(minutes: number, counters: Counter[]) {
   try {
     const db = getDb();

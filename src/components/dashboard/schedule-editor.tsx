@@ -47,7 +47,8 @@ export function WeeklyHours({ rules }: { rules: Rule[] }) {
         start(async () => {
           const payload = days.flatMap((list, d) => list.map((p) => ({ weekday: d + 1, ...p })));
           const r = await saveWeeklyHours(payload);
-          r.ok ? toast.success(r.message ?? "Saved") : toast.error(r.error);
+          if (r.ok) toast.success(r.message ?? "Saved");
+          else toast.error(r.error);
         });
       }}
     >
@@ -183,7 +184,8 @@ export function Exceptions({ items }: { items: Exception[] }) {
                 onClick={() =>
                   start(async () => {
                     const r = await deleteException(x.id);
-                    r.ok ? toast.success("Removed") : toast.error(r.error);
+                    if (r.ok) toast.success("Removed");
+                    else toast.error(r.error);
                   })
                 }
               >

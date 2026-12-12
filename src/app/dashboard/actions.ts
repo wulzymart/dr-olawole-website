@@ -535,6 +535,16 @@ export async function setBookingStatus(raw: unknown): Promise<ActionResult> {
   const p = statusSchema.safeParse(raw);
   if (!p.success) return fail(firstIssue(p.error));
   const { id, status, reason } = p.data;
+  const [b] = await getDb().select().from(bookings).where(eq(bookings.id, id));
+  if (!b) return fail("Booking not found.");
+  // Only the transitions the dashboard actually offers, and only when they make sense.
+  if (status === "completed" || status === "no_show") {
+    if (b.status !== "confirmed") return fail("Only a confirmed booking can be marked completed or missed.");
+    if (new Date(b.start_at).getTime() > Date.now()) return fail("That appointment has not happened yet.");
+  }
+  if (status === "confirmed" && b.status !== "completed" && b.status !== "no_show") {
+    return fail("Only a completed or missed booking can be moved back to confirmed.");
+  }
   const patch: Partial<typeof bookings.$inferInsert> = { status };
   if (status === "cancelled") {
     patch.cancelled_at = new Date().toISOString();
@@ -542,7 +552,10 @@ export async function setBookingStatus(raw: unknown): Promise<ActionResult> {
     patch.hold_expires_at = null;
   }
   try {
-    await getDb().update(bookings).set(patch).where(eq(bookings.id, id));
+    const [updated] = await getDb().update(bookings).set(patch)
+      .where(and(eq(bookings.id, id), eq(bookings.status, b.status), eq(bookings.payment_status, b.payment_status)))
+      .returning();
+    if (!updated) return fail("The booking changed. Reload and try again.");
   } catch (error) {
     return fail(postgresCode(error) === "23P01" ? "That time is no longer free, so this booking cannot be restored." : "Could not update the booking.");
   }

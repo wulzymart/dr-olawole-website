@@ -4,6 +4,7 @@ import { paymentEvents } from "@/lib/db/schema";
 import { getSecret } from "@/lib/secrets";
 import { safeEqual } from "@/lib/crypto";
 import { settlePayment } from "@/lib/booking/core";
+import { notifyDoctor } from "@/lib/notify/send";
 import { flutterwaveVerifyByReference } from "@/lib/payments/flutterwave";
 
 export async function POST(request: Request) {
@@ -18,9 +19,19 @@ export async function POST(request: Request) {
   await getDb().insert(paymentEvents).values({ provider: "flutterwave", event_type: event.event, reference, payload: event });
 
   if (reference) {
-    const v = await flutterwaveVerifyByReference(reference);
+    let v;
+    try {
+      v = await flutterwaveVerifyByReference(reference);
+    } catch {
+      // Provider unavailable: fail the webhook so Flutterwave redelivers it.
+      return NextResponse.json({ error: "verification unavailable" }, { status: 502 });
+    }
     if (v?.paid) {
-      await settlePayment({ reference, provider: "flutterwave", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
+      const settled = await settlePayment({ reference, provider: "flutterwave", paidAmountMinor: v.amountMinor, paidCurrency: v.currency, providerReference: v.providerReference });
+      // A lost slot already alerts the doctor; anything else means money may have moved without a booking.
+      if (!settled.ok && settled.reason !== "slot lost after payment") {
+        await notifyDoctor(`Payment not settled: ${reference}`, `Flutterwave says this payment succeeded (${v.amountMinor} ${v.currency}) but it could not be matched to the booking: ${settled.reason}. Check the Flutterwave dashboard.`);
+      }
     }
   }
   return NextResponse.json({ received: true });

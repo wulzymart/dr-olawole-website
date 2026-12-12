@@ -1,6 +1,6 @@
 import "server-only";
 import { DateTime } from "luxon";
-import { eq } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
 import { getDb } from "../db";
 import { bookings, privateSettings } from "../db/schema";
 import { getSecret, setSecret } from "../secrets";
@@ -21,6 +21,8 @@ import type { Booking } from "../types";
  */
 
 export const RETRY_LIMIT = 25;
+/** After this many failed tries the row stops retrying and the doctor is told once. */
+export const MAX_RETRIES = 5;
 const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 
 type CachedAccess = { access_token: string; expires_at: string };
@@ -114,16 +116,22 @@ export async function createConsultEvent(b: Booking): Promise<{ eventId: string;
   if (!res.ok) throw new Error(await readGoogleError(res));
   const json = (await res.json()) as GoogleEvent;
   if (!json.id) throw new Error("Google did not return an event id.");
-  await getDb().update(bookings).set({ google_event_id: json.id, meeting_url: json.hangoutLink ?? null, calendar_status: "synced" })
-    .where(eq(bookings.id, b.id));
+  // Only replace the meeting URL when Google actually minted one: a manually
+  // saved link must survive a sync that returns no hangoutLink.
+  await getDb().update(bookings).set({
+    google_event_id: json.id,
+    calendar_status: "synced",
+    calendar_attempts: 0,
+    ...(json.hangoutLink ? { meeting_url: json.hangoutLink } : {}),
+  }).where(eq(bookings.id, b.id));
   return { eventId: json.id, meetUrl: json.hangoutLink ?? "" };
 }
 
-/** Updates the mirrored event; a missing event resolves and marks synced. */
+/** Updates the mirrored event; a missing event is recreated so the Meet link stays alive. */
 export async function updateConsultEvent(b: Booking): Promise<void> {
   const db = getDb();
   if (!b.google_event_id) {
-    await db.update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, b.id));
+    await db.update(bookings).set({ calendar_status: "synced", calendar_attempts: 0 }).where(eq(bookings.id, b.id));
     return;
   }
   const [calId, accessToken] = await Promise.all([calendarId(), cachedAccessToken()]);
@@ -134,12 +142,15 @@ export async function updateConsultEvent(b: Booking): Promise<void> {
     { method: "PATCH", body: JSON.stringify(eventBody(b)) },
   );
   if (res.status === 404 || res.status === 410) {
-    console.warn("google event missing; treating update as success", b.reference);
-    await db.update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, b.id));
+    // The event was deleted in Google Calendar. Recreate it rather than
+    // marking synced, otherwise the stored Meet link points at nothing.
+    console.warn("google event missing; recreating", b.reference);
+    await db.update(bookings).set({ google_event_id: null, meeting_url: null }).where(eq(bookings.id, b.id));
+    await createConsultEvent({ ...b, google_event_id: null, meeting_url: null });
     return;
   }
   if (!res.ok) throw new Error(await readGoogleError(res));
-  await db.update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, b.id));
+  await db.update(bookings).set({ calendar_status: "synced", calendar_attempts: 0 }).where(eq(bookings.id, b.id));
 }
 
 /** Deletes the mirrored event; a missing event resolves silently. */
@@ -161,17 +172,21 @@ export async function deleteConsultEvent(b: Booking): Promise<void> {
 
 /** Flags a booking for retry. The row itself is the queue — no extra table. */
 export async function queueCalendarRetry(bookingId: string, reason: string): Promise<void> {
-  await getDb().update(bookings).set({ calendar_status: "pending" }).where(eq(bookings.id, bookingId));
+  await getDb().update(bookings).set({ calendar_status: "pending", calendar_attempts: 0 }).where(eq(bookings.id, bookingId));
   console.warn("calendar retry queued", bookingId, reason);
 }
 
 /**
  * Retries up to 25 pending rows (cron calls this). One row's failure never
- * stops the rest. Returns the number of rows flipped to synced.
+ * stops the rest. A row that keeps failing stops after MAX_RETRIES with
+ * `calendar_status: "failed"` and one alert to the doctor, so a permanently
+ * broken row cannot starve the queue. Returns the number of rows synced.
  */
 export async function processCalendarRetries(): Promise<number> {
   const db = getDb();
-  const rows = await db.select().from(bookings).where(eq(bookings.calendar_status, "pending")).limit(RETRY_LIMIT);
+  const rows = await db.select().from(bookings)
+    .where(and(eq(bookings.calendar_status, "pending"), lt(bookings.calendar_attempts, MAX_RETRIES)))
+    .orderBy(bookings.start_at).limit(RETRY_LIMIT);
   let synced = 0;
   for (const row of rows) {
     try {
@@ -184,7 +199,18 @@ export async function processCalendarRetries(): Promise<number> {
       }
       synced++;
     } catch (e) {
-      console.error("calendar retry failed", row.reference, e instanceof Error ? e.message : e);
+      const message = e instanceof Error ? e.message : "sync failed";
+      const attempts = (row.calendar_attempts ?? 0) + 1;
+      if (attempts >= MAX_RETRIES) {
+        await db.update(bookings).set({ calendar_attempts: attempts, calendar_status: "failed" }).where(eq(bookings.id, row.id));
+        await notifyDoctor(
+          `Calendar sync failed: ${row.reference}`,
+          `${row.patient_name}'s booking on ${row.start_at} could not be mirrored to Google Calendar after ${attempts} tries (${message}). Check the Google connection in Settings, then set the time again or add the event manually.`,
+        );
+      } else {
+        await db.update(bookings).set({ calendar_attempts: attempts }).where(eq(bookings.id, row.id));
+      }
+      console.error("calendar retry failed", row.reference, message);
     }
   }
   return synced;
@@ -201,7 +227,7 @@ export async function disconnectGoogle(): Promise<void> {
 
 async function syncCancelledEvent(booking: Booking) {
   await deleteConsultEvent(booking);
-  await getDb().update(bookings).set({ calendar_status: "synced" }).where(eq(bookings.id, booking.id));
+  await getDb().update(bookings).set({ calendar_status: "synced", calendar_attempts: 0 }).where(eq(bookings.id, booking.id));
 }
 
 /** Wires reschedule and cancel to the calendar sync. */
@@ -216,7 +242,18 @@ export const calendarSyncHooks = {
 
 export async function syncAfterConfirmed(b: Booking): Promise<void> {
   const status = await getGoogleStatus();
-  if (!status.connected) return;
+  if (!status.connected) {
+    // Nothing will ever create the link until Google is connected, so say so
+    // instead of leaving the patient waiting on a link that will never come.
+    if (b.meeting_mode === "meet") {
+      await getDb().update(bookings).set({ calendar_status: "failed" }).where(eq(bookings.id, b.id));
+      await notifyDoctor(
+        `Video link needed: ${b.reference}`,
+        `${b.patient_name} is confirmed for ${b.start_at}, but Google Calendar is not connected, so no Meet link was created. Connect Google in Settings, or send the link yourself.`,
+      );
+    }
+    return;
+  }
   try {
     await createConsultEvent(b);
   } catch (e) {

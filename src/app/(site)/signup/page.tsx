@@ -11,11 +11,16 @@ export const metadata: Metadata = {
 
 const NOTICES: Record<string, string> = {
   expired: "Your session expired. Please sign in again.",
+  invalid_token: "That confirmation link is not valid any more. Sign in below and we will send a new one.",
+  token_expired: "That confirmation link has expired. Sign in below and we will send a new one.",
+  email_already_verified: "Your email is already confirmed. Sign in below.",
 };
 
-export default async function SignupPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
-  const { next, error } = await searchParams;
-  const notice = error ? NOTICES[error] : undefined;
+export default async function SignupPage({ searchParams }: { searchParams: Promise<{ next?: string | string[]; error?: string; verified?: string }> }) {
+  const { next, error, verified } = await searchParams;
+  const notice =
+    (error ? NOTICES[error] : undefined) ??
+    (verified !== undefined ? "Your email is confirmed. Sign in below." : undefined);
   const safeNext = safeNextPath(next, "/account");
 
   return (

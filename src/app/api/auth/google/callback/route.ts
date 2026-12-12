@@ -36,11 +36,13 @@ export async function GET(request: Request) {
         .set({ google_calendar: { connected_email: email, calendar_id: "primary" } })
         .where(eq(privateSettings.id, 1));
       // Queue the next 200 future confirmed bookings that have no mirror.
+      // "failed" rows are included: connecting Google again is exactly when
+      // they should get another chance.
       const unlinked = and(eq(bookings.status, "confirmed"), isNull(bookings.google_event_id),
-        eq(bookings.calendar_status, "none"), gt(bookings.end_at, new Date().toISOString()));
+        inArray(bookings.calendar_status, ["none", "failed"]), gt(bookings.end_at, new Date().toISOString()));
       const next = tx.select({ id: bookings.id }).from(bookings)
         .where(unlinked).orderBy(bookings.start_at).limit(200);
-      await tx.update(bookings).set({ calendar_status: "pending" })
+      await tx.update(bookings).set({ calendar_status: "pending", calendar_attempts: 0 })
         .where(and(unlinked, inArray(bookings.id, next)));
     });
     return NextResponse.redirect(new URL(settingsUrl(true, "Google Calendar connected."), request.url));

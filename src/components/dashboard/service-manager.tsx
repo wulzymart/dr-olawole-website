@@ -129,7 +129,8 @@ export function ServiceManager({ services }: { services: Service[] }) {
                     if (!confirm(`Delete "${s.name}"? Past bookings keep their details.`)) return;
                     start(async () => {
                       const r = await deleteService(s.id);
-                      r.ok ? toast.success("Deleted") : toast.error(r.error);
+                      if (r.ok) toast.success("Deleted");
+                      else toast.error(r.error);
                     });
                   }}
                 >

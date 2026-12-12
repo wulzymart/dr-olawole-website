@@ -1,16 +1,15 @@
 "use server";
 
-import { getBootstrapAdmin } from "@/lib/auth-bootstrap";
 import { isValidEmail, normaliseEmail } from "@/lib/auth-validation";
 import { sendAuthEmail } from "@/lib/notify/send";
 import { claimPasswordResetRequest } from "@/lib/password-reset-limit";
-import { issueRecoveryLink } from "@/lib/recovery-grant";
+import { findUserIdByEmail, issueRecoveryLink } from "@/lib/recovery-grant";
 import { siteUrl } from "@/lib/site-url";
 
 export type ForgotPasswordState = { ok: boolean; message: string };
 
 const GENERIC_MESSAGE =
-  "If that is the administrator address, a password-reset link is on its way. Check your inbox.";
+  "If an account exists for that address, a password-reset link is on its way. Check your inbox.";
 
 function escapeHtml(value: string) {
   return value
@@ -22,14 +21,14 @@ function escapeHtml(value: string) {
 
 function resetEmail(link: string) {
   return {
-    subject: "Reset your dashboard password",
+    subject: "Reset your password",
     html: [
-      "<p>Use the link below to choose a new password for your dashboard account.</p>",
+      "<p>Use the link below to choose a new password for your account.</p>",
       `<p><a href="${escapeHtml(link)}">Choose a new password</a></p>`,
       "<p>This link expires after a short time and can only be used once. If you did not request it, you can ignore this email.</p>",
     ].join(""),
     text: [
-      "Use this link to choose a new password for your dashboard account:",
+      "Use this link to choose a new password for your account:",
       "",
       link,
       "",
@@ -46,22 +45,18 @@ export async function sendPasswordReset(
   if (!isValidEmail(email)) return { ok: false, message: "Enter a valid email address." };
 
   try {
-    const bootstrap = await getBootstrapAdmin();
-    if (!bootstrap) {
-      console.error("Password reset request failed: bootstrap unavailable.");
-      return { ok: true, message: GENERIC_MESSAGE };
-    }
-    if (email !== normaliseEmail(bootstrap.email)) {
+    const userId = await findUserIdByEmail(email);
+    if (!userId) {
       return { ok: true, message: GENERIC_MESSAGE };
     }
 
-    const claim = await claimPasswordResetRequest(bootstrap.userId);
+    const claim = await claimPasswordResetRequest(userId);
     if (claim !== "allowed") {
       if (claim === "error") console.error("Password reset request limit check failed.");
       return { ok: true, message: GENERIC_MESSAGE };
     }
 
-    const token = await issueRecoveryLink(bootstrap.userId);
+    const token = await issueRecoveryLink(userId);
     const callback = new URL("/auth/callback", siteUrl());
     callback.searchParams.set("token", token);
     callback.searchParams.set("type", "recovery");
