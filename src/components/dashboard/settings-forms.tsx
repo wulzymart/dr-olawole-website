@@ -206,7 +206,7 @@ export function ProfileForm({ site }: { site: SiteSettings }) {
             id="p-speaking-formats"
             rows={3}
             value={s.speaking.formats.join("\n")}
-            onChange={(e) => set("speaking", { ...s.speaking, formats: e.target.value.split("\n").map((l) => l.trim()).filter(Boolean) })}
+            onChange={(e) => set("speaking", { ...s.speaking, formats: e.target.value.split("\n").filter((l) => l.trim()) })}
           />
         </Field>
         <Field label="Past engagements" htmlFor="p-speaking-past" hint="One per line">
@@ -214,7 +214,7 @@ export function ProfileForm({ site }: { site: SiteSettings }) {
             id="p-speaking-past"
             rows={4}
             value={s.speaking.past.join("\n")}
-            onChange={(e) => set("speaking", { ...s.speaking, past: e.target.value.split("\n").map((l) => l.trim()).filter(Boolean) })}
+            onChange={(e) => set("speaking", { ...s.speaking, past: e.target.value.split("\n").filter((l) => l.trim()) })}
           />
         </Field>
         <div className="grid gap-5 sm:grid-cols-2">
