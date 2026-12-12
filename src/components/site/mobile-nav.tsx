@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button";
 
 const NAV = [
   { href: "/#consultations", label: "Consultations" },
-  { href: "/about", label: "About" },
+  { href: "/watch", label: "Watch" },
   { href: "/articles", label: "Articles" },
+  { href: "/about", label: "About" },
   { href: "/book", label: "Book a consultation" },
 ];
 

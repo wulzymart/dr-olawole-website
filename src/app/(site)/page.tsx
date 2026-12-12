@@ -35,16 +35,18 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ newsletter?: string }> }) {
-  const [{ newsletter }, site, services, posts, videos, faqs, testimonials] = await Promise.all([
+  const [{ newsletter }, site, services, posts, featuredVideos, latestVideos, faqs, testimonials] = await Promise.all([
     searchParams,
     getSite(),
     getServices(),
     getPosts({ limit: 3 }),
+    getVideos({ featured: true, limit: 3 }),
     getVideos({ limit: 3 }),
     getFaqs(),
     getTestimonials(),
   ]);
   const next = await nextAvailable(services, site.timezone);
+  const videos = featuredVideos.length > 0 ? featuredVideos : latestVideos;
   const newsletterNotice = newsletter ? NEWSLETTER_NOTICES[newsletter] : undefined;
 
   const jsonLd = {
@@ -82,6 +84,12 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
               <Button asChild size="lg" variant="outline">
                 <Link href="/articles">Read the articles</Link>
               </Button>
+              <Link
+                href="/watch"
+                className="inline-flex items-center gap-2 text-[0.95rem] font-semibold text-coral-700 hover:underline"
+              >
+                Watch <ArrowRight className="size-4" />
+              </Link>
             </div>
           </div>
 
@@ -320,16 +328,6 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         </section>
       )}
 
-      {/* Closing call */}
-      <section className="bg-pine-900 text-cream">
-        <div className="mx-auto flex max-w-7xl flex-col items-start gap-8 px-5 py-20 sm:px-8 md:flex-row md:items-center md:justify-between">
-          <h2 className="display-2 max-w-2xl">Have a health question that needs a real answer?</h2>
-          <Button asChild size="lg" variant="coral">
-            <Link href="/book">Book a consultation</Link>
-          </Button>
-        </div>
-      </section>
-
       {/* Newsletter */}
       <section aria-labelledby="newsletter-title" className="border-t border-border bg-mint-50">
         <div className="mx-auto grid max-w-7xl gap-8 px-5 py-20 sm:px-8 md:grid-cols-[1fr_auto] md:items-end">
@@ -340,6 +338,16 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             </p>
           </div>
           <NewsletterForm source="home" className="w-full md:w-96" />
+        </div>
+      </section>
+
+      {/* Closing call */}
+      <section className="bg-pine-900 text-cream">
+        <div className="mx-auto flex max-w-7xl flex-col items-start gap-8 px-5 py-20 sm:px-8 md:flex-row md:items-center md:justify-between">
+          <h2 className="display-2 max-w-2xl">Have a health question that needs a real answer?</h2>
+          <Button asChild size="lg" variant="coral">
+            <Link href="/book">Book a consultation</Link>
+          </Button>
         </div>
       </section>
     </>

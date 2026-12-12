@@ -5,8 +5,9 @@ import type { SiteSettings } from "@/lib/types";
 
 export const NAV = [
   { href: "/#consultations", label: "Consultations" },
-  { href: "/about", label: "About" },
+  { href: "/watch", label: "Watch" },
   { href: "/articles", label: "Articles" },
+  { href: "/about", label: "About" },
 ];
 
 export function Header({ site }: { site: SiteSettings }) {
