@@ -119,6 +119,15 @@ export interface Video {
   sort_order: number;
 }
 
+export interface Faq {
+  id: string;
+  question: string;
+  answer: string;
+  category: string | null;
+  is_active: boolean;
+  sort_order: number;
+}
+
 export interface Booking {
   id: string;
   reference: string;

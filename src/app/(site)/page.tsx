@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, CalendarClock, ShieldCheck, Video } from "lucide-react";
+import { ArrowRight, CalendarClock, Plus, ShieldCheck, Video } from "lucide-react";
 import { ArticleImage } from "@/components/site/article-image";
 import { VideoCard } from "@/components/site/video-card";
 import { Button } from "@/components/ui/button";
 import { Price } from "@/components/site/price";
-import { getPosts, getServices, getSite, getVideos } from "@/lib/data";
+import { getFaqs, getPosts, getServices, getSite, getVideos } from "@/lib/data";
+import { faqJsonLd } from "@/lib/faqs";
 import { nextAvailable } from "@/lib/booking/next";
 import { absoluteSiteUrl, articlePath, serializeJsonLd, siteImageUrl, websiteMetadata } from "@/lib/site-metadata";
 
@@ -27,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage() {
-  const [site, services, posts, videos] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 }), getVideos({ limit: 3 })]);
+  const [site, services, posts, videos, faqs] = await Promise.all([getSite(), getServices(), getPosts({ limit: 3 }), getVideos({ limit: 3 }), getFaqs()]);
   const next = await nextAvailable(services, site.timezone);
 
   const jsonLd = {
@@ -243,6 +244,32 @@ export default async function HomePage() {
                   <h3 className="mt-1.5 font-display text-2xl font-semibold leading-tight group-hover:underline">{p.title}</h3>
                   <p className="mt-2 line-clamp-3 text-muted-foreground">{p.excerpt}</p>
                 </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Questions */}
+      {faqs.length > 0 && (
+        <section aria-labelledby="faq-title" className="border-t border-border bg-mint-50">
+          <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqJsonLd(faqs)) }} />
+          <div className="mx-auto max-w-7xl px-5 py-24 sm:px-8 lg:py-32">
+            <h2 id="faq-title" className="display-2 max-w-xl">Questions people ask</h2>
+            <p className="lede mt-6 measure">
+              The answers I give most often in clinic. If yours is not here, bring it to a consultation.
+            </p>
+            <div className="mt-12 grid gap-4 lg:grid-cols-2">
+              {faqs.map((f) => (
+                <details key={f.id} className="group rounded-2xl border border-border bg-white px-6 py-5 open:shadow-sm">
+                  <summary className="flex cursor-pointer list-none items-start justify-between gap-4 font-display text-xl font-semibold leading-snug [&::-webkit-details-marker]:hidden">
+                    {f.question}
+                    <span aria-hidden className="mt-1 shrink-0 text-coral-700 transition-transform group-open:rotate-45">
+                      <Plus className="size-5" />
+                    </span>
+                  </summary>
+                  <p className="mt-3 text-pine-800/85">{f.answer}</p>
+                </details>
               ))}
             </div>
           </div>

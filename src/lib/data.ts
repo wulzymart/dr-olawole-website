@@ -2,8 +2,8 @@ import "server-only";
 import { cache } from "react";
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { posts, services, siteSettings, videos } from "./db/schema";
-import type { Post, Service, SiteSettings, Video } from "./types";
+import { posts, services, siteSettings, videos, faqs } from "./db/schema";
+import type { Faq, Post, Service, SiteSettings, Video } from "./types";
 
 export const DEFAULT_SITE: SiteSettings = {
   doctor_name: "Dr Olawole Olawale Martins",
@@ -96,6 +96,16 @@ export async function getVideos(opts: { limit?: number; featured?: boolean } = {
       .where(and(eq(videos.is_active, true), opts.featured ? eq(videos.is_featured, true) : undefined))
       .orderBy(videos.sort_order, desc(videos.published_at));
     return await (opts.limit ? query.limit(opts.limit) : query);
+  } catch {
+    return [];
+  }
+}
+
+export async function getFaqs(): Promise<Faq[]> {
+  try {
+    return await getDb().select().from(faqs)
+      .where(eq(faqs.is_active, true))
+      .orderBy(faqs.sort_order);
   } catch {
     return [];
   }

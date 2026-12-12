@@ -759,3 +759,14 @@ export const videos = pgTable("videos", {
   check("videos_pillar_check", sql`${t.pillar} is null or ${t.pillar} in ('everyday','condition','family','navigation','profession')`),
   index("videos_public_idx").on(t.is_active, t.sort_order),
 ]);
+
+export const faqs = pgTable("faqs", {
+  id: uuid().primaryKey().defaultRandom(),
+  question: text().notNull(),
+  answer: text().notNull(),
+  category: text(),
+  is_active: boolean().notNull().default(true),
+  sort_order: integer().notNull().default(0),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [index("faqs_public_idx").on(t.is_active, t.sort_order)]);

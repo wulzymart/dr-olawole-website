@@ -5,7 +5,8 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { videos } from "@/lib/db/schema";
+import { faqs, videos } from "@/lib/db/schema";
+import { faqInput } from "@/lib/faqs";
 import { videoInput } from "@/lib/videos";
 import type { ActionResult } from "@/app/dashboard/actions";
 
@@ -42,4 +43,39 @@ export async function deleteVideo(id: string): Promise<ActionResult> {
   }
   revalidatePath("/", "layout");
   return { ok: true, message: "Video deleted" };
+}
+
+export async function saveFaq(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const parsed = faqInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the form and try again." };
+  const { id, ...data } = parsed.data;
+  const row = { ...data, category: data.category || null };
+  try {
+    if (id) {
+      const updated = await getDb().update(faqs).set({ ...row, updated_at: new Date().toISOString() }).where(eq(faqs.id, id)).returning({ id: faqs.id });
+      if (updated.length === 0) return { ok: false, error: "That FAQ could not be found." };
+    } else {
+      await getDb().insert(faqs).values(row);
+    }
+  } catch (error) {
+    console.error("saveFaq failed", error);
+    return { ok: false, error: "Could not save this FAQ." };
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: id ? "FAQ updated" : "FAQ added", id };
+}
+
+export async function deleteFaq(id: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!z.uuid().safeParse(id).success) return { ok: false, error: "That FAQ could not be found." };
+  try {
+    const deleted = await getDb().delete(faqs).where(eq(faqs.id, id)).returning({ id: faqs.id });
+    if (deleted.length === 0) return { ok: false, error: "That FAQ could not be found." };
+  } catch (error) {
+    console.error("deleteFaq failed", error);
+    return { ok: false, error: "Could not delete this FAQ." };
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: "FAQ deleted" };
 }
