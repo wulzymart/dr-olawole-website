@@ -90,6 +90,9 @@ Inside the Compose network the app uses `postgres:5432`, `rustfs:9000` and
 characters, set `APP_DATABASE_URL` with the percent-encoded password.
 Application secrets are read from `.env` by default; set `APP_ENV_FILE` to use
 another file, for example `APP_ENV_FILE=.env.local docker compose up -d`.
+A bare `--env-file` only affects interpolation, not the app container's
+environment. Compose also requires `KEYWORD_SIDECAR_TOKEN` for the
+keyword-sidecar service, even though the app treats the token as optional.
 
 ## Editorial media
 

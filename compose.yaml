@@ -64,7 +64,8 @@ services:
       keyword-sidecar:
         condition: service_healthy
     env_file:
-      - ${APP_ENV_FILE:-.env}
+      - path: ${APP_ENV_FILE:-.env}
+        required: false
     environment:
       DATABASE_URL: ${APP_DATABASE_URL:-postgresql://${POSTGRES_USER:-olawole}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-olawole}}
       S3_ENDPOINT: ${APP_S3_ENDPOINT:-http://rustfs:9000}
@@ -75,8 +76,8 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 3s
-      retries: 5
-      start_period: 60s
+      retries: 10
+      start_period: 120s
 
 volumes:
   postgres_data:
