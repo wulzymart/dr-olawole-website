@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.env*
+coverage
+docs
+graphify-out
+.claude
+.superpowers
+keyword-sidecar
+tsconfig.tsbuildinfo
+next-env.d.ts
+README.md
