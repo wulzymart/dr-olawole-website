@@ -2,11 +2,8 @@ import { desc } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { subscribers } from "@/lib/db/schema";
+import { csvField } from "@/lib/newsletter";
 import { absoluteSiteUrl } from "@/lib/site-metadata";
-
-function csvField(value: string | null): string {
-  return `"${(value ?? "").replace(/"/g, '""')}"`;
-}
 
 /** Admin-only. The unsubscribe token is included on purpose: the doctor needs
  * a working opt-out link for every person in the file they export. */

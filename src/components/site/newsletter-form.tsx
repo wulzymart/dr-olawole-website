@@ -21,16 +21,20 @@ export function NewsletterForm({ source, className }: { source: string; classNam
     const form = event.currentTarget;
     const data = new FormData(form);
     setState({ kind: "sending" });
-    const result = await subscribeToNewsletter({
-      email: data.get("email"),
-      website: data.get("website"),
-      source,
-    });
-    if (result.ok) {
-      form.reset();
-      setState({ kind: "done" });
-    } else {
-      setState({ kind: "error", message: result.error });
+    try {
+      const result = await subscribeToNewsletter({
+        email: data.get("email"),
+        honeypot: data.get("honeypot"),
+        source,
+      });
+      if (result.ok) {
+        form.reset();
+        setState({ kind: "done" });
+      } else {
+        setState({ kind: "error", message: result.error });
+      }
+    } catch {
+      setState({ kind: "error", message: "Something went wrong. Please try again." });
     }
   }
 
@@ -58,7 +62,7 @@ export function NewsletterForm({ source, className }: { source: string; classNam
           className="sm:flex-1"
         />
         <div aria-hidden className="absolute left-[-9999px] top-auto size-px overflow-hidden">
-          <input name="website" tabIndex={-1} autoComplete="off" />
+          <input name="honeypot" tabIndex={-1} autoComplete="off" />
         </div>
         <Button type="submit" variant="coral" disabled={state.kind === "sending"}>
           {state.kind === "sending" ? <><Loader2 className="animate-spin" />Subscribing</> : "Subscribe"}

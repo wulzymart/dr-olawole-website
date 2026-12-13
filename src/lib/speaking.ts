@@ -24,5 +24,5 @@ export const speakingEnquiryInput = z.object({
   organisation: z.string().trim().max(160).default(""),
   topic: z.string().trim().max(160).default(""),
   message: z.string().trim().min(20).max(4000),
-  website: z.string().max(0).optional().default(""),
+  honeypot: z.string().max(0).optional().default(""),
 });

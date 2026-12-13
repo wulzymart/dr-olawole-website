@@ -10,8 +10,8 @@ import { sendSpeakingEnquiry } from "@/app/actions/speaking";
 type State = { kind: "idle" } | { kind: "sending" } | { kind: "done" } | { kind: "error"; message: string };
 
 /**
- * Public speaking enquiry. The hidden `website` field is a honeypot: people
- * never see it, and the action drops anything that fills it.
+ * Public speaking enquiry. The hidden `honeypot` field is never autofilled:
+ * people never see it, and the action drops anything that fills it.
  */
 export function SpeakingEnquiryForm({ email }: { email: string }) {
   const [state, setState] = useState<State>({ kind: "idle" });
@@ -21,19 +21,23 @@ export function SpeakingEnquiryForm({ email }: { email: string }) {
     const form = event.currentTarget;
     const data = new FormData(form);
     setState({ kind: "sending" });
-    const result = await sendSpeakingEnquiry({
-      name: data.get("name"),
-      email: data.get("email"),
-      organisation: data.get("organisation"),
-      topic: data.get("topic"),
-      message: data.get("message"),
-      website: data.get("website"),
-    });
-    if (result.ok) {
-      form.reset();
-      setState({ kind: "done" });
-    } else {
-      setState({ kind: "error", message: result.error });
+    try {
+      const result = await sendSpeakingEnquiry({
+        name: data.get("name"),
+        email: data.get("email"),
+        organisation: data.get("organisation"),
+        topic: data.get("topic"),
+        message: data.get("message"),
+        honeypot: data.get("honeypot"),
+      });
+      if (result.ok) {
+        form.reset();
+        setState({ kind: "done" });
+      } else {
+        setState({ kind: "error", message: result.error });
+      }
+    } catch {
+      setState({ kind: "error", message: "Something went wrong. Please try again." });
     }
   }
 
@@ -70,7 +74,7 @@ export function SpeakingEnquiryForm({ email }: { email: string }) {
         <Textarea id="speaking-message" name="message" rows={6} minLength={20} maxLength={4000} required />
       </div>
       <div aria-hidden className="absolute left-[-9999px] top-auto size-px overflow-hidden">
-        <input name="website" tabIndex={-1} autoComplete="off" />
+        <input name="honeypot" tabIndex={-1} autoComplete="off" />
       </div>
       {state.kind === "error" && <p role="alert" className="text-sm font-medium text-destructive">{state.message}</p>}
       <div className="flex flex-wrap items-center gap-4">

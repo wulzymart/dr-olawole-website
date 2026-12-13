@@ -3,6 +3,7 @@ import { getSite, getVideos } from "@/lib/data";
 import { serializeJsonLd, websiteMetadata } from "@/lib/site-metadata";
 import { CONTENT_PILLARS, videoJsonLd } from "@/lib/videos";
 import { VideoCard } from "@/components/site/video-card";
+import { NewsletterForm } from "@/components/site/newsletter-form";
 import type { ContentPillar, Video } from "@/lib/types";
 
 const PILLAR_LABEL: Record<ContentPillar, string> = {
@@ -55,11 +56,10 @@ export default async function WatchPage() {
         </div>
       )}
 
-      {/* Newsletter signup is added with the newsletter in a later task. */}
       <section id="newsletter" aria-labelledby="newsletter-title" className="mt-24 rounded-3xl bg-mint-100 p-8 sm:p-12">
         <h2 id="newsletter-title" className="display-3 max-w-xl">New videos and articles, by email</h2>
         <p className="lede mt-4 measure">A short note when something worth watching or reading is published.</p>
-        <p className="mt-6 text-sm font-semibold text-pine-800">The sign-up form is coming soon.</p>
+        <NewsletterForm source="watch" className="mt-6 max-w-xl" />
       </section>
     </div>
   );

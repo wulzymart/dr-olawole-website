@@ -10,9 +10,9 @@ describe("speakingSettings", () => {
 
 describe("speakingEnquiryInput", () => {
   it("requires name, email and message and rejects a filled honeypot", () => {
-    const base = { name: "Ada", email: "ada@example.com", organisation: "", topic: "Talk", message: "Please come and speak at our event.", website: "" };
+    const base = { name: "Ada", email: "ada@example.com", organisation: "", topic: "Talk", message: "Please come and speak at our event.", honeypot: "" };
     expect(speakingEnquiryInput.safeParse(base).success).toBe(true);
-    expect(speakingEnquiryInput.safeParse({ ...base, website: "bot" }).success).toBe(false);
+    expect(speakingEnquiryInput.safeParse({ ...base, honeypot: "bot" }).success).toBe(false);
     expect(speakingEnquiryInput.safeParse({ ...base, email: "nope" }).success).toBe(false);
   });
 });

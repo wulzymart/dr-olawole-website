@@ -59,7 +59,10 @@ export async function subscribeToNewsletter(raw: unknown): Promise<NewsletterRes
 
     const message = newsletterConfirmation(absoluteSiteUrl(`/newsletter/confirm?token=${confirmToken}`));
     const sent = await sendEmail(email, message.subject, message.html, message.text);
-    if (!sent.ok) console.error("Newsletter confirmation email failed:", sent.reason);
+    if (!sent.ok) {
+      console.error("Newsletter confirmation email failed:", sent.reason);
+      return { ok: false, error: "Could not send the confirmation email. Please try again." };
+    }
   } catch {
     console.error("Newsletter subscription failed.");
     return { ok: false, error: "Could not save your subscription. Please try again." };

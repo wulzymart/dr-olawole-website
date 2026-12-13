@@ -4,9 +4,19 @@ import type { SubscriberStatus } from "./types";
 
 export const newsletterInput = z.object({
   email: z.email().max(254),
-  source: z.string().trim().max(40).default("site"),
-  website: z.string().max(0).optional().default(""),
+  source: z.string().trim().regex(/^[a-z][a-z0-9_-]{0,39}$/).default("site"),
+  honeypot: z.string().max(0).optional().default(""),
 });
+
+/**
+ * One CSV cell. Values are always quoted, and a cell that a spreadsheet would
+ * read as a formula is prefixed with a quote so it can never execute.
+ */
+export function csvField(value: string | null): string {
+  let text = value ?? "";
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text.replace(/[\r\n]/g, " ")}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
 
 export function normaliseSubscriberEmail(email: string): string {
   return email.trim().toLowerCase();
