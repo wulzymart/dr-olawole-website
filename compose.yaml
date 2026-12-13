@@ -54,6 +54,7 @@ services:
 
   app:
     build: .
+    init: true
     restart: unless-stopped
     depends_on:
       postgres:
