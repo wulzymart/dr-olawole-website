@@ -803,3 +803,41 @@ export const subscribers = pgTable("subscribers", {
   uniqueIndex("subscribers_email_lower_idx").on(sql`lower(${t.email})`),
   check("subscribers_status_check", sql`${t.status} in ('pending','confirmed','unsubscribed')`),
 ]);
+export const scheduleBlocks = pgTable("schedule_blocks", {
+  id: uuid().primaryKey().defaultRandom(),
+  scope: text().notNull(), // 'week' | 'month'
+  start_date: date().notNull(),
+  end_date: date().notNull(),
+  label: text(),
+  created_at: createdAt(),
+  updated_at: updatedAt(),
+}, (t) => [
+  check("schedule_blocks_scope_check", sql`${t.scope} in ('week','month')`),
+  check("schedule_blocks_order_check", sql`${t.end_date} >= ${t.start_date}`),
+  check("schedule_blocks_week_check", sql`${t.scope} <> 'week' or ${t.end_date} = ${t.start_date} + 6`),
+  check("schedule_blocks_month_check", sql`${t.scope} <> 'month' or (${t.start_date} = date_trunc('month', ${t.start_date})::date and ${t.end_date} = (date_trunc('month', ${t.start_date}) + interval '1 month' - interval '1 day')::date)`),
+  index("schedule_blocks_range_idx").on(t.scope, t.start_date, t.end_date),
+]);
+
+export const scheduleBlockDays = pgTable("schedule_block_days", {
+  id: uuid().primaryKey().defaultRandom(),
+  block_id: uuid().notNull().references(() => scheduleBlocks.id, { onDelete: "cascade" }),
+  on_date: date().notNull(),
+  is_closed: boolean().notNull().default(false),
+  note: text(),
+}, (t) => [
+  unique("schedule_block_days_block_date_uq").on(t.block_id, t.on_date),
+  index("schedule_block_days_date_idx").on(t.on_date),
+]);
+
+export const scheduleBlockWindows = pgTable("schedule_block_windows", {
+  id: uuid().primaryKey().defaultRandom(),
+  block_day_id: uuid().notNull().references(() => scheduleBlockDays.id, { onDelete: "cascade" }),
+  start_time: time().notNull(),
+  end_time: time().notNull(),
+}, (t) => [
+  check("schedule_block_windows_order", sql`${t.end_time} > ${t.start_time}`),
+  check("schedule_block_windows_quarter_hour", sql`
+    extract(minute from ${t.start_time}) in (0,15,30,45) and extract(second from ${t.start_time}) = 0
+    and extract(minute from ${t.end_time}) in (0,15,30,45) and extract(second from ${t.end_time}) = 0`),
+]);

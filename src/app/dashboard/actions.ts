@@ -7,7 +7,18 @@ import { requireAdmin } from "@/lib/auth";
 import { and, eq, notInArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { postgresCode } from "@/lib/db/errors";
-import { availabilityExceptions, availabilityRules, bookings, posts, privateSettings, services, siteSettings } from "@/lib/db/schema";
+import {
+  availabilityExceptions,
+  availabilityRules,
+  bookings,
+  posts,
+  privateSettings,
+  scheduleBlockDays,
+  scheduleBlocks,
+  scheduleBlockWindows,
+  services,
+  siteSettings,
+} from "@/lib/db/schema";
 import { setSecret, SECRET_KEYS, type SecretKey } from "@/lib/secrets";
 import { afterConfirmed, cancelBooking, executeRefund, loadSettings, rescheduleBooking as moveBooking } from "@/lib/booking/core";
 import { cancellationMessage, rescheduleMessage } from "@/lib/notify/templates";
@@ -20,6 +31,7 @@ import { articleEditorInput, ArticleError, saveArticle, type ArticleErrorCode } 
 import { enqueueEvent } from "@/lib/social/webhooks/dispatch";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
 import { speakingSettings } from "@/lib/speaking";
+import { blocksOverlap, validateBlockDays, validateBlockRange } from "@/lib/booking/schedule-blocks";
 
 export type ActionResult = { ok: true; message?: string; id?: string; slug?: string } | { ok: false; error: string };
 
@@ -708,4 +720,112 @@ export async function setMeetingUrl(id: string, url: string): Promise<ActionResu
 /** Back-compat alias: the dashboard form posts the same shape `doctorReschedule` takes. */
 export async function rescheduleBooking(raw: unknown): Promise<ActionResult> {
   return doctorReschedule(raw);
+}
+
+/* ------------------------------------------------------------------ */
+/* Schedule blocks (week/month overrides)                              */
+/* ------------------------------------------------------------------ */
+const scheduleDaySchema = z.object({
+  on_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date"),
+  is_closed: z.boolean(),
+  windows: z.array(z.object({ start_time: z.string().regex(hhmm, "Use 24 hour times like 09:00"), end_time: z.string().regex(hhmm, "Use 24 hour times like 17:00") })),
+  // Admin-only; never shown to patients.
+  note: z.string().trim().max(160).nullable().optional(),
+});
+
+const scheduleBlockSchema = z.object({
+  id: z.uuid().optional(),
+  scope: z.enum(["week", "month"]),
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a start date"),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an end date"),
+  // Admin-only; never shown to patients.
+  label: z.string().trim().max(160).nullable().optional(),
+  days: z.array(scheduleDaySchema),
+});
+
+/** Serializes schedule-block writes so the same-scope overlap check is race-free. */
+const SCHEDULE_BLOCKS_LOCK = sql`select pg_advisory_xact_lock(hashtextextended('schedule blocks',0))`;
+
+class ScheduleBlockOverlapError extends Error {}
+
+class ScheduleBlockNotFoundError extends Error {}
+
+/**
+ * Creates or replaces a week/month schedule block atomically: under a single
+ * transaction + advisory lock, reject same-scope overlap, upsert the block
+ * (`updated_at = now()` on update), delete its days (cascades windows), then
+ * reinsert days + windows. Admin-only `label`/`note` (<=160).
+ */
+export async function saveScheduleBlock(raw: unknown): Promise<ActionResult> {
+  await requireAdmin();
+  const p = scheduleBlockSchema.safeParse(raw);
+  if (!p.success) return fail(firstIssue(p.error));
+  const d = p.data;
+
+  const rangeError = validateBlockRange(d.scope, d.start_date, d.end_date);
+  if (rangeError) return fail(rangeError);
+  const daysError = validateBlockDays(d.days, d.start_date, d.end_date);
+  if (daysError) return fail(daysError);
+
+  const label = d.label ? d.label : null;
+
+  let id: string;
+  try {
+    id = await getDb().transaction(async (tx) => {
+      await tx.execute(SCHEDULE_BLOCKS_LOCK);
+
+      const existing = await tx
+        .select({ id: scheduleBlocks.id, scope: scheduleBlocks.scope, start_date: scheduleBlocks.start_date, end_date: scheduleBlocks.end_date })
+        .from(scheduleBlocks);
+      if (blocksOverlap(d.scope, d.start_date, d.end_date, existing, d.id)) throw new ScheduleBlockOverlapError();
+
+      let blockId = d.id;
+      if (blockId) {
+        const updated = await tx.update(scheduleBlocks)
+          .set({ scope: d.scope, start_date: d.start_date, end_date: d.end_date, label, updated_at: sql`now()` })
+          .where(eq(scheduleBlocks.id, blockId))
+          .returning({ id: scheduleBlocks.id });
+        if (updated.length === 0) throw new ScheduleBlockNotFoundError();
+      } else {
+        const [created] = await tx.insert(scheduleBlocks)
+          .values({ scope: d.scope, start_date: d.start_date, end_date: d.end_date, label })
+          .returning({ id: scheduleBlocks.id });
+        blockId = created.id;
+      }
+
+      // Replace the day set atomically; deleting days cascades to windows.
+      await tx.delete(scheduleBlockDays).where(eq(scheduleBlockDays.block_id, blockId));
+
+      for (const day of d.days) {
+        const [dayRow] = await tx.insert(scheduleBlockDays)
+          .values({ block_id: blockId, on_date: day.on_date, is_closed: day.is_closed, note: day.note ? day.note : null })
+          .returning({ id: scheduleBlockDays.id });
+        if (!day.is_closed && day.windows.length > 0) {
+          await tx.insert(scheduleBlockWindows)
+            .values(day.windows.map((w) => ({ block_day_id: dayRow.id, start_time: w.start_time, end_time: w.end_time })));
+        }
+      }
+
+      return blockId;
+    });
+  } catch (e) {
+    if (e instanceof ScheduleBlockOverlapError) return fail("Schedule blocks cannot overlap.");
+    if (e instanceof ScheduleBlockNotFoundError) return fail("Could not save that schedule.");
+    return fail("Could not save the schedule block.");
+  }
+
+  revalidatePath("/dashboard/schedule");
+  return ok(d.id ? "Schedule block saved" : "Schedule block added", { id });
+}
+
+/** Deletes a schedule block; its days and windows are removed by ON DELETE CASCADE. */
+export async function deleteScheduleBlock(id: string): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    await getDb().delete(scheduleBlocks).where(eq(scheduleBlocks.id, id));
+  } catch {
+    return fail("Could not delete the schedule block.");
+  }
+  revalidatePath("/dashboard/schedule");
+  return ok("Schedule block deleted");
 }

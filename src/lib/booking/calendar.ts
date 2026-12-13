@@ -1,5 +1,12 @@
 import { DateTime } from "luxon";
-import { computeSlots, type Exception, type Rule } from "./slots";
+import {
+  computeSlots,
+  resolveDayWindows,
+  type DaySource,
+  type Exception,
+  type Rule,
+  type ScheduleBlock,
+} from "./slots";
 import { validateWindow } from "./grid";
 import { MODE_LABEL, type Booking, type SiteSettings } from "@/lib/types";
 
@@ -9,12 +16,17 @@ export interface DaySummary {
   bookings: Booking[];
   freeStarts: string[]; // UTC ISO start times patients can actually book
   isPast: boolean;
+  /** Which schedule layer currently applies for this date. */
+  source: DaySource;
 }
 
 /**
- * Builds one summary per calendar date. Exceptions for a date replace the
- * weekly rule; multiple exception rows mean multiple windows. Legacy
- * off-grid windows are skipped so old data renders as closed, never crashes.
+ * Builds one summary per calendar date. Precedence per date comes from the
+ * shared `resolveDayWindows` resolver: day-specific > week-long block >
+ * month-long block > recurring weekly template; a covering block with no
+ * explicit entry for a date falls through. Multiple windows mean multiple
+ * open periods. Legacy off-grid windows are skipped so old data renders as
+ * closed, never crashes.
  */
 export function buildDaySummaries(args: {
   month: string; // yyyy-MM
@@ -27,8 +39,11 @@ export function buildDaySummaries(args: {
   bufferMinutes: number;
   minNoticeHours: number;
   maxAdvanceDays: number;
+  /** Optional week/month schedule blocks layered above the recurring weekly rules. */
+  blocks?: ScheduleBlock[];
 }): DaySummary[] {
   const { month, tz, rules, exceptions, bookings, now, serviceMinutes, bufferMinutes, minNoticeHours, maxAdvanceDays } = args;
+  const blocks = args.blocks ?? [];
   const first = DateTime.fromISO(`${month}-01`, { zone: tz }).startOf("day");
   if (!first.isValid) return [];
   const last = first.endOf("month").startOf("day");
@@ -38,14 +53,11 @@ export function buildDaySummaries(args: {
   const out: DaySummary[] = [];
   for (let day = first; day <= last; day = day.plus({ days: 1 })) {
     const key = day.toFormat("yyyy-MM-dd");
-    const ex = exceptions.filter((e) => e.on_date === key);
-    const raw: { start_time: string; end_time: string }[] =
-      ex.length > 0
-        ? ex.some((e) => e.is_closed)
-          ? []
-          : ex.map((e) => ({ start_time: e.start_time!.slice(0, 5), end_time: e.end_time!.slice(0, 5) }))
-        : rules.filter((r) => r.weekday === day.weekday).map((r) => ({ start_time: r.start_time.slice(0, 5), end_time: r.end_time.slice(0, 5) }));
-    const windows = raw.filter((w) => validateWindow(w.start_time, w.end_time) === null);
+    // Shared resolver applies day > week > month > weekly + `blocks`; restated below, never re-applied.
+    const { windows: resolved, source } = resolveDayWindows(key, { rules, exceptions, blocks }, day.weekday);
+    const windows = resolved
+      .map((w) => ({ start_time: w.start_time.slice(0, 5), end_time: w.end_time.slice(0, 5) }))
+      .filter((w) => validateWindow(w.start_time, w.end_time) === null);
 
     const dayStart = day.startOf("day");
     const dayEnd = day.endOf("day");
@@ -57,6 +69,10 @@ export function buildDaySummaries(args: {
       .sort((a, b) => a.start_at.localeCompare(b.start_at));
 
     const busy = dayBookings.map((b) => ({ start_at: b.start_at, end_at: b.end_at }));
+    // Slot math unchanged. The day is already resolved above; feed `computeSlots`
+    // exactly this day's filtered windows as synthetic rules with no exceptions
+    // and no blocks, so nothing is applied twice. `blocks` flows in only through
+    // `resolveDayWindows`, not re-passed to `computeSlots`, to avoid double-counting.
     const slots = windows.length
       ? (computeSlots({
           tz,
@@ -73,7 +89,7 @@ export function buildDaySummaries(args: {
         })[key] ?? [])
       : [];
 
-    out.push({ date: key, windows, bookings: dayBookings, freeStarts: slots, isPast: key < todayKey });
+    out.push({ date: key, windows, bookings: dayBookings, freeStarts: slots, isPast: key < todayKey, source });
   }
   return out;
 }

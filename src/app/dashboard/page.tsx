@@ -7,6 +7,7 @@ import { availabilityExceptions, availabilityRules, bookings, posts, services } 
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings, LIVE_STATUSES } from "@/lib/booking/core";
 import { buildDaySummaries, todayStatus } from "@/lib/booking/calendar";
+import { loadScheduleBlocks } from "@/lib/booking/schedule-blocks";
 import { secretStatus } from "@/lib/secrets";
 import { fmtDateTime, fmtTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
@@ -29,7 +30,8 @@ export default async function Overview() {
   const confirmed = eq(bookings.status, "confirmed");
   const duringDay = and(gte(bookings.start_at, dayStart), lte(bookings.start_at, dayEnd));
   const nowIso = now.toUTC().toISO()!;
-  const [today, week, toVerify, drafts, next, toRefund, activeServices, hours, keys, dayRules, dayEx, dayBookings] = await Promise.all([
+  const todayDate = now.toFormat("yyyy-MM-dd");
+  const [today, week, toVerify, drafts, next, toRefund, activeServices, hours, keys, dayRules, dayEx, dayBookings, dayBlocks] = await Promise.all([
     db.$count(bookings, and(confirmed, duringDay)),
     db.$count(bookings, and(confirmed, gte(bookings.start_at, nowIso), lte(bookings.start_at, weekEnd))),
     db.select().from(bookings).where(eq(bookings.status, "awaiting_verification")).orderBy(bookings.created_at),
@@ -40,8 +42,10 @@ export default async function Overview() {
     db.$count(availabilityRules),
     secretStatus(),
     db.select().from(availabilityRules),
-    db.select().from(availabilityExceptions).where(eq(availabilityExceptions.on_date, now.toFormat("yyyy-MM-dd"))),
+    db.select().from(availabilityExceptions).where(eq(availabilityExceptions.on_date, todayDate)),
     db.select().from(bookings).where(and(inArray(bookings.status, LIVE_STATUSES), duringDay)).orderBy(bookings.start_at),
+    // Week/month schedule blocks covering today (day layer + week + month + recurring precedence).
+    loadScheduleBlocks(db, todayDate, todayDate),
   ]);
 
   const monthKey = now.toFormat("yyyy-MM");
@@ -56,8 +60,9 @@ export default async function Overview() {
     bufferMinutes: priv.buffer_minutes,
     minNoticeHours: priv.min_notice_hours,
     maxAdvanceDays: priv.max_advance_days,
+    blocks: dayBlocks,
   });
-  const todaySummary = todayDays.find((d) => d.date === now.toFormat("yyyy-MM-dd"));
+  const todaySummary = todayDays.find((d) => d.date === todayDate);
   const todayView = todayStatus(todaySummary);
   const todaySpans = (todaySummary?.windows ?? []).map((w) => `${w.start_time}–${w.end_time}`).join(", ");
 

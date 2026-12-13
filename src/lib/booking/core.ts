@@ -8,6 +8,7 @@ import { availabilityExceptions, availabilityRules, bookings, privateSettings, s
 import { randomToken, safeEqual } from "../crypto";
 import { priceFor } from "../money";
 import { computeSlots, windowsForDay } from "./slots";
+import { loadScheduleBlocks } from "./schedule-blocks";
 import { isGridZoned } from "./grid";
 import { getSecret } from "../secrets";
 import { notifyDoctor, notifyPatient } from "../notify/send";
@@ -66,18 +67,20 @@ export async function availableSlots(service: Pick<Service, "duration_minutes">,
     from: DateTime.fromISO(from, { zone: site.timezone }).startOf("day").minus({ days: 1 }).toUTC().toISO()!,
     to: DateTime.fromISO(to, { zone: site.timezone }).endOf("day").plus({ days: 1 }).toUTC().toISO()!,
   };
-  const [rules, exceptions, busy] = await Promise.all([
+  const [rules, exceptions, busy, blocks] = await Promise.all([
     db.select().from(availabilityRules),
     db.select().from(availabilityExceptions)
       .where(and(gte(availabilityExceptions.on_date, from), lte(availabilityExceptions.on_date, to))),
     db.select({ start_at: bookings.start_at, end_at: bookings.end_at }).from(bookings)
       .where(and(inArray(bookings.status, LIVE_STATUSES), lt(bookings.start_at, range.to),
         gt(bookings.end_at, range.from), excludeBookingId ? ne(bookings.id, excludeBookingId) : undefined)),
+    loadScheduleBlocks(db, from, to),
   ]);
   return computeSlots({
     tz: site.timezone,
     rules,
     exceptions,
+    blocks,
     busy,
     now: DateTime.now(),
     durationMinutes: service.duration_minutes,

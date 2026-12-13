@@ -141,6 +141,13 @@
       "when": 1797111748419,
       "tag": "0019_speaking",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797132677986,
+      "tag": "0020_schedule_blocks",
+      "breakpoints": true
     }
   ]
 }

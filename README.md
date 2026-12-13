@@ -108,7 +108,12 @@ New deployments create the encrypted record tables during PostgreSQL initializat
 
 ## Scheduling
 
-The dashboard Schedule page is a month calendar. Each day shows its open spans and booked-vs-free counts; expanding a day shows the timeline and lets you set that date's hours, including multiple windows in one day (for example 10:00–12:30 and 16:15–20:00). Date edits affect that date only; the weekly template below the calendar repeats every week. Past days are view-only.
+The dashboard Schedule page is a month calendar. Each day shows its open spans, which layer applies now, and booked-vs-free counts; expanding a day shows the timeline and lets you set that date's hours, including multiple windows in one day (for example 10:00–12:30 and 16:15–20:00). Date edits affect that date only and always win; the weekly template below the calendar repeats every week. Past days are view-only.
+
+- Week and month schedules: below the calendar, week-long (Monday–Sunday) and month-long blocks set per-day hours or closed days across a date range in one save. Saves are atomic and validated (Monday-aligned weeks, calendar-month months, per-day window rules, no overlapping blocks of the same scope).
+- Precedence for each date: day-specific hours > week schedule > month schedule > recurring weekly template > closed. The patient booking flow resolves availability with the same rule, so the dashboard and booking always agree.
+- Fall-through: a week/month block covering a date applies only when it has an explicit entry for that date; otherwise lower layers apply. An explicit closed entry closes the day. Overlapping blocks of the same scope tiebreak by narrower range, then most recently created, then higher id.
+- Calendar per-day override: expanding a day in the calendar edits that date only via that date's hours (day layer), which always takes precedence over any week/month block or weekly template.
 
 - Hours, consultation lengths and patient start times all snap to 15 minutes.
 - Patient start times step every 15 minutes; every consultation is 15, 30, 45 or 60 minutes.
