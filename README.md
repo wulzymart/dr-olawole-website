@@ -68,7 +68,7 @@ Initialization holds a session-level PostgreSQL advisory lock for the entire sta
 
 The initialization command locks the database across replicas, applies the checked-in Drizzle migrations, installs the starter profile, services and weekly hours once, creates the administrator, and ensures the media bucket exists. Changes and deletions made through the dashboard persist after initialization reruns. Use `npm run db:generate -- --name <description>` after changing the Drizzle schema. The deployment package must include `drizzle/` and `scripts/initialize.ts`.
 
-This deployment starts with a fresh database. The files under `supabase/` record the previous platform's schema and seed data.
+This deployment starts with a fresh database.
 
 ## Editorial media
 
@@ -104,7 +104,7 @@ Generate a key using `openssl rand -base64 32`. Store it in the deployment's ser
 
 To rotate the write key, add the new key under a new ID to the keyring before changing the active ID. Keep earlier keys available for existing records and retained backups. Store a recovery copy of the keys separately from database backups. Verify recovery by restoring a test backup and its keyring in isolation and opening a fictional consultation and its published summary. The active key encrypts new writes.
 
-The legacy migration files record how the old platform removed its notes table and imported consultation copies. New deployments create the encrypted record tables during PostgreSQL initialization.
+New deployments create the encrypted record tables during PostgreSQL initialization.
 
 ## Scheduling
 

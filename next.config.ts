@@ -12,10 +12,6 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  images: {
-    // Preserve display of saved public image links from the previous platform.
-    remotePatterns: [{ protocol: "https", hostname: "*.supabase.co", pathname: "/storage/v1/object/public/media/**" }],
-  },
   // Every client can read route metadata from the initial document head.
   htmlLimitedBots: /.*/,
   async headers() {

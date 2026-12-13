@@ -1,4 +1,4 @@
--- Starter site, services and availability from supabase/seed.sql.
+-- Starter site, services and availability for a fresh installation.
 -- Applied once alongside seed_versions.version = 1 in the same transaction.
 insert into public.site_settings (
   id, doctor_name, short_name, post_nominals, specialty, headline, tagline, short_bio, about_html,
