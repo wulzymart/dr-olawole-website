@@ -70,6 +70,27 @@ The initialization command locks the database across replicas, applies the check
 
 This deployment starts with a fresh database.
 
+## Full stack with Docker Compose
+
+With `.env` populated (see above), start the app with its infrastructure:
+
+```bash
+docker compose up -d --build --wait
+```
+
+The app is published at `http://127.0.0.1:3000` by default (`APP_BIND_HOST`,
+`APP_PORT`). The container runs the same startup as `npm start`: it applies
+migrations, seeds starter data, bootstraps the administrator and ensures the
+media bucket before serving requests. Restarting the app reruns
+initialization; the PostgreSQL advisory lock serializes it and completed steps
+are idempotent.
+
+Inside the Compose network the app uses `postgres:5432`, `rustfs:9000` and
+`keyword-sidecar:8000`. If `POSTGRES_PASSWORD` contains URL-reserved
+characters, set `APP_DATABASE_URL` with the percent-encoded password.
+Application secrets are read from `.env` by default; set `APP_ENV_FILE` to use
+another file, for example `APP_ENV_FILE=.env.local docker compose up -d`.
+
 ## Editorial media
 
 Administrators can upload and search images and videos in Dashboard → Media. The article cover and editor can reuse images from the library. The editor also accepts video files and supported video links.
