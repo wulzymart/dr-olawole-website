@@ -6,8 +6,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-olawole}
       POSTGRES_DB: ${POSTGRES_DB:-olawole}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-    ports:
-      - "${POSTGRES_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    # ports:
+    #   - "${POSTGRES_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -24,8 +24,8 @@ services:
       RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}
       RUSTFS_VOLUMES: /data
       RUSTFS_CONSOLE_ENABLE: "false"
-    ports:
-      - "${S3_BIND_HOST:-127.0.0.1}:${S3_PORT:-9000}:9000"
+    # ports:
+    #   - "${S3_BIND_HOST:-127.0.0.1}:${S3_PORT:-9000}:9000"
     volumes:
       - rustfs_data:/data
     healthcheck:
@@ -41,12 +41,12 @@ services:
       PORT: "8000"
       CACHE_DIR: /data
       KEYWORD_SIDECAR_TOKEN: ${KEYWORD_SIDECAR_TOKEN:?Set KEYWORD_SIDECAR_TOKEN}
-    ports:
-      - "${KEYWORD_SIDECAR_BIND:-127.0.0.1}:8000:8000"
+    # ports:
+    #   - "${KEYWORD_SIDECAR_BIND:-127.0.0.1}:8000:8000"
     volumes:
       - keyword_data:/data
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      test: [ "CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))" ]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -70,10 +70,10 @@ services:
       DATABASE_URL: ${APP_DATABASE_URL:-postgresql://${POSTGRES_USER:-olawole}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-olawole}}
       S3_ENDPOINT: ${APP_S3_ENDPOINT:-http://rustfs:9000}
       KEYWORD_SIDECAR_URL: http://keyword-sidecar:8000
-    ports:
-      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    # ports:
+    #   - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      test: [ "CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))" ]
       interval: 10s
       timeout: 3s
       retries: 10
@@ -84,7 +84,7 @@ volumes:
   rustfs_data:
   keyword_data:
 
-# Prod: TLS proxy maps https://keywords.<domain> -> keyword-sidecar:8000.
-# The published port binds loopback-only (KEYWORD_SIDECAR_BIND, default
-# 127.0.0.1) for local dev; the sidecar is otherwise reachable only inside
-# the compose network (and via the proxy). The bearer token is server-only.
+    # Prod: TLS proxy maps https://keywords.<domain> -> keyword-sidecar:8000.
+    # The published port binds loopback-only (KEYWORD_SIDECAR_BIND, default
+    # 127.0.0.1) for local dev; the sidecar is otherwise reachable only inside
+    # the compose network (and via the proxy). The bearer token is server-only.
