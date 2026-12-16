@@ -52,6 +52,25 @@ services:
       retries: 5
       start_period: 10s
 
+  hermes:
+    image: nousresearch/hermes-agent:stable
+    restart: unless-stopped
+    command: [ "gateway", "run" ]
+    volumes:
+      - hermes_data:/opt/data
+    environment:
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: 0.0.0.0
+      API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY}
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: 0.0.0.0
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_USERNAME:?Set HERMES_DASHBOARD_USERNAME}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_PASSWORD:?Set HERMES_DASHBOARD_PASSWORD}
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_DASHBOARD_SECRET:?Set HERMES_DASHBOARD_SECRET}
+    ports:
+      - "${HERMES_BIND_HOST:-127.0.0.1}:${HERMES_API_PORT:-8642}:8642"
+      - "${HERMES_BIND_HOST:-127.0.0.1}:${HERMES_DASHBOARD_PORT:-9119}:9119"
+
   app:
     build: .
     init: true
@@ -63,6 +82,8 @@ services:
         condition: service_healthy
       keyword-sidecar:
         condition: service_healthy
+      hermes:
+        condition: service_started
     env_file:
       - path: ${APP_ENV_FILE:-.env}
         required: false
@@ -70,6 +91,8 @@ services:
       DATABASE_URL: ${APP_DATABASE_URL:-postgresql://${POSTGRES_USER:-olawole}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-olawole}}
       S3_ENDPOINT: ${APP_S3_ENDPOINT:-http://rustfs:9000}
       KEYWORD_SIDECAR_URL: http://keyword-sidecar:8000
+      HERMES_GATEWAY_URL: http://hermes:8642
+      HERMES_API_KEY: ${HERMES_API_SERVER_KEY}
     # ports:
     #   - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"
     healthcheck:
@@ -83,6 +106,7 @@ volumes:
   postgres_data:
   rustfs_data:
   keyword_data:
+  hermes_data:
 
     # Prod: TLS proxy maps https://keywords.<domain> -> keyword-sidecar:8000.
     # The published port binds loopback-only (KEYWORD_SIDECAR_BIND, default
