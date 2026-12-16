@@ -44,6 +44,9 @@ cp .env.example .env.local
 | `RESEND_API_KEY` | Server-only Resend API key used for patient verification and administrator recovery email. |
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
 | `KEYWORD_SIDECAR_URL`, `KEYWORD_SIDECAR_TOKEN` | Optional server-only free keyword sidecar base URL and bearer token for live keyword research. The token is optional. |
+| `HERMES_API_SERVER_KEY`, `HERMES_API_KEY` | Shared key for the Compose Hermes service: the container's API key and the app's fallback when no key is saved in the dashboard. |
+| `HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD`, `HERMES_DASHBOARD_SECRET` | Basic-auth sign-in for the Hermes web dashboard (required because it binds `0.0.0.0` in the container). |
+| `HERMES_BIND_HOST`, `HERMES_API_PORT`, `HERMES_DASHBOARD_PORT` | Optional Compose host bindings for the Hermes API (8642) and web dashboard (9119). |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
 
 The app runs maintenance (releasing unpaid holds, sending reminders, retrying calendar syncs) every minute in production. Set `MAINTENANCE_CRON=off` to disable that and schedule `GET /api/cron/maintenance` yourself with an `Authorization: Bearer $CRON_SECRET` header.
@@ -93,6 +96,34 @@ another file, for example `APP_ENV_FILE=.env.local docker compose up -d`.
 A bare `--env-file` only affects interpolation, not the app container's
 environment. Compose also requires `KEYWORD_SIDECAR_TOKEN` for the
 keyword-sidecar service, even though the app treats the token as optional.
+
+## Hermes in the stack
+
+The Compose stack runs Hermes (`nousresearch/hermes-agent`) with a persistent
+`hermes_data` volume. Its API is published at `http://127.0.0.1:8642` and its
+web dashboard at `http://127.0.0.1:9119`, behind the basic-auth credentials from
+`.env` (`HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD`).
+
+The app reaches Hermes at `http://hermes:8642` inside the network. The assistant
+uses `HERMES_API_SERVER_KEY` unless a key is saved on the Developer page; a
+saved key wins.
+
+First run:
+
+```bash
+docker compose up -d --build --wait
+docker compose exec hermes hermes setup
+```
+
+`hermes setup` configures a model provider (or do it in the Hermes dashboard)
+before the assistant can answer.
+
+To let Hermes use the studio tools, create an API key in the dashboard and add
+the MCP server `http://app:3000/api/mcp` with that key in Hermes' MCP settings.
+
+The `hermes_data` volume holds Hermes' config, sessions and memories.
+`docker compose down` keeps it; `docker compose down -v` deletes it. For
+production, pin the Hermes image by digest instead of `stable`.
 
 ## Editorial media
 
