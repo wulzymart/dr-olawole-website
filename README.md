@@ -118,6 +118,17 @@ docker compose exec hermes hermes setup
 `hermes setup` configures a model provider (or do it in the Hermes dashboard)
 before the assistant can answer.
 
+Smoke-test the service before relying on it:
+
+```bash
+docker compose up -d hermes
+curl -fsS -H "Authorization: Bearer $HERMES_API_SERVER_KEY" http://127.0.0.1:8642/health
+```
+
+Then open `http://127.0.0.1:9119` and sign in with the dashboard credentials.
+If either check fails, the image's environment variable names may have
+changed; check the Hermes Docker documentation before deploying.
+
 To let Hermes use the studio tools, create an API key in the dashboard and add
 the MCP server `http://app:3000/api/mcp` with that key in Hermes' MCP settings.
 
