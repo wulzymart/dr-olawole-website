@@ -1,9 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { getSecret } from "@/lib/secrets";
 import { HermesError, startRun } from "./hermes";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/secrets", () => ({ getSecret: async () => "fixture" }));
+vi.mock("@/lib/secrets", () => ({ getSecret: vi.fn(async () => "fixture") }));
 
+beforeEach(() => { vi.mocked(getSecret).mockResolvedValue("fixture"); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("creates a run with the session, instructions and an idempotency key", async () => {
@@ -41,4 +43,33 @@ it("maps gateway failures without leaking the key", async () => {
   expect(error).toBeInstanceOf(HermesError);
   expect((error as HermesError).status).toBe(401);
   expect((error as HermesError).message).not.toContain("fixture");
+});
+
+it("uses HERMES_API_KEY when no key is saved in the dashboard", async () => {
+  vi.mocked(getSecret).mockResolvedValueOnce(null);
+  vi.stubEnv("HERMES_API_KEY", "env-key");
+  vi.stubEnv("HERMES_GATEWAY_URL", "http://hermes.example");
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer env-key");
+    return Response.json({ run_id: "r1", status: "started" });
+  }));
+  await expect(startRun({ input: "Hello", sessionId: "s1", instructions: "brand" }))
+    .resolves.toEqual({ runId: "r1" });
+});
+
+it("prefers the saved dashboard key over the environment key", async () => {
+  vi.stubEnv("HERMES_API_KEY", "env-key");
+  vi.stubEnv("HERMES_GATEWAY_URL", "http://hermes.example");
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture");
+    return Response.json({ run_id: "r1", status: "started" });
+  }));
+  await startRun({ input: "Hello", sessionId: "s1", instructions: "brand" });
+});
+
+it("treats a blank environment key as missing", async () => {
+  vi.mocked(getSecret).mockResolvedValueOnce(null);
+  vi.stubEnv("HERMES_API_KEY", "   ");
+  await expect(startRun({ input: "Hello", sessionId: "s1", instructions: "brand" }))
+    .rejects.toMatchObject({ status: 503 });
 });

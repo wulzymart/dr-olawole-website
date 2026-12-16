@@ -25,9 +25,15 @@ function gatewayModel(): string {
   return process.env.HERMES_MODEL?.trim() || DEFAULT_MODEL;
 }
 
+/** The dashboard-saved key wins; the environment key is the Compose default. */
+async function hermesKey(): Promise<string | null> {
+  const saved = await getSecret("hermes_api_key");
+  return saved ?? (process.env.HERMES_API_KEY?.trim() || null);
+}
+
 /** Gateway URL, key and model. The key only ever lives on the server. */
 export async function hermesConfig(): Promise<{ url: string; key: string; model: string }> {
-  const key = await getSecret("hermes_api_key");
+  const key = await hermesKey();
   if (!key) throw new HermesError(MISSING_KEY, 503);
   return { url: gatewayUrl(), key, model: gatewayModel() };
 }
@@ -77,7 +83,7 @@ export function hermesEndpoint(): { url: string; model: string } {
 
 /** Probes the gateway without throwing: ok, unreachable or unauthorized. */
 export async function hermesHealth(): Promise<"ok" | "unreachable" | "unauthorized"> {
-  const key = await getSecret("hermes_api_key");
+  const key = await hermesKey();
   if (!key) return "unauthorized";
   try {
     const response = await fetch(`${gatewayUrl()}/health`, {
