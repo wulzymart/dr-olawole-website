@@ -58,18 +58,19 @@ services:
     command: [ "gateway", "run" ]
     volumes:
       - hermes_data:/opt/data
+      - ./scripts/hermes-webapp-init.sh:/etc/cont-init.d/01-webapp-config:ro
     environment:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: 0.0.0.0
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY}
-      HERMES_DASHBOARD: "1"
-      HERMES_DASHBOARD_HOST: 0.0.0.0
+      HERMES_WEBAPP_PUBLIC_URL: ${HERMES_WEBAPP_PUBLIC_URL:-}
+      # The gateway Webapp uses the legacy-named authentication settings.
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_USERNAME:?Set HERMES_DASHBOARD_USERNAME}
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_PASSWORD:?Set HERMES_DASHBOARD_PASSWORD}
       HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_DASHBOARD_SECRET:?Set HERMES_DASHBOARD_SECRET}
     # ports:
     #   - "${HERMES_BIND_HOST:-127.0.0.1}:${HERMES_API_PORT:-8642}:8642"
-    #   - "${HERMES_BIND_HOST:-127.0.0.1}:${HERMES_DASHBOARD_PORT:-9119}:9119"
+    #   - "${HERMES_BIND_HOST:-127.0.0.1}:${HERMES_WEBAPP_PORT:-${HERMES_DASHBOARD_PORT:-9119}}:9119"
 
   app:
     build: .

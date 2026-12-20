@@ -45,8 +45,9 @@ cp .env.example .env.local
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
 | `KEYWORD_SIDECAR_URL`, `KEYWORD_SIDECAR_TOKEN` | Optional server-only free keyword sidecar base URL and bearer token for live keyword research. The token is optional. |
 | `HERMES_API_SERVER_KEY`, `HERMES_API_KEY` | Shared key for the Compose Hermes service: the container's API key and the app's fallback when no key is saved in the dashboard. |
-| `HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD`, `HERMES_DASHBOARD_SECRET` | Basic-auth sign-in for the Hermes web dashboard (required because it binds `0.0.0.0` in the container). |
-| `HERMES_BIND_HOST`, `HERMES_API_PORT`, `HERMES_DASHBOARD_PORT` | Optional Compose host bindings for the Hermes API (8642) and web dashboard (9119). |
+| `HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD`, `HERMES_DASHBOARD_SECRET` | Webapp password authentication for private networks. Hermes retains the legacy variable names for its shared sign-in providers. |
+| `HERMES_WEBAPP_PUBLIC_URL` | Optional browser-facing Webapp URL, for example `https://hermes.example.com`. |
+| `HERMES_BIND_HOST`, `HERMES_API_PORT`, `HERMES_WEBAPP_PORT` | Optional Compose host bindings for the Hermes API (8642) and Webapp (9119). The port mappings in `compose.yaml` are commented out by default. |
 | `CRON_SECRET` | Bearer secret protecting the maintenance cron endpoint. |
 
 The app runs maintenance (releasing unpaid holds, sending reminders, retrying calendar syncs) every minute in production. Set `MAINTENANCE_CRON=off` to disable that and schedule `GET /api/cron/maintenance` yourself with an `Authorization: Bearer $CRON_SECRET` header.
@@ -100,9 +101,22 @@ keyword-sidecar service, even though the app treats the token as optional.
 ## Hermes in the stack
 
 The Compose stack runs Hermes (`nousresearch/hermes-agent`) with a persistent
-`hermes_data` volume. Its API is published at `http://127.0.0.1:8642` and its
-web dashboard at `http://127.0.0.1:9119`, behind the basic-auth credentials from
-`.env` (`HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD`).
+`hermes_data` volume. The gateway automatically serves the built-in Hermes
+Webapp on port `9119` and the assistant API on `8642`. An initialization script
+sets the Webapp configuration before the gateway starts. The existing
+`HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD` and
+`HERMES_DASHBOARD_SECRET` credentials are accepted by the Webapp on private
+networks.
+
+Both ports are internal by default. Route the Webapp through your HTTPS reverse
+proxy at `http://hermes:9119` (including WebSocket traffic), and set
+`HERMES_WEBAPP_PUBLIC_URL` to its HTTPS browser address. Configure
+`dashboard.trusted_proxies` in Hermes with the proxy's exact IP or dedicated
+subnet. For internet-facing deployments, follow the [Hermes Webapp authentication
+guide](https://hermesagent.com/docs/user-guide/docker#running-the-webapp) to
+configure Nous Portal OAuth. For local testing, uncomment the loopback port
+bindings in `compose.yaml`. The old `HERMES_DASHBOARD_PORT` value is accepted
+as a fallback for the optional Webapp host port.
 
 The app reaches Hermes at `http://hermes:8642` inside the network. The assistant
 uses `HERMES_API_SERVER_KEY` unless a key is saved on the Developer page; a
@@ -115,22 +129,24 @@ docker compose up -d --build --wait
 docker compose exec hermes hermes setup
 ```
 
-`hermes setup` configures a model provider (or do it in the Hermes dashboard)
-before the assistant can answer.
+`hermes setup` configures a model provider before the assistant can answer.
 
-Smoke-test the service before relying on it:
+To migrate an existing deployment or update the Hermes image:
 
 ```bash
+docker compose pull hermes
 docker compose up -d hermes
-curl -fsS -H "Authorization: Bearer $HERMES_API_SERVER_KEY" http://127.0.0.1:8642/health
+docker compose exec hermes hermes webapp --status
+docker compose exec hermes curl -fsS http://127.0.0.1:8642/health
 ```
 
-Then open `http://127.0.0.1:9119` and sign in with the dashboard credentials.
-If either check fails, the image's environment variable names may have
-changed; check the Hermes Docker documentation before deploying.
+Open the configured Webapp URL (or `http://127.0.0.1:9119` with the local port
+binding enabled) and sign in. Existing Hermes configuration remains in
+`hermes_data` when the container is recreated.
 
-To let Hermes use the studio tools, create an API key in the dashboard and add
-the MCP server `http://app:3000/api/mcp` with that key in Hermes' MCP settings.
+To let Hermes use the studio tools, create an API key on the website's Developer
+page and add the MCP server `http://app:3000/api/mcp` with that key in Hermes
+Webapp's MCP settings.
 
 The `hermes_data` volume holds Hermes' config, sessions and memories.
 `docker compose down` keeps it; `docker compose down -v` deletes it. For
