@@ -1,16 +1,20 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual, createHmac } from "node:crypto";
 
+export class SettingsEncryptionKeyError extends Error {}
+
 /**
  * AES-256-GCM for API keys saved from the dashboard.
  * Stored format: v1.<iv b64url>.<tag b64url>.<ciphertext b64url>
  */
 function key(): Buffer {
   const raw = process.env.SETTINGS_ENCRYPTION_KEY;
-  if (!raw) throw new Error("SETTINGS_ENCRYPTION_KEY is not set.");
+  if (!raw) {
+    throw new SettingsEncryptionKeyError("SETTINGS_ENCRYPTION_KEY is missing from the running application. Set it in the server environment and redeploy.");
+  }
   const buf = Buffer.from(raw, "base64");
   if (buf.length !== 32) {
-    throw new Error("SETTINGS_ENCRYPTION_KEY must be 32 bytes, base64 encoded (openssl rand -base64 32).");
+    throw new SettingsEncryptionKeyError(`SETTINGS_ENCRYPTION_KEY must decode to 32 bytes. The running application decoded ${buf.length} bytes.`);
   }
   return buf;
 }

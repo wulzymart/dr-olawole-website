@@ -10,6 +10,7 @@ import { apiKeyInput } from "@/lib/api/key-input";
 import { createApiKeyRecord, revokeApiKeyRecord } from "@/lib/api/key-service";
 import { requireAdmin } from "@/lib/auth";
 import { loadSettings } from "@/lib/booking/core";
+import { SettingsEncryptionKeyError } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { postgresCode } from "@/lib/db/errors";
 import { socialAccounts, socialFeeds, socialInboxItems, socialPostTargets, socialPosts, socialScheduleSlots } from "@/lib/db/schema";
@@ -155,10 +156,7 @@ export async function saveComposioKey(raw: string): Promise<SocialActionResult> 
   try {
     await setSecret("composio_api_key", value);
   } catch (error) {
-    const msg = error instanceof Error ? error.message : "";
-    if (/SETTINGS_ENCRYPTION_KEY/.test(msg)) {
-      return fail("The encryption key is missing on the server. Add SETTINGS_ENCRYPTION_KEY to the environment, then try again.");
-    }
+    if (error instanceof SettingsEncryptionKeyError) return fail(error.message);
     return fail("Could not save the Composio key. Try again.");
   }
   revalidatePath(ACCOUNTS_PATH);

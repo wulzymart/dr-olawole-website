@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
+import { SettingsEncryptionKeyError } from "@/lib/crypto";
 import { and, eq, notInArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { postgresCode } from "@/lib/db/errors";
@@ -216,10 +217,7 @@ export async function saveSecrets(values: Partial<Record<SecretKey, string>>): P
       for (const [key, value] of entries) await setSecret(key, value, tx);
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "";
-    if (/SETTINGS_ENCRYPTION_KEY/.test(msg)) {
-      return fail("The encryption key is missing on the server. Add SETTINGS_ENCRYPTION_KEY to the environment, then try again.");
-    }
+    if (e instanceof SettingsEncryptionKeyError) return fail(e.message);
     return fail("Could not save the keys. Please try again.");
   }
   return ok("Keys saved securely");
