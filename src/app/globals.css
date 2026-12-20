@@ -164,6 +164,37 @@
   max-width: 62ch;
 }
 
+@utility scrollbar-theme {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.35) transparent;
+
+  &:hover {
+    scrollbar-color: rgb(255 255 255 / 0.5) transparent;
+  }
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgb(255 255 255 / 0.35);
+    border-radius: 999px;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 0.5);
+  }
+}
+
+@utility scrollbar-hide {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Rich text. Shared by the public article page and the editor, so     */
 /* what is written is what is read.                                    */

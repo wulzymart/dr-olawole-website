@@ -68,7 +68,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export function DashboardNav({ badge }: { badge?: number }) {
   const path = usePathname();
   return (
-    <nav aria-label="Dashboard" className="flex gap-1 overflow-x-auto lg:h-full lg:flex-col lg:overflow-y-auto">
+    <nav aria-label="Dashboard" className="flex gap-1 overflow-x-auto max-lg:scrollbar-hide lg:scrollbar-theme lg:h-full lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pr-2">
       {NAV_GROUPS.map((group) => (
         <div key={group.label || group.items[0].href} className="contents lg:block lg:space-y-0.5">
           {group.label ? (
