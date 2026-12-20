@@ -1,5 +1,6 @@
 import { getSessionUser, isBootstrapAdmin } from "@/lib/auth";
 import { createConversation } from "@/lib/assistant/conversations";
+import { HermesError } from "@/lib/assistant/hermes";
 
 const UNAVAILABLE = "The assistant is temporarily unavailable.";
 
@@ -29,6 +30,6 @@ export async function POST(request: Request) {
     return json(await createConversation());
   } catch (error) {
     console.error("Assistant conversation creation failed.");
-    return json({ error: UNAVAILABLE }, errorStatus(error));
+    return json({ error: error instanceof HermesError ? error.message : UNAVAILABLE }, errorStatus(error));
   }
 }

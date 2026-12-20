@@ -1,8 +1,8 @@
 import "server-only";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { assistantConversations, assistantMessages } from "@/lib/db/schema";
-import { createHermesSession } from "./hermes";
+import { createHermesSession, HermesError } from "./hermes";
 
 const DEFAULT_TITLE = "New conversation";
 const TITLE_LIMIT = 60;
@@ -30,7 +30,7 @@ export type ConversationInsert = {
 
 export type CreateConversationDeps = {
   newId?: () => string;
-  createSession?: (title: string) => Promise<{ id: string }>;
+  createSession?: (title: string, requestedId?: string) => Promise<{ id: string }>;
   insert?: (row: ConversationInsert) => Promise<{ id: string }>;
 };
 
@@ -52,7 +52,7 @@ export async function createConversation(
   const insert = deps.insert ?? insertConversation;
 
   const id = newId();
-  const session = await createSession(DEFAULT_TITLE);
+  const session = await createSession(DEFAULT_TITLE, `studio-${id}`);
   await insert({
     id,
     title: DEFAULT_TITLE,
@@ -60,6 +60,30 @@ export async function createConversation(
     hermes_session_key: memoryKey(id),
   });
   return { id, hermesSessionId: session.id };
+}
+
+/** Repairs conversations created before the Hermes session response was decoded. */
+export async function ensureConversationSession(conversation: {
+  id: string;
+  title: string;
+  hermes_session_id: string | null;
+}): Promise<string> {
+  if (conversation.hermes_session_id) return conversation.hermes_session_id;
+
+  const session = await createHermesSession(conversation.title, `studio-${conversation.id}`);
+  const [updated] = await getDb().update(assistantConversations)
+    .set({ hermes_session_id: session.id })
+    .where(and(
+      eq(assistantConversations.id, conversation.id),
+      or(isNull(assistantConversations.hermes_session_id), eq(assistantConversations.hermes_session_id, "")),
+    ))
+    .returning({ hermes_session_id: assistantConversations.hermes_session_id });
+  if (updated?.hermes_session_id) return updated.hermes_session_id;
+
+  // Another request may already have attached the session.
+  const saved = await getConversation(conversation.id);
+  if (saved?.hermes_session_id) return saved.hermes_session_id;
+  throw new HermesError("The assistant conversation could not be restored. Try again.", 502);
 }
 
 export type AppendMessageInput = {

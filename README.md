@@ -44,7 +44,7 @@ cp .env.example .env.local
 | `RESEND_API_KEY` | Server-only Resend API key used for patient verification and administrator recovery email. |
 | `EMAIL_FROM` | Verified Resend sender, for example `Dr Olawole <hello@example.com>`. |
 | `KEYWORD_SIDECAR_URL`, `KEYWORD_SIDECAR_TOKEN` | Optional server-only free keyword sidecar base URL and bearer token for live keyword research. The token is optional. |
-| `HERMES_API_SERVER_KEY`, `HERMES_API_KEY` | Shared key for the Compose Hermes service: the container's API key and the app's fallback when no key is saved in the dashboard. |
+| `HERMES_API_SERVER_KEY`, `HERMES_API_KEY` | Shared key for the Compose Hermes service. The configured app key takes precedence over a key saved in the dashboard. |
 | `HERMES_DASHBOARD_USERNAME`, `HERMES_DASHBOARD_PASSWORD`, `HERMES_DASHBOARD_SECRET` | Webapp password authentication for private networks. Hermes retains the legacy variable names for its shared sign-in providers. |
 | `HERMES_WEBAPP_PUBLIC_URL` | Optional browser-facing Webapp URL, for example `https://hermes.example.com`. |
 | `HERMES_BIND_HOST`, `HERMES_API_PORT`, `HERMES_WEBAPP_PORT` | Optional Compose host bindings for the Hermes API (8642) and Webapp (9119). The port mappings in `compose.yaml` are commented out by default. |
@@ -119,8 +119,8 @@ bindings in `compose.yaml`. The old `HERMES_DASHBOARD_PORT` value is accepted
 as a fallback for the optional Webapp host port.
 
 The app reaches Hermes at `http://hermes:8642` inside the network. The assistant
-uses `HERMES_API_SERVER_KEY` unless a key is saved on the Developer page; a
-saved key wins.
+uses `HERMES_API_SERVER_KEY` through the app's `HERMES_API_KEY`. Standalone
+installations without `HERMES_API_KEY` use the key saved on the Developer page.
 
 First run:
 

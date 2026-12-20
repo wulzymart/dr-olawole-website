@@ -17,3 +17,22 @@ it("normalizes the events the UI renders", () => {
 it("drops unknown events", () => {
   expect(normalizeHermesEvent({ event: "heartbeat", data: {} })).toBeNull();
 });
+
+it("normalizes Hermes run JSON payloads without named SSE frames", () => {
+  expect(normalizeHermesEvent({ event: "message", data: { event: "message.delta", delta: "Hello" } }))
+    .toEqual({ type: "text", text: "Hello" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "message.interim", text: "Working" } }))
+    .toEqual({ type: "interim", text: "Working" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "tool.started", tool: "search", preview: "query" } }))
+    .toEqual({ type: "tool", phase: "started", tool: "search", preview: "query" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "tool.completed", tool: "search" } }))
+    .toEqual({ type: "tool", phase: "completed", tool: "search" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "approval.request", request_id: "req1", execution_generation: 3, prompt: "Run?" } }))
+    .toEqual({ type: "approval", requestId: "req1", executionGeneration: 3, prompt: "Run?" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "approval.request", request_id: "req2", description: "Run command?", command: "ls" } }))
+    .toEqual({ type: "approval", requestId: "req2", prompt: "Run command?\n\nls" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "approval.request", prompt_id: "req3", execution_generation: 2, description: "Run command?", command: "ls" } }))
+    .toEqual({ type: "approval", requestId: "req3", executionGeneration: 2, prompt: "Run command?\n\nls" });
+  expect(normalizeHermesEvent({ event: "message", data: { event: "run.completed", output: "Final" } }))
+    .toEqual({ type: "done", status: "completed", output: "Final" });
+});

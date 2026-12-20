@@ -8,11 +8,11 @@ export type HermesHealth = "ok" | "unreachable" | "unauthorized";
 export function hermesStatusCopy(status: HermesHealth): { label: string; hint: string } {
   switch (status) {
     case "ok":
-      return { label: "Gateway connected", hint: "The assistant can reach your Hermes gateway." };
+      return { label: "Gateway connected", hint: "The Hermes gateway accepted the assistant's API key." };
     case "unauthorized":
       return {
         label: "API key missing or rejected",
-        hint: "Save the gateway API key below, then reload to check it again.",
+        hint: "Check the configured HERMES_API_KEY or save the gateway API key below, then reload.",
       };
     case "unreachable":
       return {

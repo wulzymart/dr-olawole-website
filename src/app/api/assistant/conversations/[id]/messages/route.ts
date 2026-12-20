@@ -4,12 +4,13 @@ import { assistantInstructions, getBrandVoice } from "@/lib/assistant/brand-voic
 import {
   appendMessage,
   deleteMessage,
+  ensureConversationSession,
   getConversation,
   messageByIdempotencyKey,
   setMessageRunId,
 } from "@/lib/assistant/conversations";
 import { normalizeHermesEvent } from "@/lib/assistant/events";
-import { runEvents, startRun } from "@/lib/assistant/hermes";
+import { HermesError, runEvents, startRun } from "@/lib/assistant/hermes";
 import { parseSseFrame, sseFrames } from "@/lib/assistant/sse";
 
 const messageSchema = z.object({
@@ -60,33 +61,35 @@ function runStream(upstream: ReadableStream<Uint8Array>, { conversationId, runId
   const encoder = new TextEncoder();
   let buffer = "";
   let output = "";
-  let persisted = false;
-  let completed = false;
-
-  async function persist(): Promise<void> {
-    if (persisted || !completed) return;
-    persisted = true;
-    try {
-      await appendMessage({ conversationId, role: "assistant", content: output, runId });
-    } catch {
-      console.error("Could not save the assistant reply.");
-    }
-  }
+  let terminal = false;
 
   async function emit(frame: string, controller: TransformStreamDefaultController<Uint8Array>): Promise<void> {
+    if (terminal) return;
     const parsed = parseSseFrame(frame);
-    if (!parsed) return;
+    if (!parsed) {
+      // Keep idle streaming connections alive through the website proxy.
+      if (frame.startsWith(":")) controller.enqueue(encoder.encode(": keepalive\n\n"));
+      return;
+    }
     const event = normalizeHermesEvent(parsed);
     if (!event) return;
 
     if (event.type === "text") output += event.text;
     if (event.type === "done") {
+      terminal = true;
       // Only a completed run has a final answer; a failed, cancelled or
       // interrupted one leaves partial deltas that must not be persisted.
-      completed = event.status === "completed";
-      if (completed && event.output !== undefined) output = event.output;
-      // Persist before telling the client the run is over so a reload sees the reply.
-      await persist();
+      if (event.status === "completed") {
+        output = event.output ?? output;
+        // Persist before telling the client the run is over so a reload sees the reply.
+        try {
+          await appendMessage({ conversationId, role: "assistant", content: output, runId });
+        } catch {
+          console.error("Could not save the assistant reply.");
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: "The assistant reply could not be saved. Try again." })}\n\n`));
+          return;
+        }
+      }
     }
     controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
   }
@@ -104,8 +107,9 @@ function runStream(upstream: ReadableStream<Uint8Array>, { conversationId, runId
     async flush(controller) {
       buffer = (buffer + decoder.decode()).replace(/\r\n/g, "\n");
       if (buffer.trim()) await emit(buffer, controller);
-      // No persist here: a stream that closes without run.completed has no final
-      // answer, and its partial text is dropped.
+      if (!terminal) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: "The assistant response was interrupted. Try again." })}\n\n`));
+      }
     },
   }), { signal });
 }
@@ -132,7 +136,7 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
     const { id } = await context.params;
     if (!idSchema.safeParse(id).success) return json({ error: "Conversation not found." }, 404);
     const conversation = await getConversation(id);
-    if (!conversation?.hermes_session_id) return json({ error: "Conversation not found." }, 404);
+    if (!conversation) return json({ error: "Conversation not found." }, 404);
 
     const { text, idempotencyKey } = input.data;
     if (idempotencyKey) {
@@ -149,6 +153,8 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
         await deleteMessage(existing.id);
       }
     }
+
+    const sessionId = await ensureConversationSession(conversation);
 
     let message: { id: string };
     try {
@@ -173,7 +179,7 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
       const instructions = assistantInstructions(await getBrandVoice(), today);
       ({ runId } = await startRun({
         input: text,
-        sessionId: conversation.hermes_session_id,
+        sessionId,
         instructions,
         ...(idempotencyKey ? { idempotencyKey } : {}),
       }));
@@ -199,6 +205,6 @@ export async function POST(request: Request, context: RouteContext<"/api/assista
     });
   } catch (error) {
     console.error("Assistant message failed.");
-    return json({ error: UNAVAILABLE }, errorStatus(error));
+    return json({ error: error instanceof HermesError ? error.message : UNAVAILABLE }, errorStatus(error));
   }
 }

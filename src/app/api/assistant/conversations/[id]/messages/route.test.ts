@@ -4,7 +4,10 @@ const auth = vi.hoisted(() => ({ getSessionUser: vi.fn(), isBootstrapAdmin: vi.f
 vi.mock("@/lib/auth", () => auth);
 
 const hermes = vi.hoisted(() => ({ startRun: vi.fn(), runEvents: vi.fn() }));
-vi.mock("@/lib/assistant/hermes", () => hermes);
+vi.mock("@/lib/assistant/hermes", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/assistant/hermes")>(), ...hermes,
+}));
+vi.mock("server-only", () => ({}));
 
 const conversations = vi.hoisted(() => ({
   getConversation: vi.fn(),
@@ -12,6 +15,7 @@ const conversations = vi.hoisted(() => ({
   messageByIdempotencyKey: vi.fn(),
   setMessageRunId: vi.fn(),
   deleteMessage: vi.fn(),
+  ensureConversationSession: vi.fn(),
 }));
 vi.mock("@/lib/assistant/conversations", () => conversations);
 
@@ -52,6 +56,7 @@ beforeEach(() => {
   auth.getSessionUser.mockResolvedValue({ id: "u1", emailVerified: true });
   auth.isBootstrapAdmin.mockResolvedValue(true);
   conversations.getConversation.mockResolvedValue({ id: conversationId, hermes_session_id: "hs1" });
+  conversations.ensureConversationSession.mockResolvedValue("hs1");
   conversations.messageByIdempotencyKey.mockResolvedValue(null);
   conversations.appendMessage.mockResolvedValue({ id: "m1" });
   conversations.setMessageRunId.mockResolvedValue(undefined);
@@ -77,13 +82,29 @@ it("requires a signed-in, verified bootstrap administrator", async () => {
   expect(hermes.startRun).not.toHaveBeenCalled();
 });
 
-it("returns 404 for an unknown conversation or one without a Hermes session", async () => {
+it("returns 404 for an unknown conversation and repairs missing Hermes sessions", async () => {
   const { POST } = await import("./route");
   conversations.getConversation.mockResolvedValueOnce(null);
   expect((await POST(request({ text: "Hello" }), context)).status).toBe(404);
   conversations.getConversation.mockResolvedValueOnce({ id: conversationId, hermes_session_id: null });
-  expect((await POST(request({ text: "Hello" }), context)).status).toBe(404);
+  conversations.ensureConversationSession.mockResolvedValueOnce("recovered-session");
+  hermes.runEvents.mockResolvedValue(new Response(upstream([])));
+  const response = await POST(request({ text: "Hello" }), context);
+  expect(response.status).toBe(200);
+  expect(hermes.startRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "recovered-session" }));
+  await response.text();
+});
+
+it("surfaces safe Hermes errors and does not start a run when session repair fails", async () => {
+  const { POST } = await import("./route");
+  const { HermesError } = await import("@/lib/assistant/hermes");
+  conversations.getConversation.mockResolvedValueOnce({ id: conversationId, hermes_session_id: null });
+  conversations.ensureConversationSession.mockRejectedValueOnce(new HermesError("Check the Hermes API key.", 401));
+  const response = await POST(request({ text: "Hello" }), context);
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ error: "Check the Hermes API key." });
   expect(hermes.startRun).not.toHaveBeenCalled();
+  expect(conversations.appendMessage).not.toHaveBeenCalled();
 });
 
 it("streams normalized events and persists the reply", async () => {
@@ -138,7 +159,8 @@ it("does not persist partial text when the stream closes without a terminal even
 
   const response = await POST(request({ text: "Hello" }), context);
   expect(await response.text()).toBe(
-    'data: {"type":"text","text":"Par"}\n\ndata: {"type":"text","text":"tial"}\n\n',
+    'data: {"type":"text","text":"Par"}\n\ndata: {"type":"text","text":"tial"}\n\n'
+    + 'data: {"type":"error","message":"The assistant response was interrupted. Try again."}\n\n',
   );
   expect(conversations.appendMessage).toHaveBeenCalledTimes(1);
   expect(conversations.appendMessage).toHaveBeenCalledWith({
@@ -146,6 +168,40 @@ it("does not persist partial text when the stream closes without a terminal even
     role: "user",
     content: "Hello",
   });
+});
+
+it("reports a save failure instead of claiming the reply completed", async () => {
+  const { POST } = await import("./route");
+  conversations.appendMessage.mockResolvedValueOnce({ id: "m1" }).mockRejectedValueOnce(new Error("Database detail"));
+  hermes.runEvents.mockResolvedValue(new Response(upstream([
+    'data: {"event":"run.completed","output":"Hello"}\n\n',
+  ])));
+  const response = await POST(request({ text: "Hello" }), context);
+  expect(await response.text()).toBe('data: {"type":"error","message":"The assistant reply could not be saved. Try again."}\n\n');
+});
+
+it("streams actual Hermes JSON frames, keepalives and the final answer", async () => {
+  const { POST } = await import("./route");
+  hermes.runEvents.mockResolvedValue(new Response(upstream([
+    ': open\n\n',
+    'id: 1\ndata: {"event":"message.delta","del',
+    'ta":"Hel"}\n\n',
+    'id: 2\ndata: {"event":"tool.started","tool":"search"}\n\n',
+    'id: 3\ndata: {"event":"approval.request","request_id":"req1","execution_generation":3,"prompt":"Run?"}\n\n',
+    ': keepalive\n\n',
+    'id: 4\ndata: {"event":"tool.completed","tool":"search"}\n\n',
+    'id: 5\ndata: {"event":"message.delta","delta":"lo"}\n\n',
+    'id: 6\ndata: {"event":"run.completed","output":"Hello!"}\n\n',
+  ])));
+  const response = await POST(request({ text: "Hello" }), context);
+  const body = await response.text();
+  expect(body).toContain(': keepalive\n\n');
+  expect(body).toContain('data: {"type":"text","text":"Hel"}\n\n');
+  expect(body).toContain('data: {"type":"tool","phase":"started","tool":"search"}\n\n');
+  expect(body).toContain('data: {"type":"approval","requestId":"req1","executionGeneration":3,"prompt":"Run?"}\n\n');
+  expect(body).toContain('data: {"type":"done","status":"completed","output":"Hello!"}\n\n');
+  expect(conversations.appendMessage).toHaveBeenCalledTimes(2);
+  expect(conversations.appendMessage).toHaveBeenLastCalledWith({ conversationId, role: "assistant", content: "Hello!", runId: "r1" });
 });
 
 it("does not persist partial text when the run is cancelled", async () => {

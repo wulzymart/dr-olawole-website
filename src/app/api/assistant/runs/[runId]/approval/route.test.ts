@@ -36,6 +36,13 @@ it("forwards an explicit approval decision", async () => {
   expect(approveRun).toHaveBeenCalledWith("r1", { requestId: "req1", executionGeneration: 3, choice: "once" });
 });
 
+it("forwards an exact request ID for gateways without an execution generation", async () => {
+  const { POST } = await import("./route");
+  const response = await POST(request({ requestId: "req1", choice: "deny" }), context);
+  expect(response.status).toBe(204);
+  expect(approveRun).toHaveBeenCalledWith("r1", { requestId: "req1", choice: "deny" });
+});
+
 it("rejects a malformed decision", async () => {
   approveRun.mockClear();
   const { POST } = await import("./route");

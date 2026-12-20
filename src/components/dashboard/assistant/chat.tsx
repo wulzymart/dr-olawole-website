@@ -254,6 +254,7 @@ export function Chat({ conversationId, messages }: {
           done: true,
         });
         if (event.status === "failed") setError("The assistant run failed. Try again.");
+        if (event.status === "interrupted") setError("The assistant response was interrupted. Try again.");
         return true;
       case "error":
         setError(event.message);

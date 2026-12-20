@@ -20,7 +20,7 @@ const MAX_KEY = 500;
 const STATUS_VARIANT = { ok: "success", unauthorized: "warning", unreachable: "danger" } as const;
 
 const SETUP_STEPS = [
-  "Save the gateway API key below.",
+  "Use the shared Compose API key, or save the gateway API key below.",
   "Register the MCP server above in Hermes' MCP settings.",
   "Open the assistant and start a conversation.",
 ];
@@ -147,7 +147,7 @@ export function HermesStatus({
             {keyStatus.saved
               ? `A key is saved${keyStatus.hint ? ` (${keyStatus.hint})` : ""}. Paste a new one to replace it.`
               : "No key saved yet."}{" "}
-            It is encrypted before it is stored and never shown again.
+            It is encrypted before it is stored and never shown again. A configured HERMES_API_KEY takes precedence.
           </p>
           {error && (
             <p role="alert" className="font-medium text-destructive">

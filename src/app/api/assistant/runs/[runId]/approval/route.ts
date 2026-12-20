@@ -4,7 +4,7 @@ import { approveRun } from "@/lib/assistant/hermes";
 
 const decisionSchema = z.object({
   requestId: z.string().min(1).max(200),
-  executionGeneration: z.number().int().min(1),
+  executionGeneration: z.number().int().min(1).optional(),
   choice: z.enum(["once", "deny"]),
 });
 

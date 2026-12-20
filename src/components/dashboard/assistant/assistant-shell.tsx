@@ -39,8 +39,8 @@ const SETUP_STEPS: { title: string; body: ReactNode }[] = [
     title: "Save the API key",
     body: (
       <>
-        Add the gateway API key on the Developer page. The studio keeps it on the server and never
-        sends it to the browser.
+        Check the shared Compose API key, or add the gateway API key on the Developer page for a
+        standalone installation. The studio keeps it on the server.
       </>
     ),
   },
