@@ -94,6 +94,7 @@ services:
       KEYWORD_SIDECAR_URL: http://keyword-sidecar:8000
       HERMES_GATEWAY_URL: http://hermes:8642
       HERMES_API_KEY: ${HERMES_API_SERVER_KEY}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?Set SETTINGS_ENCRYPTION_KEY}
     # ports:
     #   - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"
     healthcheck:
