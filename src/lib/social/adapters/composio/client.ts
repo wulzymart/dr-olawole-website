@@ -33,7 +33,8 @@ function providerMessage(body: unknown): string | null {
 }
 
 function fallbackMessage(status: number): string {
-  if (status === 401 || status === 403) return "Composio rejected the API key. Update it in the studio accounts page.";
+  if (status === 401) return "Composio rejected the project API key. Copy an active project key from Composio Project Settings → API Keys, then update it on the accounts page.";
+  if (status === 403) return "Composio denied access. Check the project API key's permissions and IP restrictions in Composio.";
   if (status === 429) return "Composio is rate-limited. Try again later.";
   if (status >= 500) return "Composio is temporarily unavailable. Try again later.";
   return `Composio rejected the request (${status}).`;
@@ -41,7 +42,8 @@ function fallbackMessage(status: number): string {
 
 function failure(status: number, body: unknown): ComposioError {
   const retryable = status === 429 || status >= 500;
-  return new ComposioError(providerMessage(body) ?? fallbackMessage(status), status, retryable);
+  const message = status === 401 || status === 403 ? fallbackMessage(status) : providerMessage(body) ?? fallbackMessage(status);
+  return new ComposioError(message, status, retryable);
 }
 
 /** Thin JSON client for the Composio REST API. Never logs or returns the API key. */
@@ -50,7 +52,26 @@ export async function composioRequest<T>(path: string, init?: RequestInit): Prom
   if (!apiKey) {
     throw new ComposioError("Composio is not configured. Add your API key in the studio accounts page.", 503, false);
   }
+  return requestWithApiKey<T>(apiKey, path, init);
+}
 
+/** Verify a candidate key using the same project API needed to connect accounts. */
+export async function verifyComposioKey(apiKey: string): Promise<void> {
+  let result: { items?: unknown[] } | null;
+  try {
+    result = await requestWithApiKey<{ items?: unknown[] }>(apiKey, "/auth_configs?limit=1");
+  } catch (error) {
+    if (error instanceof ComposioError) {
+      throw new ComposioError(fallbackMessage(error.status), error.status, error.retryable);
+    }
+    throw new ComposioError("Could not verify the Composio project API key. Copy the key from Project Settings and try again.", 400, false);
+  }
+  if (!Array.isArray(result?.items)) {
+    throw new ComposioError("Composio returned an unexpected response. Check COMPOSIO_BASE_URL on the server.", 502, false);
+  }
+}
+
+async function requestWithApiKey<T>(apiKey: string, path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("x-api-key", apiKey);
   headers.set("Content-Type", "application/json");

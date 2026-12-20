@@ -24,7 +24,7 @@ import {
   listAccounts,
   setAccountExternalId,
 } from "@/lib/social/accounts";
-import { composioRequest, ComposioError } from "@/lib/social/adapters/composio/client";
+import { composioRequest, ComposioError, verifyComposioKey } from "@/lib/social/adapters/composio/client";
 import { engagementAdapterFor } from "@/lib/social/adapters/engagement";
 import { AiReplyError } from "@/lib/social/ai/contracts";
 import { parseScheduledCsv, type CsvRow } from "@/lib/social/csv";
@@ -154,13 +154,14 @@ export async function saveComposioKey(raw: string): Promise<SocialActionResult> 
   if (!value) return fail("Enter your Composio API key.");
   if (value.length > 500) return fail("That key is too long. Check you pasted the right value.");
   try {
+    await verifyComposioKey(value);
     await setSecret("composio_api_key", value);
   } catch (error) {
-    if (error instanceof SettingsEncryptionKeyError) return fail(error.message);
+    if (error instanceof SettingsEncryptionKeyError || error instanceof ComposioError) return fail(error.message);
     return fail("Could not save the Composio key. Try again.");
   }
   revalidatePath(ACCOUNTS_PATH);
-  return ok("Composio key saved securely");
+  return ok("Composio key verified and saved securely");
 }
 
 /** Replaces the whole queue with the rows from the editor. */

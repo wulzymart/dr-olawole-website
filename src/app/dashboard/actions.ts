@@ -30,6 +30,7 @@ import { slugify } from "@/lib/utils";
 import { sanitizeRich } from "@/lib/sanitize";
 import { articleEditorInput, ArticleError, saveArticle, type ArticleErrorCode } from "@/lib/articles/service";
 import { enqueueEvent } from "@/lib/social/webhooks/dispatch";
+import { ComposioError, verifyComposioKey } from "@/lib/social/adapters/composio/client";
 import { isGridHHMM, validateWindows } from "@/lib/booking/grid";
 import { speakingSettings } from "@/lib/speaking";
 import { blocksOverlap, validateBlockDays, validateBlockRange } from "@/lib/booking/schedule-blocks";
@@ -213,11 +214,13 @@ export async function saveSecrets(values: Partial<Record<SecretKey, string>>): P
   const entries = Object.entries(values).filter(([k, v]) => k in SECRET_KEYS && typeof v === "string") as [SecretKey, string][];
   if (entries.length === 0) return ok("Nothing to change");
   try {
+    const composioKey = entries.find(([key]) => key === "composio_api_key")?.[1].trim();
+    if (composioKey) await verifyComposioKey(composioKey);
     await getDb().transaction(async (tx) => {
       for (const [key, value] of entries) await setSecret(key, value, tx);
     });
   } catch (e) {
-    if (e instanceof SettingsEncryptionKeyError) return fail(e.message);
+    if (e instanceof SettingsEncryptionKeyError || e instanceof ComposioError) return fail(e.message);
     return fail("Could not save the keys. Please try again.");
   }
   return ok("Keys saved securely");

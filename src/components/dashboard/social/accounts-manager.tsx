@@ -219,7 +219,7 @@ export function ConnectionsManager({
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Composio connections need your project API key. Direct connections use each network&apos;s own OAuth app instead.
+            Copy a project API key from Composio Project Settings → API Keys. Direct connections use each network&apos;s own OAuth app.
           </p>
         </CardHeader>
         <CardContent className="grid gap-3">
@@ -239,7 +239,7 @@ export function ConnectionsManager({
               {pending ? <Loader2 className="animate-spin" /> : null} {composioKey.saved ? "Update key" : "Save key"}
             </Button>
           </div>
-          <p className="text-sm text-muted-foreground">The key is encrypted before it is stored. Saving a new key replaces the existing one.</p>
+          <p className="text-sm text-muted-foreground">The key is verified with Composio and encrypted before saving. A verified new key replaces the existing one.</p>
         </CardContent>
       </Card>
 
