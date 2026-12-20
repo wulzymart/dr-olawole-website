@@ -210,34 +210,38 @@ export function ConnectionsManager({
         </p>
       )}
 
-      {!composioKey.saved && (
-        <Card>
-          <CardHeader>
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Composio API key</CardTitle>
-            <p className="text-sm text-muted-foreground">
-              Composio connections need your project API key. Direct connections use each network&apos;s own OAuth app instead.
-            </p>
-          </CardHeader>
-          <CardContent className="grid gap-3">
-            <Label htmlFor="composio-key">Composio API key</Label>
-            <div className="flex flex-wrap gap-2">
-              <Input
-                id="composio-key"
-                type="password"
-                autoComplete="off"
-                className="max-w-md"
-                value={keyValue}
-                onChange={(e) => setKeyValue(e.target.value)}
-                placeholder="Your Composio API key"
-              />
-              <Button type="button" disabled={pending || !keyValue.trim()} onClick={saveKey}>
-                {pending ? <Loader2 className="animate-spin" /> : null} Save key
-              </Button>
-            </div>
-            <p className="text-sm text-muted-foreground">The key is encrypted before it is stored and never shown again.</p>
-          </CardContent>
-        </Card>
-      )}
+            {composioKey.saved && (
+              <Badge variant="success"><Check className="size-3" /> Key saved{composioKey.hint ? ` ${composioKey.hint}` : ""}</Badge>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Composio connections need your project API key. Direct connections use each network&apos;s own OAuth app instead.
+          </p>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <Label htmlFor="composio-key">{composioKey.saved ? "New Composio API key" : "Composio API key"}</Label>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              id="composio-key"
+              type="password"
+              autoComplete="off"
+              className="max-w-md"
+              value={keyValue}
+              disabled={pending}
+              onChange={(e) => setKeyValue(e.target.value)}
+              placeholder={composioKey.saved ? "Enter a replacement key" : "Your Composio API key"}
+            />
+            <Button type="button" disabled={pending || !keyValue.trim()} onClick={saveKey}>
+              {pending ? <Loader2 className="animate-spin" /> : null} {composioKey.saved ? "Update key" : "Save key"}
+            </Button>
+          </div>
+          <p className="text-sm text-muted-foreground">The key is encrypted before it is stored. Saving a new key replaces the existing one.</p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -277,9 +281,6 @@ export function ConnectionsManager({
               {pending ? <Loader2 className="animate-spin" /> : <Plus />}
               {provider === "direct" ? "Connect directly" : "Connect with Composio"}
             </Button>
-            {provider === "composio" && composioKey.saved && (
-              <Badge variant="success"><Check className="size-3" /> Key saved{composioKey.hint ? ` ${composioKey.hint}` : ""}</Badge>
-            )}
           </div>
           {provider === "direct" && !directReady && (
             <p className="text-sm text-muted-foreground">
